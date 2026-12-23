@@ -157,12 +157,12 @@ class CodeWorkspaceIntegrationTest {
             server.start();
             String base = "http://127.0.0.1:" + server.getActualPort();
 
-            JsonNode ws = JsonSupport.MAPPER.readTree(get(http, base + "/api/v1/code/workspace", null).body());
+            JsonNode ws = JsonSupport.MAPPER.readTree(get(http, base + "/datasheets/default/api/v1/code/workspace", null).body());
             Path codeDir = server.getCodeWorkspaceManager().getActiveCodeDir();
             assertWorkspaceComponentsOnlyLocal(ws, codeDir, Set.of(), expectedDemoComponents);
 
             // Live workspace PriceGuardPlugin executes through InProcessLogicExecutor
-            HttpResponse<String> builtinInvoke = sendJson(http, "POST", base + "/api/v1/logic/invoke/PriceGuardPlugin", Map.of(
+            HttpResponse<String> builtinInvoke = sendJson(http, "POST", base + "/datasheets/default/api/v1/logic/invoke/PriceGuardPlugin", Map.of(
                     "eventType", "INSERT",
                     "datasourceId", "inventory",
                     "tableName", "Inventory",
@@ -199,13 +199,13 @@ class CodeWorkspaceIntegrationTest {
                         }
                     }
                     """;
-            HttpResponse<String> putDoc = sendJson(http, "PUT", base + "/api/v1/code/files/" + docRelPath, Map.of(
+            HttpResponse<String> putDoc = sendJson(http, "PUT", base + "/datasheets/default/api/v1/code/files/" + docRelPath, Map.of(
                     "content", docSource,
                     "autoBuild", true
             ), null);
             assertEquals(200, putDoc.statusCode(), putDoc.body());
 
-            JsonNode afterDoc = JsonSupport.MAPPER.readTree(get(http, base + "/api/v1/code/workspace", null).body());
+            JsonNode afterDoc = JsonSupport.MAPPER.readTree(get(http, base + "/datasheets/default/api/v1/code/workspace", null).body());
             assertEquals("OK", afterDoc.path("status").asText(), afterDoc.toPrettyString());
             String mappedDocPath = null;
             for (JsonNode comp : afterDoc.path("components")) {
@@ -217,7 +217,7 @@ class CodeWorkspaceIntegrationTest {
 
             // Exercise Maven build endpoint when mvn is available
             if (isToolAvailable("mvn", "-v")) {
-                HttpResponse<String> mvnBuild = sendJson(http, "POST", base + "/api/v1/code/build", Map.of(
+                HttpResponse<String> mvnBuild = sendJson(http, "POST", base + "/datasheets/default/api/v1/code/build", Map.of(
                         "language", "java",
                         "useMaven", true
                 ), null);
@@ -231,7 +231,7 @@ class CodeWorkspaceIntegrationTest {
         try (CellEngineServer restarted = new CellEngineServer(cfg)) {
             restarted.start();
             String base = "http://127.0.0.1:" + restarted.getActualPort();
-            JsonNode ws = JsonSupport.MAPPER.readTree(get(http, base + "/api/v1/code/workspace", null).body());
+            JsonNode ws = JsonSupport.MAPPER.readTree(get(http, base + "/datasheets/default/api/v1/code/workspace", null).body());
             Path codeDir = restarted.getCodeWorkspaceManager().getActiveCodeDir();
             Set<String> expectedAfterDoc = new LinkedHashSet<>(expectedDemoComponents);
             expectedAfterDoc.add("DocCommentHook");
@@ -244,9 +244,9 @@ class CodeWorkspaceIntegrationTest {
         try (CellEngineServer blank = new CellEngineServer(blankCfg)) {
             blank.start();
             String base = "http://127.0.0.1:" + blank.getActualPort();
-            JsonNode blankWs = JsonSupport.MAPPER.readTree(get(http, base + "/api/v1/code/workspace", null).body());
+            JsonNode blankWs = JsonSupport.MAPPER.readTree(get(http, base + "/datasheets/default/api/v1/code/workspace", null).body());
             assertEquals(0, blankWs.path("components").size(), "Blank datasheet must have zero code components");
-            JsonNode blankPlugins = JsonSupport.MAPPER.readTree(get(http, base + "/api/v1/logic/plugins", null).body());
+            JsonNode blankPlugins = JsonSupport.MAPPER.readTree(get(http, base + "/datasheets/default/api/v1/logic/plugins", null).body());
             assertEquals(0, blankPlugins.path("plugins").size(), "Blank datasheet must have zero hidden plugins");
         }
     }
@@ -286,7 +286,7 @@ class CodeWorkspaceIntegrationTest {
             String base = "http://127.0.0.1:" + server.getActualPort();
 
             // Scaffold live Java hook without committing to Git
-            HttpResponse<String> scaffoldResp = sendJson(http, "POST", base + "/api/v1/code/scaffold", Map.of(
+            HttpResponse<String> scaffoldResp = sendJson(http, "POST", base + "/datasheets/default/api/v1/code/scaffold", Map.of(
                     "kind", "HOOK",
                     "language", "java",
                     "pluginName", "LiveEchoHook",
@@ -326,11 +326,11 @@ class CodeWorkspaceIntegrationTest {
                         }
                     }
                     """;
-            HttpResponse<String> readResp = get(http, base + "/api/v1/code/files/" + relPath, null);
+            HttpResponse<String> readResp = get(http, base + "/datasheets/default/api/v1/code/files/" + relPath, null);
             assertEquals(200, readResp.statusCode(), readResp.body());
             String sha = JsonSupport.MAPPER.readTree(readResp.body()).path("sha256").asText();
 
-            HttpResponse<String> putV1 = sendJson(http, "PUT", base + "/api/v1/code/files/" + relPath, Map.of(
+            HttpResponse<String> putV1 = sendJson(http, "PUT", base + "/datasheets/default/api/v1/code/files/" + relPath, Map.of(
                     "content", v1Source,
                     "expectedSha256", sha,
                     "autoBuild", true
@@ -339,7 +339,7 @@ class CodeWorkspaceIntegrationTest {
             assertEquals("OK", JsonSupport.MAPPER.readTree(putV1.body()).path("workspace").path("status").asText(), putV1.body());
 
             // Execute live plugin without Git commit or SHA pin
-            HttpResponse<String> inv1 = sendJson(http, "POST", base + "/api/v1/logic/invoke/LiveEchoHook", Map.of(
+            HttpResponse<String> inv1 = sendJson(http, "POST", base + "/datasheets/default/api/v1/logic/invoke/LiveEchoHook", Map.of(
                     "eventType", "INSERT",
                     "datasourceId", "inventory",
                     "tableName", "Inventory",
@@ -355,7 +355,7 @@ class CodeWorkspaceIntegrationTest {
             boolean sawV2 = false;
             long deadline = System.currentTimeMillis() + 8000;
             while (System.currentTimeMillis() < deadline) {
-                HttpResponse<String> inv2 = sendJson(http, "POST", base + "/api/v1/logic/invoke/LiveEchoHook", Map.of(
+                HttpResponse<String> inv2 = sendJson(http, "POST", base + "/datasheets/default/api/v1/logic/invoke/LiveEchoHook", Map.of(
                         "eventType", "INSERT",
                         "datasourceId", "inventory",
                         "tableName", "Inventory",
@@ -377,7 +377,7 @@ class CodeWorkspaceIntegrationTest {
             deadline = System.currentTimeMillis() + 8000;
             JsonNode wsErr = null;
             while (System.currentTimeMillis() < deadline) {
-                HttpResponse<String> wsResp = get(http, base + "/api/v1/code/workspace", null);
+                HttpResponse<String> wsResp = get(http, base + "/datasheets/default/api/v1/code/workspace", null);
                 wsErr = JsonSupport.MAPPER.readTree(wsResp.body());
                 if ("ERROR".equals(wsErr.path("status").asText()) && !wsErr.path("diagnostics").isEmpty()) {
                     sawError = true;
@@ -392,7 +392,7 @@ class CodeWorkspaceIntegrationTest {
             assertFalse(firstDiag.path("message").asText("").isBlank());
 
             // Last-known-good v2 still responds
-            HttpResponse<String> invLkg = sendJson(http, "POST", base + "/api/v1/logic/invoke/LiveEchoHook", Map.of(
+            HttpResponse<String> invLkg = sendJson(http, "POST", base + "/datasheets/default/api/v1/logic/invoke/LiveEchoHook", Map.of(
                     "eventType", "INSERT",
                     "datasourceId", "inventory",
                     "tableName", "Inventory",
@@ -402,7 +402,7 @@ class CodeWorkspaceIntegrationTest {
             assertEquals("v2", JsonSupport.MAPPER.readTree(invLkg.body()).path("modifiedValue").path("echo").asText());
 
             // Conflict check: stale SHA -> HTTP 409 with diskSha256 & diskContent
-            HttpResponse<String> conflictResp = sendJson(http, "PUT", base + "/api/v1/code/files/" + relPath, Map.of(
+            HttpResponse<String> conflictResp = sendJson(http, "PUT", base + "/datasheets/default/api/v1/code/files/" + relPath, Map.of(
                     "content", v1Source,
                     "expectedSha256", "0000000000000000000000000000000000000000000000000000000000000000",
                     "autoBuild", false
@@ -414,13 +414,13 @@ class CodeWorkspaceIntegrationTest {
             assertTrue(conflictJson.path("diskContent").asText().contains("BROKEN"));
 
             // Traversal / protected path guards
-            HttpResponse<String> traversalResp = get(http, base + "/api/v1/code/files/%2e%2e/secret.txt", null);
+            HttpResponse<String> traversalResp = get(http, base + "/datasheets/default/api/v1/code/files/%2e%2e/secret.txt", null);
             assertTrue(traversalResp.statusCode() == 400 || traversalResp.statusCode() == 403 || traversalResp.statusCode() == 404,
                     "Expected traversal rejection, got " + traversalResp.statusCode());
-            HttpResponse<String> encodedTraversal = get(http, base + "/api/v1/code/files/..%2F..%2Fsecret.txt", null);
+            HttpResponse<String> encodedTraversal = get(http, base + "/datasheets/default/api/v1/code/files/..%2F..%2Fsecret.txt", null);
             assertTrue(encodedTraversal.statusCode() == 400 || encodedTraversal.statusCode() == 403,
                     "Expected encoded traversal rejection, got " + encodedTraversal.statusCode());
-            HttpResponse<String> sdkResp = sendJson(http, "PUT", base + "/api/v1/code/files/.sdk/version.txt", Map.of(
+            HttpResponse<String> sdkResp = sendJson(http, "PUT", base + "/datasheets/default/api/v1/code/files/.sdk/version.txt", Map.of(
                     "content", "tampered"
             ), null);
             assertTrue(sdkResp.statusCode() == 400 || sdkResp.statusCode() == 403,
@@ -432,7 +432,7 @@ class CodeWorkspaceIntegrationTest {
             Path linkPath = server.getCodeWorkspaceManager().getActiveCodeDir().resolve("escape-link.txt");
             try {
                 Files.createSymbolicLink(linkPath, outsideFile);
-                HttpResponse<String> symResp = get(http, base + "/api/v1/code/files/escape-link.txt", null);
+                HttpResponse<String> symResp = get(http, base + "/datasheets/default/api/v1/code/files/escape-link.txt", null);
                 assertTrue(symResp.statusCode() == 400 || symResp.statusCode() == 403,
                         "Expected symlink escape rejection, got " + symResp.statusCode());
             } catch (UnsupportedOperationException ignored) {
@@ -441,7 +441,7 @@ class CodeWorkspaceIntegrationTest {
 
             // Restore valid code -> OK again
             String brokenSha = conflictJson.path("diskSha256").asText();
-            HttpResponse<String> restoreResp = sendJson(http, "PUT", base + "/api/v1/code/files/" + relPath, Map.of(
+            HttpResponse<String> restoreResp = sendJson(http, "PUT", base + "/datasheets/default/api/v1/code/files/" + relPath, Map.of(
                     "content", v2Source,
                     "expectedSha256", brokenSha,
                     "autoBuild", true
@@ -461,7 +461,7 @@ class CodeWorkspaceIntegrationTest {
             String base = "http://127.0.0.1:" + server.getActualPort();
 
             if (isToolAvailable("python3", "--version")) {
-                HttpResponse<String> pyResp = sendJson(http, "POST", base + "/api/v1/logic/invoke/PromoDiscountGuard", Map.of(
+                HttpResponse<String> pyResp = sendJson(http, "POST", base + "/datasheets/default/api/v1/logic/invoke/PromoDiscountGuard", Map.of(
                         "eventType", "INSERT",
                         "datasourceId", "inventory",
                         "tableName", "Inventory",
@@ -472,7 +472,7 @@ class CodeWorkspaceIntegrationTest {
             }
 
             if (isToolAvailable("node", "--version")) {
-                HttpResponse<String> jsResp = sendJson(http, "POST", base + "/api/v1/logic/invoke/SkuBadgeRule", Map.of(
+                HttpResponse<String> jsResp = sendJson(http, "POST", base + "/datasheets/default/api/v1/logic/invoke/SkuBadgeRule", Map.of(
                         "eventType", "INSERT",
                         "datasourceId", "inventory",
                         "tableName", "Inventory",
@@ -510,37 +510,36 @@ class CodeWorkspaceIntegrationTest {
             server.start();
             String base = "http://127.0.0.1:" + server.getActualPort();
 
-            // Create datasheet with custom codeDir
+            // Create datasheet with custom codeDir (lazy-loaded: workspace initializes on first access)
             HttpResponse<String> createResp = sendJson(http, "POST", base + "/api/v1/datasheets", Map.of(
                     "id", "ext-ws",
                     "name", "External Workspace",
-                    "codeDir", customDir1.toString(),
-                    "activate", true
+                    "codeDir", customDir1.toString()
             ), adminToken);
             assertEquals(201, createResp.statusCode(), createResp.body());
-            assertTrue(Files.isRegularFile(customDir1.resolve("java/pom.xml")));
 
-            // Admin sees codeDir; non-admin does NOT
-            JsonNode adminWs = JsonSupport.MAPPER.readTree(get(http, base + "/api/v1/code/workspace", adminToken).body());
+            // Admin sees codeDir (and first access hydrates workspace); non-admin does NOT
+            JsonNode adminWs = JsonSupport.MAPPER.readTree(get(http, base + "/datasheets/ext-ws/api/v1/code/workspace", adminToken).body());
+            assertTrue(Files.isRegularFile(customDir1.resolve("java/pom.xml")));
             assertEquals(customDir1.toAbsolutePath().normalize().toString(), adminWs.path("codeDir").asText());
 
-            JsonNode readerWs = JsonSupport.MAPPER.readTree(get(http, base + "/api/v1/code/workspace", readerToken).body());
+            JsonNode readerWs = JsonSupport.MAPPER.readTree(get(http, base + "/datasheets/ext-ws/api/v1/code/workspace", readerToken).body());
             assertTrue(readerWs.path("codeDir").isMissingNode() || readerWs.path("codeDir").isNull());
             assertTrue(readerWs.path("customCodeDir").isMissingNode() || readerWs.path("customCodeDir").isNull());
 
-            JsonNode readerInfo = JsonSupport.MAPPER.readTree(get(http, base + "/api/v1/cell/info", readerToken).body());
-            assertTrue(readerInfo.path("activeDatasheet").path("codeDir").isMissingNode());
-            assertTrue(readerInfo.path("activeDatasheet").path("customCodeDir").isMissingNode());
+            JsonNode readerInfo = JsonSupport.MAPPER.readTree(get(http, base + "/datasheets/ext-ws/api/v1/info", readerToken).body());
+            assertTrue(readerInfo.path("datasheet").path("codeDir").isMissingNode());
+            assertTrue(readerInfo.path("datasheet").path("customCodeDir").isMissingNode());
 
-            // Update codeDir via PUT /api/v1/code/workspace/settings
-            HttpResponse<String> settingsResp = sendJson(http, "PUT", base + "/api/v1/code/workspace/settings", Map.of(
+            // Update codeDir via PUT /datasheets/ext-ws/api/v1/code/workspace/settings
+            HttpResponse<String> settingsResp = sendJson(http, "PUT", base + "/datasheets/ext-ws/api/v1/code/workspace/settings", Map.of(
                     "codeDir", customDir2.toString()
             ), adminToken);
             assertEquals(200, settingsResp.statusCode(), settingsResp.body());
             assertTrue(Files.isRegularFile(customDir2.resolve("java/pom.xml")));
 
             // Loopback open-ide returns disabled=true (never launches real IDE in tests)
-            HttpResponse<String> ideResp = sendJson(http, "POST", base + "/api/v1/code/open-ide", Map.of(
+            HttpResponse<String> ideResp = sendJson(http, "POST", base + "/datasheets/ext-ws/api/v1/code/open-ide", Map.of(
                     "target", "reveal"
             ), adminToken);
             assertEquals(200, ideResp.statusCode(), ideResp.body());
@@ -549,7 +548,7 @@ class CodeWorkspaceIntegrationTest {
             assertFalse(ideJson.path("launched").asBoolean());
 
             // Non-admin rejected from open-ide
-            HttpResponse<String> ideDenied = sendJson(http, "POST", base + "/api/v1/code/open-ide", Map.of(
+            HttpResponse<String> ideDenied = sendJson(http, "POST", base + "/datasheets/ext-ws/api/v1/code/open-ide", Map.of(
                     "target", "reveal"
             ), readerToken);
             assertEquals(403, ideDenied.statusCode());
@@ -683,11 +682,11 @@ class CodeWorkspaceIntegrationTest {
             String base = "http://127.0.0.1:" + server.getActualPort();
 
             // Move default datasheet codeDir to external directory and scaffold a Java plugin so java-workspace.jar is built
-            HttpResponse<String> setDir = sendJson(http, "PUT", base + "/api/v1/code/workspace/settings", Map.of(
+            HttpResponse<String> setDir = sendJson(http, "PUT", base + "/datasheets/default/api/v1/code/workspace/settings", Map.of(
                     "codeDir", extCodeDir.toString()
             ), null);
             assertEquals(200, setDir.statusCode(), setDir.body());
-            HttpResponse<String> scResp = sendJson(http, "POST", base + "/api/v1/code/scaffold", Map.of(
+            HttpResponse<String> scResp = sendJson(http, "POST", base + "/datasheets/default/api/v1/code/scaffold", Map.of(
                     "kind", "HOOK",
                     "language", "java",
                     "pluginName", "PackagedSmokeHook",
@@ -735,7 +734,7 @@ class CodeWorkspaceIntegrationTest {
                             .withStandaloneApp(appId))) {
                 sa.start();
                 HttpResponse<String> blocked = get(http,
-                        "http://127.0.0.1:" + sa.getActualPort() + "/api/v1/code/workspace", null);
+                        "http://127.0.0.1:" + sa.getActualPort() + "/datasheets/default/api/v1/code/workspace", null);
                 assertEquals(403, blocked.statusCode(), "Standalone mode must block /api/v1/code/workspace");
             }
         }
@@ -751,7 +750,7 @@ class CodeWorkspaceIntegrationTest {
             String base = "http://127.0.0.1:" + server.getActualPort();
 
             // Plain case-insensitive search finds "APPROVED" across Python & JS (and Java if present)
-            HttpResponse<String> allResp = get(http, base + "/api/v1/code/search?q=approved", null);
+            HttpResponse<String> allResp = get(http, base + "/datasheets/default/api/v1/code/search?q=approved", null);
             assertEquals(200, allResp.statusCode(), allResp.body());
             JsonNode allJson = JsonSupport.MAPPER.readTree(allResp.body());
             assertTrue(allJson.path("totalMatches").asInt() >= 2, "Expected hits across multiple languages: " + allResp.body());
@@ -766,12 +765,12 @@ class CodeWorkspaceIntegrationTest {
             assertTrue(allPaths.stream().anyMatch(p -> p.startsWith("js/")), "Expected JS hit: " + allPaths);
 
             // Case-sensitive search for lowercase "approved" finds no uppercase "APPROVED" hits
-            HttpResponse<String> csResp = get(http, base + "/api/v1/code/search?q=approved&caseSensitive=true", null);
+            HttpResponse<String> csResp = get(http, base + "/datasheets/default/api/v1/code/search?q=approved&caseSensitive=true", null);
             assertEquals(200, csResp.statusCode(), csResp.body());
             assertEquals(0, JsonSupport.MAPPER.readTree(csResp.body()).path("totalMatches").asInt());
 
             // Language filter: python only
-            HttpResponse<String> pyResp = get(http, base + "/api/v1/code/search?q=PromoDiscountGuard&lang=python", null);
+            HttpResponse<String> pyResp = get(http, base + "/datasheets/default/api/v1/code/search?q=PromoDiscountGuard&lang=python", null);
             assertEquals(200, pyResp.statusCode(), pyResp.body());
             JsonNode pyJson = JsonSupport.MAPPER.readTree(pyResp.body());
             assertTrue(pyJson.path("totalMatches").asInt() >= 1);
@@ -780,7 +779,7 @@ class CodeWorkspaceIntegrationTest {
             }
 
             // Language filter: js only
-            HttpResponse<String> jsResp = get(http, base + "/api/v1/code/search?q=SkuBadgeRule&lang=js", null);
+            HttpResponse<String> jsResp = get(http, base + "/datasheets/default/api/v1/code/search?q=SkuBadgeRule&lang=js", null);
             assertEquals(200, jsResp.statusCode(), jsResp.body());
             JsonNode jsJson = JsonSupport.MAPPER.readTree(jsResp.body());
             assertTrue(jsJson.path("totalMatches").asInt() >= 1);
@@ -789,7 +788,7 @@ class CodeWorkspaceIntegrationTest {
             }
 
             // Language filter: java only
-            HttpResponse<String> javaResp = get(http, base + "/api/v1/code/search?q=InventoryFormCodeBehindPlugin&lang=java", null);
+            HttpResponse<String> javaResp = get(http, base + "/datasheets/default/api/v1/code/search?q=InventoryFormCodeBehindPlugin&lang=java", null);
             assertEquals(200, javaResp.statusCode(), javaResp.body());
             JsonNode javaJson = JsonSupport.MAPPER.readTree(javaResp.body());
             assertTrue(javaJson.path("totalMatches").asInt() >= 1);
@@ -799,12 +798,12 @@ class CodeWorkspaceIntegrationTest {
 
             // Valid regex search
             HttpResponse<String> rxOk = get(http,
-                    base + "/api/v1/code/search?q=Promo%5BA-Za-z%5D%2BGuard&regex=true", null);
+                    base + "/datasheets/default/api/v1/code/search?q=Promo%5BA-Za-z%5D%2BGuard&regex=true", null);
             assertEquals(200, rxOk.statusCode(), rxOk.body());
             assertTrue(JsonSupport.MAPPER.readTree(rxOk.body()).path("totalMatches").asInt() >= 1);
 
             // Invalid regex returns HTTP 400
-            HttpResponse<String> rxBad = get(http, base + "/api/v1/code/search?q=%5Bunclosed&regex=true", null);
+            HttpResponse<String> rxBad = get(http, base + "/datasheets/default/api/v1/code/search?q=%5Bunclosed&regex=true", null);
             assertEquals(400, rxBad.statusCode(), rxBad.body());
         }
     }

@@ -1,7 +1,8 @@
 import { closeWorkspacePanel, els, openWorkspacePanel } from "./dom.js";
 import { state } from "./state.js";
 import { confirmDestructiveAction, copyText, escapeHtml, showBanner } from "./utils.js";
-import { apiJson } from "./api.js";
+import { apiJson, clearApiCaches, getCurrentDatasheetId } from "./api.js";
+import { writeStorage } from "./storage.js";
 import { saveCurrentViewState } from "./view-state.js";
 import { clearWorkspaceGrid, loadCellInfo } from "./sidebar.js";
 import { resetSqlSessionCache } from "./sql-sessions.js";
@@ -111,23 +112,26 @@ function syncTransferDirectionUi() {
     }
 }
 
-function populateBackupAndTransferSelectors(list, activeId, info) {
+function populateBackupAndTransferSelectors(list, currentId, info) {
     const fillSelect = (selectEl, preferred) => {
         if (!selectEl) return;
-        const prev = preferred || selectEl.value || activeId;
+        const prev = preferred || selectEl.value || currentId;
         selectEl.innerHTML = "";
         for (const item of list) {
             const opt = document.createElement("option");
             opt.value = item.id;
-            opt.textContent = item.name && item.name !== item.id
-                ? `${item.name} (${item.id})${item.active ? " [Active]" : ""}`
-                : `${item.id}${item.active ? " [Active]" : ""}`;
+            const tags = [];
+            if (item.id === currentId) tags.push("Viewing");
+            if (item.isDefault) tags.push("Default");
+            if (item.loaded) tags.push("Loaded");
+            const suffix = tags.length ? ` [${tags.join(", ")}]` : "";
+            opt.textContent = (item.name && item.name !== item.id ? `${item.name} (${item.id})` : item.id) + suffix;
             selectEl.appendChild(opt);
         }
         if (prev && list.some(x => x.id === prev)) {
             selectEl.value = prev;
-        } else if (activeId && list.some(x => x.id === activeId)) {
-            selectEl.value = activeId;
+        } else if (currentId && list.some(x => x.id === currentId)) {
+            selectEl.value = currentId;
         }
     };
     fillSelect(els.dsWsBackupId, null);
@@ -172,29 +176,40 @@ export function setDsWsError(msg = "") {
 export function renderDatasheetModalList() {
     if (!els.dsWsList) return;
     const info = state.cellInfo || {};
-    const active = info.activeDatasheet || {};
-    if (els.dsWsEditName) els.dsWsEditName.value = active.name || active.id || "";
-    if (els.dsWsEditDesc) els.dsWsEditDesc.value = active.description || "";
+    const current = info.datasheet || {};
+    const currentId = current.id || getCurrentDatasheetId();
+    const defaultId = info.defaultDatasheetId || null;
+    if (els.dsWsEditName) els.dsWsEditName.value = current.name || currentId || "";
+    if (els.dsWsEditDesc) els.dsWsEditDesc.value = current.description || "";
     if (els.dsWsEditCodeDir) {
-        els.dsWsEditCodeDir.value = active.customCodeDir || "";
-        els.dsWsEditCodeDir.placeholder = active.codeDir || "<dataDir>/datasheets/<id>/code";
+        els.dsWsEditCodeDir.value = current.customCodeDir || "";
+        els.dsWsEditCodeDir.placeholder = current.codeDir || "<dataDir>/datasheets/<id>/code";
     }
 
     els.dsWsList.innerHTML = "";
     const list = info.datasheets || [];
     for (const item of list) {
+        const isViewing = item.id === currentId;
+        const isDefault = Boolean(item.isDefault || (defaultId && item.id === defaultId));
+        const isLoaded = Boolean(item.loaded);
+
         const card = document.createElement("div");
-        card.className = `ws-card${item.active ? " is-active" : ""}`;
+        card.className = `ws-card${isViewing ? " is-active" : ""}`;
         card.dataset.datasheetId = item.id;
 
         const infoDiv = document.createElement("div");
         infoDiv.className = "ws-card-info";
         const titleDiv = document.createElement("div");
         titleDiv.className = "ws-card-title";
-        titleDiv.innerHTML = `${escapeHtml(item.name || item.id)} <code>${escapeHtml(item.id)}</code>${item.active ? `<span class="ds-badge ok">Active</span>` : ""}`;
+        const badges = [
+            isViewing ? `<span class="ds-badge ok">Viewing</span>` : "",
+            isLoaded ? `<span class="ds-badge ok">Loaded</span>` : `<span class="ds-badge">Unloaded</span>`,
+            isDefault ? `<span class="ds-badge sys">Default</span>` : ""
+        ].filter(Boolean).join(" ");
+        titleDiv.innerHTML = `${escapeHtml(item.name || item.id)} <code>${escapeHtml(item.id)}</code> ${badges}`;
         infoDiv.appendChild(titleDiv);
 
-        const wsUri = item.uri || (info.cellId ? `ds://${info.cellId}/datasheets/${item.id}` : "");
+        const wsUri = item.uri || (info.cellId ? `ds://${info.cellId}/datasheets/${encodeURIComponent(item.id)}` : "");
         const metaDiv = document.createElement("div");
         metaDiv.className = "ws-card-meta";
         const descPart = item.description ? ` · ${item.description}` : "";
@@ -206,13 +221,38 @@ export function renderDatasheetModalList() {
 
         const actionsDiv = document.createElement("div");
         actionsDiv.className = "ws-card-actions";
-        if (!item.active) {
-            const actBtn = document.createElement("button");
-            actBtn.type = "button";
-            actBtn.className = "btn-mini";
-            actBtn.textContent = "Activate";
-            actBtn.addEventListener("click", () => void activateDatasheet(item.id));
-            actionsDiv.appendChild(actBtn);
+        if (!isViewing) {
+            const openBtn = document.createElement("button");
+            openBtn.type = "button";
+            openBtn.className = "btn-mini";
+            openBtn.textContent = "Open";
+            openBtn.addEventListener("click", () => void openDatasheet(item.id));
+            actionsDiv.appendChild(openBtn);
+        }
+        if (!isDefault) {
+            const defBtn = document.createElement("button");
+            defBtn.type = "button";
+            defBtn.className = "btn-mini";
+            defBtn.textContent = "Set Default";
+            defBtn.addEventListener("click", () => void setDefaultDatasheet(item.id));
+            actionsDiv.appendChild(defBtn);
+        }
+        if (isLoaded) {
+            const saveBtn = document.createElement("button");
+            saveBtn.type = "button";
+            saveBtn.className = "btn-mini";
+            saveBtn.textContent = "Save";
+            saveBtn.addEventListener("click", () => void saveDatasheetSnapshot(item.id));
+            actionsDiv.appendChild(saveBtn);
+
+            if (!isViewing) {
+                const unloadBtn = document.createElement("button");
+                unloadBtn.type = "button";
+                unloadBtn.className = "btn-mini";
+                unloadBtn.textContent = "Unload";
+                unloadBtn.addEventListener("click", () => void unloadDatasheet(item.id));
+                actionsDiv.appendChild(unloadBtn);
+            }
         }
         const expBtn = document.createElement("button");
         expBtn.type = "button";
@@ -243,7 +283,7 @@ export function renderDatasheetModalList() {
         });
         actionsDiv.appendChild(xferBtn);
 
-        if (!item.active) {
+        if (!isViewing && list.length > 1) {
             const delBtn = document.createElement("button");
             delBtn.type = "button";
             delBtn.className = "btn-danger-mini";
@@ -254,7 +294,7 @@ export function renderDatasheetModalList() {
         card.appendChild(actionsDiv);
         els.dsWsList.appendChild(card);
     }
-    populateBackupAndTransferSelectors(list, active.id || "default", info);
+    populateBackupAndTransferSelectors(list, currentId || "default", info);
     syncTransferDirectionUi();
     renderDatasourceRenamesList(info.datasourceRenames || []);
 }
@@ -314,33 +354,88 @@ export async function openDatasheetModal(initialTab = "workspaces") {
     }
 }
 
-export async function activateDatasheet(id, options = {}) {
+export async function openDatasheet(id, options = {}) {
     if (!id) return false;
-    const { autoOpenDefault = true, preserveView = false } = options;
+    const { autoOpenDefault = true, preserveView = false, pushHistory = true } = options;
+    const prevId = state.currentDatasheetId;
     setDsWsError("");
-    const res = await apiJson(`/api/v1/datasheets/${encodeURIComponent(id)}/activate`, {
-        method: "POST",
-        actionLabel: `Activate Datasheet '${id}'`,
-        retryFn: () => activateDatasheet(id, options),
-        isMutation: true
-    });
-    if (!res.ok) {
-        const msg = res.data?.error || `Failed to switch Datasheet (${res.status})`;
-        setDsWsError(msg);
-        showBanner("error", msg);
-        await loadCellInfo({ autoOpenDefault: false });
-        return false;
-    }
+
     if (els.datasheetModal && !els.datasheetModal.classList.contains("hidden")) {
         closeWorkspacePanel(els.datasheetModal);
     }
+    appActions.closeLiveStream?.();
+    appActions.closeDebugWebSocket?.();
+    clearApiCaches();
     resetSqlSessionCache();
     if (!preserveView) {
         saveCurrentViewState();
         clearWorkspaceGrid({ syncLocation: false });
     }
-    await loadCellInfo({ autoOpenDefault });
-    showBanner("ok", `Switched active Datasheet to '${res.data.datasheet?.name || id}'.`);
+    state.currentDatasheetId = String(id).trim();
+    const loaded = await loadCellInfo({ autoOpenDefault, datasheetId: state.currentDatasheetId });
+    if (!loaded) {
+        state.currentDatasheetId = prevId;
+        setDsWsError(`Failed to open Datasheet '${id}'.`);
+        if (prevId) {
+            await loadCellInfo({ autoOpenDefault: false, datasheetId: prevId });
+            appActions.connectLiveStream?.();
+        }
+        return false;
+    }
+    const resolvedId = state.currentDatasheetId || String(id).trim();
+    writeStorage("datasheet.currentDatasheetId", resolvedId);
+    if (window.history) {
+        const nextPath = `/datasheets/${encodeURIComponent(resolvedId)}`;
+        if (window.location.pathname !== nextPath) {
+            if (pushHistory && typeof window.history.pushState === "function") {
+                window.history.pushState({ datasheetId: resolvedId }, "", nextPath);
+            } else if (typeof window.history.replaceState === "function") {
+                window.history.replaceState({ datasheetId: resolvedId }, "", nextPath);
+            }
+        }
+    }
+    appActions.connectLiveStream?.();
+    showBanner("ok", `Viewing Datasheet '${state.cellInfo?.datasheet?.name || resolvedId}'.`);
+    return true;
+}
+
+export async function setDefaultDatasheet(id) {
+    if (!id) return false;
+    setDsWsError("");
+    const res = await apiJson(`/api/v1/datasheets/${encodeURIComponent(id)}/set-default`, {
+        method: "POST",
+        actionLabel: `Set default Datasheet '${id}'`,
+        isMutation: true
+    });
+    if (!res.ok) {
+        const msg = res.data?.error || `Failed to set default Datasheet (${res.status})`;
+        setDsWsError(msg);
+        showBanner("error", msg);
+        return false;
+    }
+    await loadCellInfo({ autoOpenDefault: false });
+    renderDatasheetModalList();
+    showBanner("ok", `Default Datasheet set to '${id}'.`);
+    return true;
+}
+
+export async function unloadDatasheet(id) {
+    if (!id) return false;
+    setDsWsError("");
+    const res = await apiJson(`/api/v1/datasheets/${encodeURIComponent(id)}/unload`, {
+        method: "POST",
+        actionLabel: `Unload Datasheet '${id}'`,
+        isMutation: true
+    });
+    if (!res.ok) {
+        const msg = res.data?.error || `Failed to unload Datasheet (${res.status})`;
+        setDsWsError(msg);
+        showBanner("error", msg);
+        return false;
+    }
+    await loadCellInfo({ autoOpenDefault: false });
+    renderDatasheetModalList();
+    showBanner("ok", `Unloaded Datasheet '${id}'.`);
     return true;
 }
 
@@ -350,7 +445,7 @@ export async function submitCreateDatasheet() {
     const description = (els.dsWsCreateDesc?.value || "").trim() || null;
     const dataDir = (els.dsWsCreateDir?.value || "").trim() || null;
     const codeDir = (els.dsWsCreateCodeDir?.value || "").trim() || null;
-    const cloneActive = Boolean(els.dsWsCloneActive?.checked);
+    const cloneCurrent = Boolean(els.dsWsCloneActive?.checked);
 
     setDsWsError("");
     if (!id) {
@@ -358,7 +453,10 @@ export async function submitCreateDatasheet() {
         return;
     }
 
-    const payload = { id, name, description, cloneActive, activate: true };
+    const payload = { id, name, description };
+    if (cloneCurrent) {
+        payload.cloneFromId = getCurrentDatasheetId();
+    }
     if (dataDir) payload.dataDir = dataDir;
     if (codeDir) payload.codeDir = codeDir;
 
@@ -374,18 +472,16 @@ export async function submitCreateDatasheet() {
         return;
     }
     closeWorkspacePanel(els.datasheetModal);
-    saveCurrentViewState();
-    clearWorkspaceGrid({ syncLocation: false });
-    await loadCellInfo();
-    showBanner("ok", `${cloneActive ? "Cloned into" : "Created"} Datasheet '${res.data.datasheet?.name || id}'.`);
+    await openDatasheet(res.data.datasheet?.id || id, { autoOpenDefault: true, pushHistory: true });
+    showBanner("ok", `${cloneCurrent ? "Cloned into" : "Created"} Datasheet '${res.data.datasheet?.name || id}'.`);
 }
 
 export async function submitUpdateDatasheetMeta() {
-    const activeId = state.cellInfo?.activeDatasheet?.id || "default";
+    const currentId = getCurrentDatasheetId();
     const name = (els.dsWsEditName?.value || "").trim();
     const description = els.dsWsEditDesc?.value ?? "";
     const codeDirVal = els.dsWsEditCodeDir ? els.dsWsEditCodeDir.value.trim() : null;
-    const prevCustomCodeDir = (state.cellInfo?.activeDatasheet?.customCodeDir || "").trim();
+    const prevCustomCodeDir = (state.cellInfo?.datasheet?.customCodeDir || "").trim();
     setDsWsError("");
     if (!name) {
         setDsWsError("Datasheet name must not be blank.");
@@ -395,10 +491,10 @@ export async function submitUpdateDatasheetMeta() {
     if (els.dsWsEditCodeDir && codeDirVal !== prevCustomCodeDir) {
         body.codeDir = codeDirVal || "";
     }
-    const res = await apiJson(`/api/v1/datasheets/${encodeURIComponent(activeId)}`, {
+    const res = await apiJson(`/api/v1/datasheets/${encodeURIComponent(currentId)}`, {
         method: "PATCH",
         body: JSON.stringify(body),
-        actionLabel: `Update Datasheet '${activeId}' metadata`,
+        actionLabel: `Update Datasheet '${currentId}' metadata`,
         retryFn: () => submitUpdateDatasheetMeta(),
         isMutation: true
     });
@@ -408,28 +504,29 @@ export async function submitUpdateDatasheetMeta() {
     }
     await loadCellInfo();
     renderDatasheetModalList();
-    showBanner("ok", `Updated Datasheet '${activeId}' settings.`);
+    showBanner("ok", `Updated Datasheet '${currentId}' settings.`);
 }
 
-export async function saveActiveDatasheetSnapshot() {
+export async function saveDatasheetSnapshot(targetId = null) {
+    const id = targetId || getCurrentDatasheetId();
     setDsWsError("");
-    const res = await apiJson("/api/v1/datasheets/active/save", {
+    const res = await apiJson(`/api/v1/datasheets/${encodeURIComponent(id)}/save`, {
         method: "POST",
-        actionLabel: "Save Datasheet snapshot",
-        retryFn: () => saveActiveDatasheetSnapshot(),
+        actionLabel: `Save Datasheet '${id}' snapshot`,
+        retryFn: () => saveDatasheetSnapshot(targetId),
         isMutation: true
     });
     if (!res.ok) {
         setDsWsError(res.data?.error || `Save failed (${res.status})`);
         return;
     }
-    await loadCellInfo();
+    await loadCellInfo({ autoOpenDefault: false });
     renderDatasheetModalList();
-    showBanner("ok", `Saved Datasheet '${res.data.datasheet?.id || "active"}' to disk.`);
+    showBanner("ok", `Saved Datasheet '${res.data.datasheet?.id || id}' to disk.`);
 }
 
 export async function exportDatasheetManifest(targetId = null) {
-    const id = targetId || state.cellInfo?.activeDatasheet?.id || "default";
+    const id = targetId || getCurrentDatasheetId();
     setDsWsError("");
     const res = await apiJson(`/api/v1/datasheets/${encodeURIComponent(id)}/export`, {
         actionLabel: `Export Datasheet '${id}'`,
@@ -469,7 +566,7 @@ export async function importDatasheetJson() {
     }
     const res = await apiJson("/api/v1/datasheets/import", {
         method: "POST",
-        body: JSON.stringify({ datasheet: parsed, overwrite, activate: true }),
+        body: JSON.stringify({ datasheet: parsed, overwrite }),
         actionLabel: "Import Datasheet manifest",
         retryFn: () => importDatasheetJson(),
         isMutation: true
@@ -478,11 +575,14 @@ export async function importDatasheetJson() {
         setDsWsError(res.data?.error || `Import failed (${res.status})`);
         return;
     }
+    const importedId = res.data.datasheet?.id || parsed?.id;
     closeWorkspacePanel(els.datasheetModal);
-    saveCurrentViewState();
-    clearWorkspaceGrid({ syncLocation: false });
-    await loadCellInfo();
-    showBanner("ok", `Imported and activated Datasheet '${res.data.datasheet?.name || res.data.activeDatasheetId}'.`);
+    if (importedId) {
+        await openDatasheet(importedId, { autoOpenDefault: true, pushHistory: true });
+    } else {
+        await loadCellInfo({ autoOpenDefault: false });
+    }
+    showBanner("ok", `Imported Datasheet '${res.data.datasheet?.name || importedId}'.`);
 }
 
 export async function executeDeleteDatasheetById(id) {
@@ -519,7 +619,7 @@ function buildAuthHeaders(extra = {}) {
 }
 
 export async function downloadDatasheetBackup() {
-    const id = els.dsWsBackupId?.value || state.cellInfo?.activeDatasheet?.id || "default";
+    const id = els.dsWsBackupId?.value || getCurrentDatasheetId();
     const includeDerivedMig = Boolean(els.dsWsBackupIncludeDerivedMig?.checked);
     const params = new URLSearchParams({
         includeDatabases: String(Boolean(els.dsWsBackupIncludeDbs?.checked)),
@@ -710,16 +810,16 @@ export async function restoreDatasheetBackup() {
             setInlineStatus(els.dsWsRestoreStatus, "error", data?.error || `Restore failed (${res.status})`);
             return;
         }
-        const msg = `Restored '${data.datasheetName || data.datasheetId}' (${data.datasheetId})${data.activated ? " and activated it" : ""}.`;
+        const openAfter = Boolean(els.dsWsRestoreActivate?.checked);
+        const msg = `Restored '${data.datasheetName || data.datasheetId}' (${data.datasheetId}).`;
         setInlineStatus(els.dsWsRestoreStatus, "ok", msg);
         showBanner("ok", msg);
-        if (data.activated) {
-            resetSqlSessionCache();
-            saveCurrentViewState();
-            clearWorkspaceGrid({ syncLocation: false });
+        if (openAfter && data.datasheetId) {
+            await openDatasheet(data.datasheetId, { autoOpenDefault: true, pushHistory: true });
+        } else {
+            await loadCellInfo({ autoOpenDefault: false });
+            renderDatasheetModalList();
         }
-        await loadCellInfo({ autoOpenDefault: Boolean(data.activated) });
-        renderDatasheetModalList();
     } catch (err) {
         setInlineStatus(els.dsWsRestoreStatus, "error", `Restore failed: ${err?.message || err}`);
     }
@@ -750,12 +850,12 @@ export async function discoverRemoteCellDatasheets() {
             const opt = document.createElement("option");
             opt.value = item.id;
             opt.textContent = item.name && item.name !== item.id
-                ? `${item.name} (${item.id})${item.active ? " [Active]" : ""}`
-                : `${item.id}${item.active ? " [Active]" : ""}`;
+                ? `${item.name} (${item.id})${item.isDefault ? " [Default]" : ""}`
+                : `${item.id}${item.isDefault ? " [Default]" : ""}`;
             els.dsWsPullSourceSelect.appendChild(opt);
         }
     }
-    const firstId = res.data?.activeDatasheetId || list[0]?.id || "";
+    const firstId = res.data?.defaultDatasheetId || list[0]?.id || "";
     if (firstId && els.dsWsPullSourceId) {
         els.dsWsPullSourceId.value = firstId;
     }
@@ -802,7 +902,7 @@ export async function submitDatasheetTransfer() {
 
     const srcId = isPull
         ? String(els.dsWsPullSourceId?.value || els.dsWsPullSourceSelect?.value || "").trim()
-        : (els.dsWsTransferSourceId?.value || state.cellInfo?.activeDatasheet?.id || "default");
+        : (els.dsWsTransferSourceId?.value || getCurrentDatasheetId());
     const targetId = isPull
         ? (String(els.dsWsPullTargetId?.value || "").trim() || null)
         : (String(els.dsWsTransferTargetId?.value || "").trim() || null);
@@ -871,14 +971,13 @@ export async function submitDatasheetTransfer() {
     const msg = `${isPull ? "Pulled" : "Pushed"} '${res.data.sourceDatasheetId}' → '${res.data.targetDatasheetId}' (${res.data.mode}).`;
     setInlineStatus(els.dsWsTransferStatus, "ok", msg);
     showBanner("ok", msg);
-    if (isPull || res.data.sourceDeleted || res.data.switchedSourceActiveTo) {
-        if ((isPull && activate) || res.data.switchedSourceActiveTo) {
-            resetSqlSessionCache();
-            saveCurrentViewState();
-            clearWorkspaceGrid({ syncLocation: false });
+    if (isPull || res.data.sourceDeleted) {
+        if (isPull && activate && res.data.targetDatasheetId) {
+            await openDatasheet(res.data.targetDatasheetId, { autoOpenDefault: true, pushHistory: true });
+        } else {
+            await loadCellInfo({ autoOpenDefault: false });
+            renderDatasheetModalList();
         }
-        await loadCellInfo({ autoOpenDefault: Boolean((isPull && activate) || res.data.switchedSourceActiveTo) });
-        renderDatasheetModalList();
     }
 }
 
@@ -887,9 +986,9 @@ export function wireDatasheetWorkspaceEvents() {
     if (els.datasheetSelect) {
         els.datasheetSelect.addEventListener("change", () => {
             const chosen = els.datasheetSelect.value;
-            const current = state.cellInfo?.activeDatasheet?.id;
+            const current = getCurrentDatasheetId();
             if (chosen && chosen !== current) {
-                void activateDatasheet(chosen);
+                void openDatasheet(chosen, { pushHistory: true });
             }
         });
     }
@@ -908,7 +1007,7 @@ export function wireDatasheetWorkspaceEvents() {
     if (els.dsWsTabBtnTransfer) els.dsWsTabBtnTransfer.addEventListener("click", () => switchDsWsTab("transfer"));
     if (els.dsWsTabBtnImport) els.dsWsTabBtnImport.addEventListener("click", () => switchDsWsTab("import"));
     if (els.dsWsSaveMetaBtn) els.dsWsSaveMetaBtn.addEventListener("click", () => void submitUpdateDatasheetMeta());
-    if (els.dsWsSaveSnapshotBtn) els.dsWsSaveSnapshotBtn.addEventListener("click", () => void saveActiveDatasheetSnapshot());
+    if (els.dsWsSaveSnapshotBtn) els.dsWsSaveSnapshotBtn.addEventListener("click", () => void saveDatasheetSnapshot());
     if (els.dsWsCreateSubmit) els.dsWsCreateSubmit.addEventListener("click", () => void submitCreateDatasheet());
     if (els.dsWsExportBtn) els.dsWsExportBtn.addEventListener("click", () => void exportDatasheetManifest());
     if (els.dsWsImportSubmit) els.dsWsImportSubmit.addEventListener("click", () => void importDatasheetJson());

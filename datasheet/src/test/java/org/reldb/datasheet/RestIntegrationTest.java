@@ -57,7 +57,7 @@ class RestIntegrationTest {
 
             // --- Phase 1: Hosted PLUGIN endpoint (GET quote) ---
             HttpResponse<String> quoteRes = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/endpoints/quotes/SKU-1001?qty=4&discount=0.10"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/endpoints/quotes/SKU-1001?qty=4&discount=0.10"))
                             .GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, quoteRes.statusCode(), quoteRes.body());
@@ -70,7 +70,7 @@ class RestIntegrationTest {
 
             // --- Phase 1: Hosted PLUGIN endpoint enforces PriceGuardPlugin via CellContext.updateRow ---
             HttpResponse<String> badPrice = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/endpoints/quotes/SKU-1001/price"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/endpoints/quotes/SKU-1001/price"))
                             .header("Content-Type", "application/json")
                             .method("PATCH", HttpRequest.BodyPublishers.ofString("{\"price\": 99.99}"))
                             .build(),
@@ -79,7 +79,7 @@ class RestIntegrationTest {
             assertTrue(badPrice.body().contains("20%"));
 
             HttpResponse<String> okPrice = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/endpoints/quotes/SKU-1001/price"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/endpoints/quotes/SKU-1001/price"))
                             .header("Content-Type", "application/json")
                             .method("PATCH", HttpRequest.BodyPublishers.ofString("{\"price\": 50.00}"))
                             .build(),
@@ -89,14 +89,14 @@ class RestIntegrationTest {
 
             // --- Phase 1: Endpoints virtual grid & live toggle ---
             HttpResponse<String> epSchemaRes = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/endpoints/schema")).GET().build(),
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/endpoints/schema")).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, epSchemaRes.statusCode(), epSchemaRes.body());
             TableMetadata epSchema = JsonSupport.MAPPER.readValue(epSchemaRes.body(), TableMetadata.class);
             assertEquals("Endpoints", epSchema.tableName());
 
             HttpResponse<String> epRowsRes = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/endpoints/rows")).GET().build(),
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/endpoints/rows")).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, epRowsRes.statusCode(), epRowsRes.body());
             QueryResult epRows = JsonSupport.MAPPER.readValue(epRowsRes.body(), QueryResult.class);
@@ -104,7 +104,7 @@ class RestIntegrationTest {
 
             // Disable ep-get-quote -> 404, then re-enable -> 200
             HttpResponse<String> disableRes = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/endpoints/ep-get-quote"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/endpoints/ep-get-quote"))
                             .header("Content-Type", "application/json")
                             .method("PATCH", HttpRequest.BodyPublishers.ofString("{\"enabled\": false}"))
                             .build(),
@@ -112,12 +112,12 @@ class RestIntegrationTest {
             assertEquals(200, disableRes.statusCode(), disableRes.body());
 
             HttpResponse<String> disabledCall = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/endpoints/quotes/SKU-1001")).GET().build(),
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/endpoints/quotes/SKU-1001")).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(404, disabledCall.statusCode(), disabledCall.body());
 
             http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/endpoints/ep-get-quote"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/endpoints/ep-get-quote"))
                             .header("Content-Type", "application/json")
                             .method("PATCH", HttpRequest.BodyPublishers.ofString("{\"enabled\": true}"))
                             .build(),
@@ -125,7 +125,7 @@ class RestIntegrationTest {
 
             // --- Phase 2: Declarative SQL endpoint ---
             HttpResponse<String> lowStockRes = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/endpoints/inventory/low-stock?threshold=50"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/endpoints/inventory/low-stock?threshold=50"))
                             .GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, lowStockRes.statusCode(), lowStockRes.body());
@@ -134,7 +134,7 @@ class RestIntegrationTest {
 
             // --- Phase 2: Hook-guarded TABLE_RESOURCE full CRUD ---
             HttpResponse<String> createRes = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/endpoints/inventory/items"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/endpoints/inventory/items"))
                             .header("Content-Type", "application/json")
                             .POST(HttpRequest.BodyPublishers.ofString("""
                                     {"sku":"SKU-9001","name":"Laser Level","category":"Hardware","price":100.0,"stock":12,"status":"Active"}
@@ -146,7 +146,7 @@ class RestIntegrationTest {
             assertFalse(createdId.isBlank());
 
             HttpResponse<String> getItemRes = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/endpoints/inventory/items/" + createdId))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/endpoints/inventory/items/" + createdId))
                             .GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, getItemRes.statusCode(), getItemRes.body());
@@ -154,7 +154,7 @@ class RestIntegrationTest {
 
             // PUT > 20% price jump rejected by PriceGuardPlugin
             HttpResponse<String> badPutRes = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/endpoints/inventory/items/" + createdId))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/endpoints/inventory/items/" + createdId))
                             .header("Content-Type", "application/json")
                             .PUT(HttpRequest.BodyPublishers.ofString("{\"price\": 180.0}"))
                             .build(),
@@ -163,7 +163,7 @@ class RestIntegrationTest {
 
             // PUT within 20% approved
             HttpResponse<String> goodPutRes = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/endpoints/inventory/items/" + createdId))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/endpoints/inventory/items/" + createdId))
                             .header("Content-Type", "application/json")
                             .PUT(HttpRequest.BodyPublishers.ofString("{\"price\": 115.0}"))
                             .build(),
@@ -172,15 +172,15 @@ class RestIntegrationTest {
 
             // DELETE item
             HttpResponse<String> delRes = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/endpoints/inventory/items/" + createdId))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/endpoints/inventory/items/" + createdId))
                             .DELETE().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, delRes.statusCode(), delRes.body());
 
             // --- Phase 2: RestCellContext verb-aware callEndpoint & guarded CRUD ---
-            RestCellContext restCtx = new RestCellContext("test-cell", baseUrl, "inventory");
+            RestCellContext restCtx = new RestCellContext("test-cell", baseUrl + "/datasheets/default", "inventory");
             CellResponse epCall = restCtx.callEndpoint(
-                    "GET", "ds://test-cell/endpoints/quotes/SKU-1001", Map.of("qty", "2"), null);
+                    "GET", "ds://test-cell/datasheets/default/endpoints/quotes/SKU-1001", Map.of("qty", "2"), null);
             assertTrue(epCall.success(), String.valueOf(epCall.error()));
             JsonNode epCallBody = JsonSupport.MAPPER.valueToTree(epCall.body());
             assertEquals(100.0, epCallBody.get("total").asDouble(), 0.001);
@@ -235,7 +235,7 @@ class RestIntegrationTest {
                     """.formatted(upstream.baseUrl());
 
             HttpResponse<String> mountRes = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/rest"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/rest"))
                             .header("Content-Type", "application/json")
                             .POST(HttpRequest.BodyPublishers.ofString(mountPayload))
                             .build(),
@@ -244,7 +244,7 @@ class RestIntegrationTest {
 
             // 2. Inspect schema -> infers columns including DatasheetType.JSON for nested metadata object
             HttpResponse<String> schemaRes = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/rest/ext-api/resources/Products/schema"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/rest/ext-api/resources/Products/schema"))
                             .GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, schemaRes.statusCode());
@@ -257,7 +257,7 @@ class RestIntegrationTest {
 
             // 3. Query rows with query parameter filter (?category=Hardware)
             HttpResponse<String> filteredRowsRes = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/rest/ext-api/resources/Products/rows?category=Hardware"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/rest/ext-api/resources/Products/rows?category=Hardware"))
                             .GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, filteredRowsRes.statusCode());
@@ -267,7 +267,7 @@ class RestIntegrationTest {
 
             // 4. Attach PriceGuardPlugin hook to external REST datasource rest:ext-api / Products / price
             HttpResponse<String> hookRes = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/logic/hooks"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/logic/hooks"))
                             .header("Content-Type", "application/json")
                             .POST(HttpRequest.BodyPublishers.ofString("""
                                     {
@@ -289,7 +289,7 @@ class RestIntegrationTest {
             // 5. Attempt >20% price increase on external REST item -> blocked at 422 BEFORE hitting upstream!
             int writesBefore = upstream.writeCount.get();
             HttpResponse<String> rejectedRestPatch = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/rest/ext-api/resources/Products/rows/101"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/rest/ext-api/resources/Products/rows/101"))
                             .header("Content-Type", "application/json")
                             .method("PATCH", HttpRequest.BodyPublishers.ofString("{\"price\": 200.0}"))
                             .build(),
@@ -299,7 +299,7 @@ class RestIntegrationTest {
 
             // 6. Valid price update (+10%) succeeds via PATCH and updates upstream
             HttpResponse<String> approvedRestPatch = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/rest/ext-api/resources/Products/rows/101"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/rest/ext-api/resources/Products/rows/101"))
                             .header("Content-Type", "application/json")
                             .method("PATCH", HttpRequest.BodyPublishers.ofString("{\"price\": 88.0}"))
                             .build(),
@@ -309,7 +309,7 @@ class RestIntegrationTest {
 
             // 7. POST insert, PUT full-row merge, custom action, and DELETE on external REST datasource
             HttpResponse<String> insertRestRes = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/rest/ext-api/resources/Products/rows"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/rest/ext-api/resources/Products/rows"))
                             .header("Content-Type", "application/json")
                             .POST(HttpRequest.BodyPublishers.ofString("""
                                     {"name":"Oscilloscope","category":"Electronics","price":300.0,"stock":5,"metadata":{"warranty":"2y"}}
@@ -321,7 +321,7 @@ class RestIntegrationTest {
             assertFalse(newId.isBlank());
 
             HttpResponse<String> putRestRes = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/rest/ext-api/resources/Products/rows/" + newId))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/rest/ext-api/resources/Products/rows/" + newId))
                             .header("Content-Type", "application/json")
                             .PUT(HttpRequest.BodyPublishers.ofString("{\"price\": 330.0}"))
                             .build(),
@@ -330,7 +330,7 @@ class RestIntegrationTest {
 
             // Non-CRUD imperative action (POST /products/{id}/restock)
             HttpResponse<String> actionRes = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/rest/ext-api/resources/Products/actions/restock"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/rest/ext-api/resources/Products/actions/restock"))
                             .header("Content-Type", "application/json")
                             .POST(HttpRequest.BodyPublishers.ofString("""
                                     {"pathParams":{"id":"%s"},"body":{"delta":15}}
@@ -343,22 +343,22 @@ class RestIntegrationTest {
 
             // Delete created item
             HttpResponse<String> deleteRestRes = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/rest/ext-api/resources/Products/rows/" + newId))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/rest/ext-api/resources/Products/rows/" + newId))
                             .DELETE().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, deleteRestRes.statusCode());
 
             // 8. RestCellContext proxies ds://test-cell/rest:ext-api/... with Cell-managed API key
-            RestCellContext restCtx = new RestCellContext("test-cell", baseUrl, "inventory");
+            RestCellContext restCtx = new RestCellContext("test-cell", baseUrl + "/datasheets/default", "inventory");
             CellResponse proxyCall = restCtx.callEndpoint(
-                    "GET", "ds://test-cell/rest:ext-api/products", Map.of("category", "Hardware"), null);
+                    "GET", "ds://test-cell/datasheets/default/rest:ext-api/products", Map.of("category", "Hardware"), null);
             assertTrue(proxyCall.success());
             JsonNode proxyData = JsonSupport.MAPPER.valueToTree(proxyCall.body()).path("data");
             assertEquals(1, proxyData.size());
 
             // 9. OpenAPI 3.1 import: import THIS Cell's own OpenAPI spec as a REST datasource and query it!
             HttpResponse<String> openApiRes = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/endpoints/openapi.json")).GET().build(),
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/endpoints/openapi.json")).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, openApiRes.statusCode());
             JsonNode openApiSpec = JsonSupport.MAPPER.readTree(openApiRes.body());
@@ -367,7 +367,7 @@ class RestIntegrationTest {
             importReq.put("id", "self-api");
             importReq.put("spec", openApiSpec);
             HttpResponse<String> importRes = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/rest/import-openapi"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/rest/import-openapi"))
                             .header("Content-Type", "application/json")
                             .POST(HttpRequest.BodyPublishers.ofString(JsonSupport.MAPPER.writeValueAsString(importReq)))
                             .build(),
@@ -391,7 +391,7 @@ class RestIntegrationTest {
 
             // 1. Verify OpenAPI 3.1.0 export
             HttpResponse<String> openApiRes = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/endpoints/openapi.json")).GET().build(),
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/endpoints/openapi.json")).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, openApiRes.statusCode());
             JsonNode spec = JsonSupport.MAPPER.readTree(openApiRes.body());
@@ -423,7 +423,7 @@ class RestIntegrationTest {
                     "content", updatedManifest,
                     "message", "Add /inventory/categories SQL endpoint");
             HttpResponse<String> gitCommitRes = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/logic/repos/code/files/endpoints.json"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/logic/repos/code/files/endpoints.json"))
                             .header("Content-Type", "application/json")
                             .PUT(HttpRequest.BodyPublishers.ofString(JsonSupport.MAPPER.writeValueAsString(gitPutBody)))
                             .build(),
@@ -434,7 +434,7 @@ class RestIntegrationTest {
 
             // 3. Call the hot-reloaded endpoint immediately
             HttpResponse<String> catRes = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/endpoints/inventory/categories")).GET().build(),
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/endpoints/inventory/categories")).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, catRes.statusCode());
             JsonNode catBody = JsonSupport.MAPPER.readTree(catRes.body());
@@ -442,7 +442,7 @@ class RestIntegrationTest {
 
             // 4. Verify OpenAPI reflects the newly hot-reloaded manifest
             HttpResponse<String> openApiAfter = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/endpoints/openapi.json")).GET().build(),
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/endpoints/openapi.json")).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertTrue(JsonSupport.MAPPER.readTree(openApiAfter.body()).path("paths").has("/inventory/categories"));
         }

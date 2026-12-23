@@ -1,5 +1,5 @@
 import { actions as appActions } from "./actions.js";
-import { apiJson } from "./api.js";
+import { apiJson, dsUrl } from "./api.js";
 import { closeAllWorkspacePanels, els } from "./dom.js";
 import { closeLookupDropdown } from "./grid-lookups.js";
 import { state } from "./state.js";
@@ -1458,7 +1458,7 @@ export async function downloadErdExport(format) {
         body.positions = customPositions;
     }
 
-    const url = `/api/v1/datasources/${encodeURIComponent(dbId)}/erd/export`;
+    const url = dsUrl(`/api/v1/datasources/${encodeURIComponent(dbId)}/erd/export`);
     const headers = { "Content-Type": "application/json" };
     if (state.authToken && isSameOriginUrl(url)) {
         headers.Authorization = `Bearer ${state.authToken}`;

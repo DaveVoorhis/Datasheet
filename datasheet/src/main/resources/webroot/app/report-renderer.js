@@ -6,6 +6,19 @@
 
 import { isSameOriginUrl } from "../shared/dom-utils.js";
 
+function reportDsUrl(path) {
+    const raw = String(path || "");
+    if (!raw || raw.startsWith("/datasheets/")) return raw;
+    const dsId = document.documentElement?.dataset?.pwaDatasheetId
+        || (() => {
+            const m = String(window.location.pathname || "").match(/^\/datasheets\/([^/?#]+)(?:\/|$)/i);
+            return m && m[1] ? decodeURIComponent(m[1]) : null;
+        })()
+        || new URLSearchParams(window.location.search).get("datasheet")
+        || "default";
+    return `/datasheets/${encodeURIComponent(String(dsId).trim() || "default")}${raw.startsWith("/") ? raw : `/${raw}`}`;
+}
+
 let mountedReportCharts = [];
 let plotlyLoadPromise = null;
 let themeObserverStarted = false;
@@ -105,7 +118,7 @@ export function buildThemedPlotlyLayout(baseLayout, isDark) {
 }
 
 function loadChartFallbackImage(img, reportId, chartId, authToken) {
-    const url = `/api/v1/reports/${encodeURIComponent(reportId)}/charts/${encodeURIComponent(chartId)}.png?dark=${isDarkThemeActive()}`;
+    const url = reportDsUrl(`/api/v1/reports/${encodeURIComponent(reportId)}/charts/${encodeURIComponent(chartId)}.png?dark=${isDarkThemeActive()}`);
     revokeChartBlobUrl(img);
     if (!authToken || !isSameOriginUrl(url)) {
         img.src = url;
@@ -845,7 +858,7 @@ export async function downloadReportExport({
         }
     }
 
-    const url = `/api/v1/reports/${encodeURIComponent(reportId)}/render?${params.toString()}`;
+    const url = reportDsUrl(`/api/v1/reports/${encodeURIComponent(reportId)}/render?${params.toString()}`);
     const headers = {};
     if (authToken && isSameOriginUrl(url)) {
         headers.Authorization = `Bearer ${authToken}`;

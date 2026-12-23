@@ -16,15 +16,17 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Uniform Resource Identifier for addressing data, logic, hosted REST endpoints,
+ * Uniform Resource Identifier for addressing Cells, Datasheets, data, logic, hosted REST endpoints,
  * and external REST resources across Cells.
  *
- * <p>Examples:</p>
+ * <p>All datasheet-scoped resources use the canonical {@code ds://<cell-id>/datasheets/<ds-id>/...} form:</p>
  * <ul>
- *     <li>{@code ds://local-cell/inventory/products} (table resource)</li>
- *     <li>{@code ds://central-cell/PriceGuardPlugin} (logic function resource)</li>
- *     <li>{@code ds://pricing-cell/endpoints/quotes/SKU-1001?qty=10} (hosted REST endpoint)</li>
- *     <li>{@code ds://local-cell/rest:partner/items} (external REST datasource resource)</li>
+ *     <li>{@code ds://local-cell} (Cell identity, e.g. for 2PC participants)</li>
+ *     <li>{@code ds://local-cell/datasheets/default} (Datasheet workspace root)</li>
+ *     <li>{@code ds://local-cell/datasheets/default/inventory/products} (table resource)</li>
+ *     <li>{@code ds://central-cell/datasheets/ops/PriceGuardPlugin} (logic function resource)</li>
+ *     <li>{@code ds://pricing-cell/datasheets/live/endpoints/quotes/SKU-1001?qty=10} (hosted REST endpoint)</li>
+ *     <li>{@code ds://local-cell/datasheets/default/rest:partner/items} (external REST datasource resource)</li>
  * </ul>
  */
 @Getter
@@ -88,11 +90,23 @@ public final class CellUri {
         return new CellUri(cellId, segments, parseQuery(uri.getRawQuery()));
     }
 
-    public static CellUri forDatasheet(String cellId, String datasheetId) {
+    private static List<String> scopedSegments(String datasheetId, String... rest) {
         if (datasheetId == null || datasheetId.isBlank()) {
             throw new IllegalArgumentException("Datasheet ID must not be blank");
         }
-        return new CellUri(cellId, List.of(DATASHEETS_SEGMENT, datasheetId.trim()), Collections.emptyMap());
+        List<String> segs = new ArrayList<>(2 + rest.length);
+        segs.add(DATASHEETS_SEGMENT);
+        segs.add(datasheetId.trim());
+        Collections.addAll(segs, rest);
+        return segs;
+    }
+
+    public static CellUri forCell(String cellId) {
+        return new CellUri(cellId, List.of(), Collections.emptyMap());
+    }
+
+    public static CellUri forDatasheet(String cellId, String datasheetId) {
+        return new CellUri(cellId, scopedSegments(datasheetId), Collections.emptyMap());
     }
 
     public static CellUri forDatasheetTable(
@@ -100,80 +114,86 @@ public final class CellUri {
             String datasheetId,
             String datasourceId,
             String tableName) {
-        if (datasheetId == null || datasheetId.isBlank()) {
-            throw new IllegalArgumentException("Datasheet ID must not be blank");
-        }
+        return forTable(cellId, datasheetId, datasourceId, tableName);
+    }
+
+    public static CellUri forTable(String cellId, String datasheetId, String datasourceId, String tableName) {
         if (datasourceId == null || datasourceId.isBlank()) {
             throw new IllegalArgumentException("Datasource ID must not be blank");
         }
         if (tableName == null || tableName.isBlank()) {
             throw new IllegalArgumentException("Table name must not be blank");
         }
-        return new CellUri(
-                cellId,
-                List.of(DATASHEETS_SEGMENT, datasheetId.trim(), datasourceId.trim(), tableName.trim()),
-                Collections.emptyMap());
+        return new CellUri(cellId, scopedSegments(datasheetId, datasourceId.trim(), tableName.trim()), Collections.emptyMap());
     }
 
-    public static CellUri forViews(String cellId) {
-        return new CellUri(cellId, List.of(VIEWS_SEGMENT), Collections.emptyMap());
+    public static CellUri forViews(String cellId, String datasheetId) {
+        return new CellUri(cellId, scopedSegments(datasheetId, VIEWS_SEGMENT), Collections.emptyMap());
     }
 
-    public static CellUri forView(String cellId, String viewName) {
-        return forView(cellId, viewName, Collections.emptyMap());
+    public static CellUri forView(String cellId, String datasheetId, String viewName) {
+        return forView(cellId, datasheetId, viewName, Collections.emptyMap());
     }
 
-    public static CellUri forView(String cellId, String viewName, Map<String, String> queryParams) {
+    public static CellUri forView(String cellId, String datasheetId, String viewName, Map<String, String> queryParams) {
         if (viewName == null || viewName.isBlank()) {
             throw new IllegalArgumentException("View name must not be blank");
         }
-        return new CellUri(cellId, List.of(VIEWS_SEGMENT, viewName.trim()), queryParams);
+        return new CellUri(cellId, scopedSegments(datasheetId, VIEWS_SEGMENT, viewName.trim()), queryParams);
     }
 
     public static CellUri forDatasheetView(String cellId, String datasheetId, String viewName) {
-        return forDatasheetTable(cellId, datasheetId, VIEWS_SEGMENT, viewName);
+        return forView(cellId, datasheetId, viewName);
     }
 
-    public static CellUri forUpdates(String cellId) {
-        return new CellUri(cellId, List.of(UPDATES_SEGMENT), Collections.emptyMap());
+    public static CellUri forUpdates(String cellId, String datasheetId) {
+        return new CellUri(cellId, scopedSegments(datasheetId, UPDATES_SEGMENT), Collections.emptyMap());
     }
 
-    public static CellUri forUpdate(String cellId, String updateId) {
-        return forUpdate(cellId, updateId, Collections.emptyMap());
+    public static CellUri forUpdate(String cellId, String datasheetId, String updateId) {
+        return forUpdate(cellId, datasheetId, updateId, Collections.emptyMap());
     }
 
-    public static CellUri forUpdate(String cellId, String updateId, Map<String, String> queryParams) {
+    public static CellUri forUpdate(String cellId, String datasheetId, String updateId, Map<String, String> queryParams) {
         if (updateId == null || updateId.isBlank()) {
             throw new IllegalArgumentException("Update ID must not be blank");
         }
-        return new CellUri(cellId, List.of(UPDATES_SEGMENT, updateId.trim()), queryParams);
+        return new CellUri(cellId, scopedSegments(datasheetId, UPDATES_SEGMENT, updateId.trim()), queryParams);
     }
 
-    public static CellUri forTable(String cellId, String datasourceId, String tableName) {
-        return new CellUri(cellId, List.of(datasourceId, tableName), Collections.emptyMap());
+    public static CellUri forFunction(String cellId, String datasheetId, String functionName) {
+        if (functionName == null || functionName.isBlank()) {
+            throw new IllegalArgumentException("Function name must not be blank");
+        }
+        return new CellUri(cellId, scopedSegments(datasheetId, functionName.trim()), Collections.emptyMap());
     }
 
-    public static CellUri forFunction(String cellId, String functionName) {
-        return new CellUri(cellId, List.of(functionName), Collections.emptyMap());
+    public static CellUri forResource(String cellId, String datasheetId, String resourceName) {
+        return forResource(cellId, datasheetId, resourceName, Collections.emptyMap());
     }
 
-    public static CellUri forResource(String cellId, String resourceName) {
-        return forResource(cellId, resourceName, Collections.emptyMap());
-    }
-
-    public static CellUri forResource(String cellId, String resourceName, Map<String, String> queryParams) {
+    public static CellUri forResource(
+            String cellId,
+            String datasheetId,
+            String resourceName,
+            Map<String, String> queryParams) {
         if (resourceName == null || resourceName.isBlank()) {
             throw new IllegalArgumentException("Resource name must not be blank");
         }
-        return new CellUri(cellId, List.of(RESOURCES_SEGMENT, resourceName.trim()), queryParams);
-    }
-
-    public static CellUri forResourceTable(String cellId, String resourceName, String tableName) {
-        return forResourceTable(cellId, resourceName, tableName, Collections.emptyMap());
+        return new CellUri(cellId, scopedSegments(datasheetId, RESOURCES_SEGMENT, resourceName.trim()), queryParams);
     }
 
     public static CellUri forResourceTable(
             String cellId,
+            String datasheetId,
+            String resourceName,
+            String tableName) {
+        return forResourceTable(cellId, datasheetId, resourceName, tableName, Collections.emptyMap());
+    }
+
+    public static CellUri forResourceTable(
+            String cellId,
+            String datasheetId,
             String resourceName,
             String tableName,
             Map<String, String> queryParams) {
@@ -183,35 +203,51 @@ public final class CellUri {
         if (tableName == null || tableName.isBlank()) {
             throw new IllegalArgumentException("Table name must not be blank");
         }
-        return new CellUri(cellId, List.of(RESOURCES_SEGMENT, resourceName.trim(), tableName.trim()), queryParams);
+        return new CellUri(
+                cellId,
+                scopedSegments(datasheetId, RESOURCES_SEGMENT, resourceName.trim(), tableName.trim()),
+                queryParams);
     }
 
-    public static CellUri forEndpoint(String cellId, String endpointPath) {
-        return forEndpoint(cellId, endpointPath, Collections.emptyMap());
+    public static CellUri forEndpoint(String cellId, String datasheetId, String endpointPath) {
+        return forEndpoint(cellId, datasheetId, endpointPath, Collections.emptyMap());
     }
 
-    public static CellUri forEndpoint(String cellId, String endpointPath, Map<String, String> queryParams) {
-        List<String> segs = new ArrayList<>();
-        segs.add(ENDPOINTS_SEGMENT);
+    public static CellUri forEndpoint(
+            String cellId,
+            String datasheetId,
+            String endpointPath,
+            Map<String, String> queryParams) {
+        List<String> segs = new ArrayList<>(scopedSegments(datasheetId, ENDPOINTS_SEGMENT));
         if (endpointPath != null && !endpointPath.isBlank()) {
             Arrays.stream(endpointPath.split("/")).filter(s -> !s.isEmpty()).forEach(segs::add);
         }
         return new CellUri(cellId, segs, queryParams);
     }
 
-    public static CellUri forRestResource(String cellId, String restDatasourceId, String resourcePath) {
-        List<String> segs = new ArrayList<>();
+    public static CellUri forRestResource(
+            String cellId,
+            String datasheetId,
+            String restDatasourceId,
+            String resourcePath) {
+        if (restDatasourceId == null || restDatasourceId.isBlank()) {
+            throw new IllegalArgumentException("REST datasource ID must not be blank");
+        }
         String normalizedId = restDatasourceId.toLowerCase().startsWith(REST_PREFIX)
                 ? restDatasourceId
                 : REST_PREFIX + restDatasourceId;
-        segs.add(normalizedId);
+        List<String> segs = new ArrayList<>(scopedSegments(datasheetId, normalizedId));
         if (resourcePath != null && !resourcePath.isBlank()) {
             Arrays.stream(resourcePath.split("/")).filter(s -> !s.isEmpty()).forEach(segs::add);
         }
         return new CellUri(cellId, segs, Collections.emptyMap());
     }
 
-    public static CellUri forProgrammaticTable(String cellId, String progDatasourceId, String tableName) {
+    public static CellUri forProgrammaticTable(
+            String cellId,
+            String datasheetId,
+            String progDatasourceId,
+            String tableName) {
         if (progDatasourceId == null || progDatasourceId.isBlank()) {
             throw new IllegalArgumentException("Programmatic datasource ID must not be blank");
         }
@@ -221,10 +257,14 @@ public final class CellUri {
         String normalizedId = progDatasourceId.toLowerCase().startsWith(PROG_PREFIX)
                 ? progDatasourceId
                 : PROG_PREFIX + progDatasourceId;
-        return new CellUri(cellId, List.of(normalizedId, tableName.trim()), Collections.emptyMap());
+        return new CellUri(cellId, scopedSegments(datasheetId, normalizedId, tableName.trim()), Collections.emptyMap());
     }
 
-    public static CellUri forFileTable(String cellId, String fileDatasourceId, String tableName) {
+    public static CellUri forFileTable(
+            String cellId,
+            String datasheetId,
+            String fileDatasourceId,
+            String tableName) {
         if (fileDatasourceId == null || fileDatasourceId.isBlank()) {
             throw new IllegalArgumentException("File datasource ID must not be blank");
         }
@@ -234,36 +274,40 @@ public final class CellUri {
         String normalizedId = fileDatasourceId.toLowerCase().startsWith(FILE_PREFIX)
                 ? fileDatasourceId
                 : FILE_PREFIX + fileDatasourceId;
-        return new CellUri(cellId, List.of(normalizedId, tableName.trim()), Collections.emptyMap());
+        return new CellUri(cellId, scopedSegments(datasheetId, normalizedId, tableName.trim()), Collections.emptyMap());
     }
 
-    public static CellUri forType(String cellId, String typeName) {
+    public static CellUri forType(String cellId, String datasheetId, String typeName) {
         if (typeName == null || typeName.isBlank()) {
             throw new IllegalArgumentException("Type name must not be blank");
         }
-        return new CellUri(cellId, List.of(TYPES_SEGMENT, typeName.trim().toUpperCase()), Collections.emptyMap());
+        return new CellUri(cellId, scopedSegments(datasheetId, TYPES_SEGMENT, typeName.trim().toUpperCase()), Collections.emptyMap());
     }
 
-    public static CellUri forForms(String cellId) {
-        return new CellUri(cellId, List.of(FORMS_SEGMENT), Collections.emptyMap());
+    public static CellUri forForms(String cellId, String datasheetId) {
+        return new CellUri(cellId, scopedSegments(datasheetId, FORMS_SEGMENT), Collections.emptyMap());
     }
 
-    public static CellUri forForm(String cellId, String formId) {
+    public static CellUri forForm(String cellId, String datasheetId, String formId) {
         if (formId == null || formId.isBlank()) {
             throw new IllegalArgumentException("Form ID must not be blank");
         }
-        return new CellUri(cellId, List.of(FORMS_SEGMENT, formId.trim()), Collections.emptyMap());
+        return new CellUri(cellId, scopedSegments(datasheetId, FORMS_SEGMENT, formId.trim()), Collections.emptyMap());
     }
 
-    public static CellUri forApplications(String cellId) {
-        return new CellUri(cellId, List.of(APPLICATIONS_SEGMENT), Collections.emptyMap());
+    public static CellUri forApplications(String cellId, String datasheetId) {
+        return new CellUri(cellId, scopedSegments(datasheetId, APPLICATIONS_SEGMENT), Collections.emptyMap());
     }
 
-    public static CellUri forApp(String cellId, String appId) {
-        return forApp(cellId, appId, Collections.emptyMap());
+    public static CellUri forApp(String cellId, String datasheetId, String appId) {
+        return forApp(cellId, datasheetId, appId, Collections.emptyMap());
     }
 
-    public static CellUri forApp(String cellId, String appId, Map<String, String> queryParams) {
+    public static CellUri forApp(
+            String cellId,
+            String datasheetId,
+            String appId,
+            Map<String, String> queryParams) {
         if (appId == null || appId.isBlank()) {
             throw new IllegalArgumentException("Application ID must not be blank");
         }
@@ -274,18 +318,22 @@ public final class CellUri {
         if (trimmed.isBlank()) {
             throw new IllegalArgumentException("Application ID must not be blank");
         }
-        return new CellUri(cellId, List.of(APPS_SEGMENT, trimmed), queryParams);
+        return new CellUri(cellId, scopedSegments(datasheetId, APPS_SEGMENT, trimmed), queryParams);
     }
 
-    public static CellUri forReports(String cellId) {
-        return new CellUri(cellId, List.of(REPORTS_SEGMENT), Collections.emptyMap());
+    public static CellUri forReports(String cellId, String datasheetId) {
+        return new CellUri(cellId, scopedSegments(datasheetId, REPORTS_SEGMENT), Collections.emptyMap());
     }
 
-    public static CellUri forReport(String cellId, String reportId) {
-        return forReport(cellId, reportId, Collections.emptyMap());
+    public static CellUri forReport(String cellId, String datasheetId, String reportId) {
+        return forReport(cellId, datasheetId, reportId, Collections.emptyMap());
     }
 
-    public static CellUri forReport(String cellId, String reportId, Map<String, String> queryParams) {
+    public static CellUri forReport(
+            String cellId,
+            String datasheetId,
+            String reportId,
+            Map<String, String> queryParams) {
         if (reportId == null || reportId.isBlank()) {
             throw new IllegalArgumentException("Report ID must not be blank");
         }
@@ -296,196 +344,230 @@ public final class CellUri {
         if (trimmed.isBlank()) {
             throw new IllegalArgumentException("Report ID must not be blank");
         }
-        return new CellUri(cellId, List.of(REPORTS_SEGMENT, trimmed), queryParams);
-    }
-
-    public boolean isEndpointUri() {
-        return !segments.isEmpty() && ENDPOINTS_SEGMENT.equalsIgnoreCase(segments.getFirst());
-    }
-
-    public boolean isResourceUri() {
-        return !segments.isEmpty() && RESOURCES_SEGMENT.equalsIgnoreCase(segments.getFirst());
+        return new CellUri(cellId, scopedSegments(datasheetId, REPORTS_SEGMENT, trimmed), queryParams);
     }
 
     public boolean isDatasheetUri() {
         return !segments.isEmpty() && DATASHEETS_SEGMENT.equalsIgnoreCase(segments.getFirst());
     }
 
-    public boolean isViewUri() {
-        return !segments.isEmpty() && VIEWS_SEGMENT.equalsIgnoreCase(segments.getFirst());
-    }
-
-    public boolean isUpdateUri() {
-        return !segments.isEmpty() && UPDATES_SEGMENT.equalsIgnoreCase(segments.getFirst());
-    }
-
-    public String getUpdateId() {
-        return isUpdateUri() && segments.size() >= 2 ? segments.get(1) : null;
-    }
-
-    public boolean isFormUri() {
-        return !segments.isEmpty() && FORMS_SEGMENT.equalsIgnoreCase(segments.getFirst());
-    }
-
-    public String getFormId() {
-        return isFormUri() && segments.size() >= 2 ? segments.get(1) : null;
-    }
-
-    public boolean isAppUri() {
-        if (segments.isEmpty()) {
-            return false;
-        }
-        String first = segments.getFirst();
-        return APPS_SEGMENT.equalsIgnoreCase(first)
-                || APPLICATIONS_SEGMENT.equalsIgnoreCase(first)
-                || first.toLowerCase().startsWith(APP_PREFIX);
-    }
-
-    public String getAppId() {
-        if (segments.isEmpty()) {
-            return null;
-        }
-        String first = segments.getFirst();
-        if (first.toLowerCase().startsWith(APP_PREFIX)) {
-            String stripped = first.substring(APP_PREFIX.length()).trim();
-            return stripped.isEmpty() ? null : stripped;
-        }
-        if ((APPS_SEGMENT.equalsIgnoreCase(first) || APPLICATIONS_SEGMENT.equalsIgnoreCase(first))
-                && segments.size() >= 2) {
-            return segments.get(1);
-        }
-        return null;
-    }
-
-    public boolean isReportUri() {
-        if (segments.isEmpty()) {
-            return false;
-        }
-        String first = segments.getFirst();
-        return REPORTS_SEGMENT.equalsIgnoreCase(first)
-                || first.toLowerCase().startsWith(REPORT_PREFIX);
-    }
-
-    public String getReportId() {
-        if (segments.isEmpty()) {
-            return null;
-        }
-        String first = segments.getFirst();
-        if (first.toLowerCase().startsWith(REPORT_PREFIX)) {
-            String stripped = first.substring(REPORT_PREFIX.length()).trim();
-            return stripped.isEmpty() ? null : stripped;
-        }
-        if (REPORTS_SEGMENT.equalsIgnoreCase(first) && segments.size() >= 2) {
-            return segments.get(1);
-        }
-        return null;
-    }
-
-    public boolean isTypeUri() {
-        return !segments.isEmpty() && TYPES_SEGMENT.equalsIgnoreCase(segments.getFirst());
-    }
-
-    public String getTypeName() {
-        return isTypeUri() && segments.size() >= 2 ? segments.get(1) : null;
-    }
-
-    public String getViewName() {
-        return isViewUri() && segments.size() >= 2 ? segments.get(1) : null;
+    public boolean hasDatasheetScope() {
+        String dsId = getDatasheetId();
+        return dsId != null && !dsId.isBlank();
     }
 
     public String getDatasheetId() {
         return isDatasheetUri() && segments.size() >= 2 ? segments.get(1) : null;
     }
 
+    /**
+     * Returns the resource path segments inside the datasheet scope (i.e. after
+     * {@code /datasheets/<dsId>}) if {@link #isDatasheetUri()} is true, or all segments otherwise.
+     */
+    public List<String> getResourceSegments() {
+        if (isDatasheetUri()) {
+            return segments.size() > 2 ? segments.subList(2, segments.size()) : List.of();
+        }
+        return segments;
+    }
+
+    public boolean isEndpointUri() {
+        List<String> res = getResourceSegments();
+        return !res.isEmpty() && ENDPOINTS_SEGMENT.equalsIgnoreCase(res.getFirst());
+    }
+
+    public boolean isResourceUri() {
+        List<String> res = getResourceSegments();
+        return !res.isEmpty() && RESOURCES_SEGMENT.equalsIgnoreCase(res.getFirst());
+    }
+
+    public boolean isViewUri() {
+        List<String> res = getResourceSegments();
+        return !res.isEmpty() && VIEWS_SEGMENT.equalsIgnoreCase(res.getFirst());
+    }
+
+    public boolean isUpdateUri() {
+        List<String> res = getResourceSegments();
+        return !res.isEmpty() && UPDATES_SEGMENT.equalsIgnoreCase(res.getFirst());
+    }
+
+    public String getUpdateId() {
+        List<String> res = getResourceSegments();
+        return isUpdateUri() && res.size() >= 2 ? res.get(1) : null;
+    }
+
+    public boolean isFormUri() {
+        List<String> res = getResourceSegments();
+        return !res.isEmpty() && FORMS_SEGMENT.equalsIgnoreCase(res.getFirst());
+    }
+
+    public String getFormId() {
+        List<String> res = getResourceSegments();
+        return isFormUri() && res.size() >= 2 ? res.get(1) : null;
+    }
+
+    public boolean isAppUri() {
+        List<String> res = getResourceSegments();
+        if (res.isEmpty()) {
+            return false;
+        }
+        String first = res.getFirst();
+        return APPS_SEGMENT.equalsIgnoreCase(first)
+                || APPLICATIONS_SEGMENT.equalsIgnoreCase(first)
+                || first.toLowerCase().startsWith(APP_PREFIX);
+    }
+
+    public String getAppId() {
+        List<String> res = getResourceSegments();
+        if (res.isEmpty()) {
+            return null;
+        }
+        String first = res.getFirst();
+        if (first.toLowerCase().startsWith(APP_PREFIX)) {
+            String stripped = first.substring(APP_PREFIX.length()).trim();
+            return stripped.isEmpty() ? null : stripped;
+        }
+        if ((APPS_SEGMENT.equalsIgnoreCase(first) || APPLICATIONS_SEGMENT.equalsIgnoreCase(first))
+                && res.size() >= 2) {
+            return res.get(1);
+        }
+        return null;
+    }
+
+    public boolean isReportUri() {
+        List<String> res = getResourceSegments();
+        if (res.isEmpty()) {
+            return false;
+        }
+        String first = res.getFirst();
+        return REPORTS_SEGMENT.equalsIgnoreCase(first)
+                || first.toLowerCase().startsWith(REPORT_PREFIX);
+    }
+
+    public String getReportId() {
+        List<String> res = getResourceSegments();
+        if (res.isEmpty()) {
+            return null;
+        }
+        String first = res.getFirst();
+        if (first.toLowerCase().startsWith(REPORT_PREFIX)) {
+            String stripped = first.substring(REPORT_PREFIX.length()).trim();
+            return stripped.isEmpty() ? null : stripped;
+        }
+        if (REPORTS_SEGMENT.equalsIgnoreCase(first) && res.size() >= 2) {
+            return res.get(1);
+        }
+        return null;
+    }
+
+    public boolean isTypeUri() {
+        List<String> res = getResourceSegments();
+        return !res.isEmpty() && TYPES_SEGMENT.equalsIgnoreCase(res.getFirst());
+    }
+
+    public String getTypeName() {
+        List<String> res = getResourceSegments();
+        return isTypeUri() && res.size() >= 2 ? res.get(1) : null;
+    }
+
+    public String getViewName() {
+        List<String> res = getResourceSegments();
+        return isViewUri() && res.size() >= 2 ? res.get(1) : null;
+    }
+
     public String getResourceName() {
-        return isResourceUri() && segments.size() >= 2 ? segments.get(1) : null;
+        List<String> res = getResourceSegments();
+        return isResourceUri() && res.size() >= 2 ? res.get(1) : null;
     }
 
     public String getResourceTableName() {
-        return isResourceUri() && segments.size() >= 3 ? segments.get(2) : null;
+        List<String> res = getResourceSegments();
+        return isResourceUri() && res.size() >= 3 ? res.get(2) : null;
     }
 
     public String getEndpointPath() {
         if (!isEndpointUri()) {
             return null;
         }
-        if (segments.size() == 1) {
+        List<String> res = getResourceSegments();
+        if (res.size() == 1) {
             return "/";
         }
-        return "/" + String.join("/", segments.subList(1, segments.size()));
+        return "/" + String.join("/", res.subList(1, res.size()));
     }
 
     public boolean isRestResourceUri() {
-        return !segments.isEmpty() && segments.getFirst().toLowerCase().startsWith(REST_PREFIX);
+        List<String> res = getResourceSegments();
+        return !res.isEmpty() && res.getFirst().toLowerCase().startsWith(REST_PREFIX);
     }
 
     public boolean isProgrammaticUri() {
-        return !segments.isEmpty() && segments.getFirst().toLowerCase().startsWith(PROG_PREFIX);
+        List<String> res = getResourceSegments();
+        return !res.isEmpty() && res.getFirst().toLowerCase().startsWith(PROG_PREFIX);
     }
 
     public String getProgrammaticDatasourceId() {
         if (!isProgrammaticUri()) {
             return null;
         }
-        return segments.getFirst().substring(PROG_PREFIX.length());
+        return getResourceSegments().getFirst().substring(PROG_PREFIX.length());
     }
 
     public boolean isFileUri() {
-        return !segments.isEmpty() && segments.getFirst().toLowerCase().startsWith(FILE_PREFIX);
+        List<String> res = getResourceSegments();
+        return !res.isEmpty() && res.getFirst().toLowerCase().startsWith(FILE_PREFIX);
     }
 
     public String getFileDatasourceId() {
         if (!isFileUri()) {
             return null;
         }
-        return segments.getFirst().substring(FILE_PREFIX.length());
+        return getResourceSegments().getFirst().substring(FILE_PREFIX.length());
     }
 
     public String getRestDatasourceId() {
         if (!isRestResourceUri()) {
             return null;
         }
-        return segments.getFirst().substring(REST_PREFIX.length());
+        return getResourceSegments().getFirst().substring(REST_PREFIX.length());
     }
 
     public String getRestRelativePath() {
         if (!isRestResourceUri()) {
             return null;
         }
-        if (segments.size() == 1) {
+        List<String> res = getResourceSegments();
+        if (res.size() == 1) {
             return "/";
         }
-        return "/" + String.join("/", segments.subList(1, segments.size()));
+        return "/" + String.join("/", res.subList(1, res.size()));
     }
 
     public String getDatasourceId() {
         if (isResourceUri()) {
             return getResourceName();
         }
-        if (isDatasheetUri()) {
-            return segments.size() >= 4 ? segments.get(2) : null;
-        }
         if (isViewUri()) {
             return VIEWS_SEGMENT;
         }
-        return segments.size() >= 2 ? segments.getFirst() : null;
+        List<String> res = getResourceSegments();
+        return res.size() >= 2 ? res.getFirst() : null;
     }
 
     public String getTableName() {
         if (isResourceUri()) {
             return getResourceTableName();
         }
-        if (isDatasheetUri()) {
-            return segments.size() >= 4 ? segments.get(3) : null;
-        }
         if (isViewUri()) {
             return getViewName();
         }
-        return segments.size() >= 2 ? segments.get(1) : null;
+        List<String> res = getResourceSegments();
+        return res.size() >= 2 ? res.get(1) : null;
     }
 
     public String getFunctionName() {
-        return segments.size() == 1 ? segments.getFirst() : null;
+        List<String> res = getResourceSegments();
+        return res.size() == 1 ? res.getFirst() : null;
     }
 
     @Override

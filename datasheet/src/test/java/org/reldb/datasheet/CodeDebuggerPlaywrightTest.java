@@ -201,7 +201,7 @@ class CodeDebuggerPlaywrightTest {
         // 13. Trigger live PATCH mutation -> auto-opens Code Workbench with right-hand Debugging Panel
         try (HttpClient http = HttpClient.newHttpClient()) {
             HttpResponse<String> listResp = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/datasources/inventory/tables/Inventory/rows?limit=1"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows?limit=1"))
                             .GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, listResp.statusCode(), listResp.body());
@@ -212,7 +212,7 @@ class CodeDebuggerPlaywrightTest {
             CompletableFuture<Integer> patchStatus = CompletableFuture.supplyAsync(() -> {
                 try {
                     HttpResponse<String> resp = http.send(
-                            HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/datasources/inventory/tables/Inventory/rows/" + encodedRowId))
+                            HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows/" + encodedRowId))
                                     .header("Content-Type", "application/json")
                                     .method("PATCH", HttpRequest.BodyPublishers.ofString("{\"price\":999}"))
                                     .build(),

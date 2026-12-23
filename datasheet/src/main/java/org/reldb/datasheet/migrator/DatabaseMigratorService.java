@@ -5,7 +5,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.reldb.datasheet.catalog.DatasourceCatalog;
 import org.reldb.datasheet.catalog.DatasourceConfig;
 import org.reldb.datasheet.catalog.SchemaIntrospector;
-import org.reldb.datasheet.store.DatasheetManager;
 import org.reldb.datasheet.store.DatasourceRenameSupport;
 import org.reldb.datasheet.derived.DerivedDatasourceCatalog;
 import org.reldb.datasheet.endpoint.EndpointRegistry;
@@ -57,6 +56,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BiConsumer;
 
 /**
  * Cross-DBMS database and table copy/migration engine supporting dry-run planning,
@@ -71,7 +71,8 @@ public class DatabaseMigratorService {
     private final SchemaIntrospector introspector;
     private final ConcurrentHashMap<String, Object> locks = new ConcurrentHashMap<>();
 
-    @Setter private volatile DatasheetManager datasheetManager;
+    @Setter private volatile BiConsumer<String, String> onDefaultDatasourceRenamed;
+    @Setter private volatile Runnable onPersist;
     @Setter private volatile DatasheetTypeService typeService;
     @Setter private volatile LookupRegistry lookupRegistry;
     @Setter private volatile DerivedDatasourceCatalog derivedCatalog;
@@ -414,16 +415,18 @@ public class DatabaseMigratorService {
             if (rawRequest.disconnectsSource()) {
                 if (catalog.unregister(sourceDs)) {
                     sourceDisconnected = true;
-                    if (datasheetManager != null) {
-                        datasheetManager.updateDefaultDatasourceIfMatches(sourceDs, targetDs);
+                    BiConsumer<String, String> renamedCb = this.onDefaultDatasourceRenamed;
+                    if (renamedCb != null) {
+                        renamedCb.accept(sourceDs, targetDs);
                     }
                 }
             }
         }
 
         // Phase 6: Persist manifest & publish grid change events
-        if (datasheetManager != null) {
-            datasheetManager.persistActive();
+        Runnable persistCb = this.onPersist;
+        if (persistCb != null) {
+            persistCb.run();
         }
         publishEvents(sourceDs, targetDs, toProcess, newlyCreatedTables, sourceTablesDropped > 0, sourceDisconnected);
 

@@ -85,8 +85,8 @@ class ApplicationsIntegrationAndPlaywrightTest {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
 
-            // 1. Seeded demo apps exist + cell/info & cell:system/Datasources list them
-            JsonNode info = getJson(http, baseUrl + "/api/v1/cell/info");
+            // 1. Seeded demo apps exist + info & cell:system/Datasources list them
+            JsonNode info = getJson(http, baseUrl + "/datasheets/default/api/v1/info");
             assertTrue(info.path("applications").size() >= 5);
             Map<String, JsonNode> seededById = new java.util.HashMap<>();
             info.path("applications").forEach(a -> seededById.put(a.path("id").asText(), a));
@@ -105,28 +105,28 @@ class ApplicationsIntegrationAndPlaywrightTest {
             assertEquals(2, seededById.get("finance-console").path("reportIds").size());
             assertEquals(2, seededById.get("warehouse-kiosk").path("reportIds").size());
             List<String> dsIds = new ArrayList<>();
-            getJson(http, baseUrl + "/api/v1/system/tables/Datasources/rows").path("rows")
+            getJson(http, baseUrl + "/datasheets/default/api/v1/system/tables/Datasources/rows").path("rows")
                     .forEach(r -> dsIds.add(r.path("id").asText()));
             assertTrue(dsIds.contains("applications"));
             assertTrue(dsIds.contains("app:operations-portal"));
             assertTrue(dsIds.contains("app:warehouse-kiosk"));
 
             // 1b. Application icon REST preview, upload, rasterization, CSP, XSS rejection, and deletion
-            HttpResponse<String> previewIconRes = postJson(http, baseUrl + "/api/v1/applications/icon/generate", Map.of(
+            HttpResponse<String> previewIconRes = postJson(http, baseUrl + "/datasheets/default/api/v1/applications/icon/generate", Map.of(
                     "id", "icon-http-test",
                     "name", "Icon Http Test"));
             assertEquals(200, previewIconRes.statusCode(), previewIconRes.body());
             assertTrue(JsonSupport.MAPPER.readTree(previewIconRes.body()).path("icon").asText()
                     .startsWith("data:image/svg+xml;base64,"), previewIconRes.body());
 
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/applications", Map.of(
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/applications", Map.of(
                     "id", "icon-http-test",
                     "name", "Icon Http Test",
                     "homeFormId", "inventory-manager-cb")).statusCode());
-            assertEquals(404, http.send(HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/applications/icon-http-test/icon"))
+            assertEquals(404, http.send(HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/applications/icon-http-test/icon"))
                     .GET().build(), HttpResponse.BodyHandlers.ofString()).statusCode());
             HttpResponse<byte[]> fallbackIconResp = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/applications/icon-http-test/icon?fallback=auto"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/applications/icon-http-test/icon?fallback=auto"))
                             .GET().build(),
                     HttpResponse.BodyHandlers.ofByteArray());
             assertEquals(200, fallbackIconResp.statusCode());
@@ -134,7 +134,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
 
             byte[] samplePng = createSamplePngBytes();
             HttpResponse<String> uploadPngResp = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/applications/icon-http-test/icon"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/applications/icon-http-test/icon"))
                             .header("Content-Type", "image/png")
                             .PUT(HttpRequest.BodyPublishers.ofByteArray(samplePng))
                             .build(),
@@ -142,7 +142,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
             assertEquals(200, uploadPngResp.statusCode(), uploadPngResp.body());
 
             HttpResponse<byte[]> getPngResp = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/applications/icon-http-test/icon")).GET().build(),
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/applications/icon-http-test/icon")).GET().build(),
                     HttpResponse.BodyHandlers.ofByteArray());
             assertEquals(200, getPngResp.statusCode());
             assertTrue(getPngResp.headers().firstValue("Content-Type").orElse("").contains("image/png"));
@@ -150,7 +150,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
             assertEquals((byte) 'P', getPngResp.body()[1]);
 
             HttpResponse<byte[]> getIcoResp = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/applications/icon-http-test/icon?format=ico")).GET().build(),
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/applications/icon-http-test/icon?format=ico")).GET().build(),
                     HttpResponse.BodyHandlers.ofByteArray());
             assertEquals(200, getIcoResp.statusCode());
             assertTrue(getIcoResp.headers().firstValue("Content-Type").orElse("").contains("image/x-icon"));
@@ -158,7 +158,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
             assertEquals((byte) 0x01, getIcoResp.body()[2]);
 
             HttpResponse<String> evilSvgResp = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/applications/icon-http-test/icon"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/applications/icon-http-test/icon"))
                             .header("Content-Type", "image/svg+xml")
                             .PUT(HttpRequest.BodyPublishers.ofString(
                                     "<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>"))
@@ -166,7 +166,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(400, evilSvgResp.statusCode(), evilSvgResp.body());
 
-            HttpResponse<String> genAppliedResp = postJson(http, baseUrl + "/api/v1/applications/icon-http-test/icon/generate", Map.of(
+            HttpResponse<String> genAppliedResp = postJson(http, baseUrl + "/datasheets/default/api/v1/applications/icon-http-test/icon/generate", Map.of(
                     "style", "glyph",
                     "shape", "circle",
                     "apply", true));
@@ -174,7 +174,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
             assertEquals("generated", JsonSupport.MAPPER.readTree(genAppliedResp.body()).path("status").asText());
 
             HttpResponse<byte[]> getSvgResp = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/applications/icon-http-test/icon")).GET().build(),
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/applications/icon-http-test/icon")).GET().build(),
                     HttpResponse.BodyHandlers.ofByteArray());
             assertEquals(200, getSvgResp.statusCode());
             assertTrue(getSvgResp.headers().firstValue("Content-Type").orElse("").contains("image/svg+xml"));
@@ -182,7 +182,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
             assertEquals("nosniff", getSvgResp.headers().firstValue("X-Content-Type-Options").orElse(""));
 
             HttpResponse<byte[]> svgToPngResp = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/applications/icon-http-test/icon?format=png&size=64"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/applications/icon-http-test/icon?format=png&size=64"))
                             .GET().build(),
                     HttpResponse.BodyHandlers.ofByteArray());
             assertEquals(200, svgToPngResp.statusCode());
@@ -191,14 +191,14 @@ class ApplicationsIntegrationAndPlaywrightTest {
             assertEquals((byte) 'P', svgToPngResp.body()[1]);
 
             assertEquals(200, http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/applications/icon-http-test/icon")).DELETE().build(),
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/applications/icon-http-test/icon")).DELETE().build(),
                     HttpResponse.BodyHandlers.ofString()).statusCode());
             assertEquals(404, http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/applications/icon-http-test/icon")).GET().build(),
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/applications/icon-http-test/icon")).GET().build(),
                     HttpResponse.BodyHandlers.ofString()).statusCode());
 
             // 1c. Application release & smart auto-increment REST endpoints + Application_Releases virtual table
-            HttpResponse<String> rel1 = postJson(http, baseUrl + "/api/v1/applications/icon-http-test/release", Map.of(
+            HttpResponse<String> rel1 = postJson(http, baseUrl + "/datasheets/default/api/v1/applications/icon-http-test/release", Map.of(
                     "bump", "auto",
                     "notes", "First REST release"));
             assertEquals(200, rel1.statusCode(), rel1.body());
@@ -206,7 +206,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
             assertEquals("1.0.0", rel1Json.path("version").asText());
             assertFalse(rel1Json.path("versionBumped").asBoolean());
 
-            HttpResponse<String> rel2 = postJson(http, baseUrl + "/api/v1/applications/icon-http-test/release", Map.of(
+            HttpResponse<String> rel2 = postJson(http, baseUrl + "/datasheets/default/api/v1/applications/icon-http-test/release", Map.of(
                     "bump", "auto",
                     "notes", "Second REST release"));
             assertEquals(200, rel2.statusCode(), rel2.body());
@@ -215,18 +215,18 @@ class ApplicationsIntegrationAndPlaywrightTest {
             assertEquals("1.0.1", rel2Json.path("version").asText());
             assertTrue(rel2Json.path("versionBumped").asBoolean());
 
-            JsonNode relList = getJson(http, baseUrl + "/api/v1/applications/icon-http-test/releases");
+            JsonNode relList = getJson(http, baseUrl + "/datasheets/default/api/v1/applications/icon-http-test/releases");
             assertEquals(2, relList.path("releases").size());
             assertEquals("1.0.1", relList.path("lastReleasedVersion").asText());
-            JsonNode catalogReleases = getJson(http, baseUrl + "/api/v1/applications/tables/Application_Releases/rows");
+            JsonNode catalogReleases = getJson(http, baseUrl + "/datasheets/default/api/v1/applications/tables/Application_Releases/rows");
             assertTrue(catalogReleases.path("rows").size() >= 2);
 
             assertEquals(200, http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/applications/icon-http-test")).DELETE().build(),
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/applications/icon-http-test")).DELETE().build(),
                     HttpResponse.BodyHandlers.ofString()).statusCode());
 
             // 2. REST CRUD + duplicate + rename
-            HttpResponse<String> createRes = postJson(http, baseUrl + "/api/v1/applications", Map.of(
+            HttpResponse<String> createRes = postJson(http, baseUrl + "/datasheets/default/api/v1/applications", Map.of(
                     "id", "warehouse-desk",
                     "name", "Warehouse Desk",
                     "version", "1.0.0",
@@ -236,51 +236,51 @@ class ApplicationsIntegrationAndPlaywrightTest {
                     "readOnly", false));
             assertEquals(201, createRes.statusCode(), createRes.body());
 
-            HttpResponse<String> patchRes = patchJson(http, baseUrl + "/api/v1/applications/warehouse-desk", Map.of(
+            HttpResponse<String> patchRes = patchJson(http, baseUrl + "/datasheets/default/api/v1/applications/warehouse-desk", Map.of(
                     "version", "1.1.0",
                     "description", "Updated warehouse desk"));
             assertEquals(200, patchRes.statusCode(), patchRes.body());
             assertEquals("1.1.0", JsonSupport.MAPPER.readTree(patchRes.body()).path("application").path("version").asText());
 
-            HttpResponse<String> dupRes = postJson(http, baseUrl + "/api/v1/applications/warehouse-desk/duplicate", Map.of(
+            HttpResponse<String> dupRes = postJson(http, baseUrl + "/datasheets/default/api/v1/applications/warehouse-desk/duplicate", Map.of(
                     "newId", "warehouse-clone"));
             assertEquals(201, dupRes.statusCode(), dupRes.body());
 
-            HttpResponse<String> renRes = postJson(http, baseUrl + "/api/v1/applications/warehouse-clone/rename", Map.of(
+            HttpResponse<String> renRes = postJson(http, baseUrl + "/datasheets/default/api/v1/applications/warehouse-clone/rename", Map.of(
                     "newId", "warehouse-v2"));
             assertEquals(200, renRes.statusCode(), renRes.body());
-            assertEquals(404, http.send(HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/applications/warehouse-clone"))
+            assertEquals(404, http.send(HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/applications/warehouse-clone"))
                     .GET().build(), HttpResponse.BodyHandlers.ofString()).statusCode());
 
             // 3. Virtual datasource routes
-            JsonNode appRows = getJson(http, baseUrl + "/api/v1/applications/tables/Applications/rows");
+            JsonNode appRows = getJson(http, baseUrl + "/datasheets/default/api/v1/applications/tables/Applications/rows");
             assertTrue(appRows.path("rows").size() >= 4);
-            JsonNode perAppForms = getJson(http, baseUrl + "/api/v1/applications/warehouse-desk/tables/Forms/rows");
+            JsonNode perAppForms = getJson(http, baseUrl + "/datasheets/default/api/v1/applications/warehouse-desk/tables/Forms/rows");
             assertEquals(2, perAppForms.path("rows").size());
-            JsonNode opsReportRows = getJson(http, baseUrl + "/api/v1/applications/operations-portal/tables/Reports/rows");
+            JsonNode opsReportRows = getJson(http, baseUrl + "/datasheets/default/api/v1/applications/operations-portal/tables/Reports/rows");
             assertEquals(2, opsReportRows.path("rows").size());
 
             // 4. SQL View over applications / Applications + ds:// sharing
-            HttpResponse<String> createViewRes = postJson(http, baseUrl + "/api/v1/views", Map.of(
+            HttpResponse<String> createViewRes = postJson(http, baseUrl + "/datasheets/default/api/v1/views", Map.of(
                     "id", "app-catalog-view",
                     "kind", "CROSS_SOURCE_SQL",
                     "inputs", List.of(Map.of("alias", "apps", "datasourceId", "applications", "tableName", "Applications")),
                     "sql", "SELECT id, name, homeFormId, version FROM apps ORDER BY id"));
             assertEquals(201, createViewRes.statusCode(), createViewRes.body());
-            JsonNode viewRows = getJson(http, baseUrl + "/api/v1/views/app-catalog-view/rows");
+            JsonNode viewRows = getJson(http, baseUrl + "/datasheets/default/api/v1/views/app-catalog-view/rows");
             assertTrue(viewRows.path("rows").size() >= 4);
 
-            HttpResponse<String> shareRes = postJson(http, baseUrl + "/api/v1/resources", Map.of(
+            HttpResponse<String> shareRes = postJson(http, baseUrl + "/datasheets/default/api/v1/resources", Map.of(
                     "resourceName", "shared-apps",
                     "datasourceId", "applications",
                     "description", "Shared applications catalog",
                     "readOnly", true));
             assertEquals(201, shareRes.statusCode(), shareRes.body());
-            JsonNode sharedRows = getJson(http, baseUrl + "/api/v1/resources/shared-apps/tables/Applications/rows");
+            JsonNode sharedRows = getJson(http, baseUrl + "/datasheets/default/api/v1/resources/shared-apps/tables/Applications/rows");
             assertTrue(sharedRows.path("rows").size() >= 4);
 
             // Runtime bundle contains resolved subforms + views + reports + updates
-            JsonNode rt = getJson(http, baseUrl + "/api/v1/applications/operations-portal/runtime");
+            JsonNode rt = getJson(http, baseUrl + "/datasheets/default/api/v1/applications/operations-portal/runtime");
             assertEquals("order-entry-master-detail", rt.path("homeFormId").asText());
             List<String> allowedIds = new ArrayList<>();
             rt.path("allowedFormIds").forEach(n -> allowedIds.add(n.asText()));
@@ -298,7 +298,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
             assertFalse(rt.path("views").isEmpty());
 
             // Delete renamed app so clean subset remains
-            assertEquals(200, deleteReq(http, baseUrl + "/api/v1/applications/warehouse-v2").statusCode());
+            assertEquals(200, deleteReq(http, baseUrl + "/datasheets/default/api/v1/applications/warehouse-v2").statusCode());
         }
 
         // Restart against same tempDir -> custom application persisted across restart
@@ -306,7 +306,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
              HttpClient http = HttpClient.newHttpClient()) {
             restarted.start();
             String baseUrl = "http://127.0.0.1:" + restarted.getActualPort();
-            JsonNode fetched = getJson(http, baseUrl + "/api/v1/applications/warehouse-desk");
+            JsonNode fetched = getJson(http, baseUrl + "/datasheets/default/api/v1/applications/warehouse-desk");
             assertEquals("1.1.0", fetched.path("version").asText());
         }
     }
@@ -331,7 +331,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
 
             // 1. Export .dsapp.zip bundle
             HttpResponse<byte[]> bundleResp = http.send(
-                    HttpRequest.newBuilder(URI.create(srcUrl + "/api/v1/applications/operations-portal/package/bundle"))
+                    HttpRequest.newBuilder(URI.create(srcUrl + "/datasheets/default/api/v1/applications/operations-portal/package/bundle"))
                             .GET().build(),
                     HttpResponse.BodyHandlers.ofByteArray());
             assertEquals(200, bundleResp.statusCode());
@@ -345,26 +345,26 @@ class ApplicationsIntegrationAndPlaywrightTest {
 
             // 2. Deploy binary zip in MERGE_ACTIVE mode to clean Cell -> playable at /api/v1/applications/operations-portal/runtime
             HttpResponse<String> mergeDeploy = http.send(
-                    HttpRequest.newBuilder(URI.create(tgtUrl + "/api/v1/applications/deploy?mode=MERGE_ACTIVE"))
+                    HttpRequest.newBuilder(URI.create(tgtUrl + "/datasheets/default/api/v1/applications/deploy?mode=MERGE_ACTIVE"))
                             .header("Content-Type", "application/zip")
                             .POST(HttpRequest.BodyPublishers.ofByteArray(bundleBytes))
                             .build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, mergeDeploy.statusCode(), mergeDeploy.body());
-            JsonNode tgtRt = getJson(http, tgtUrl + "/api/v1/applications/operations-portal/runtime");
+            JsonNode tgtRt = getJson(http, tgtUrl + "/datasheets/default/api/v1/applications/operations-portal/runtime");
             assertEquals("order-entry-master-detail", tgtRt.path("homeFormId").asText());
             assertEquals(2, tgtRt.path("navigableReportIds").size(), tgtRt.toString());
 
             // 3. Push remotely in DATASHEET mode into isolatedTarget
-            HttpResponse<String> remotePush = postJson(http, srcUrl + "/api/v1/applications/operations-portal/deploy-remote", Map.of(
+            HttpResponse<String> remotePush = postJson(http, srcUrl + "/datasheets/default/api/v1/applications/operations-portal/deploy-remote", Map.of(
                     "targetCellUrl", isoUrl,
                     "mode", "DATASHEET",
                     "targetDatasheetId", "deployed-ops",
                     "activate", true));
             assertEquals(200, remotePush.statusCode(), remotePush.body());
             assertEquals("deployed-ops", JsonSupport.MAPPER.readTree(remotePush.body()).path("datasheetId").asText());
-            JsonNode isoActive = getJson(http, isoUrl + "/api/v1/cell/info").path("activeDatasheet");
-            assertEquals("deployed-ops", isoActive.path("id").asText());
+            JsonNode isoDefault = getJson(http, isoUrl + "/datasheets/deployed-ops/api/v1/info").path("datasheet");
+            assertEquals("deployed-ops", isoDefault.path("id").asText());
 
             // 4. Startup auto-deploy (--deploy-app equivalent)
             Path savedBundle = tempDir.resolve("ops.dsapp.zip");
@@ -374,7 +374,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
                 startupCell.setStartupDeployAppPath(savedBundle);
                 startupCell.start();
                 String bootUrl = "http://127.0.0.1:" + startupCell.getActualPort();
-                JsonNode bootApp = getJson(http, bootUrl + "/api/v1/applications/operations-portal");
+                JsonNode bootApp = getJson(http, bootUrl + "/datasheets/default/api/v1/applications/operations-portal");
                 assertEquals("Operations Portal", bootApp.path("name").asText());
             }
 
@@ -387,7 +387,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
                     System.setProperty("datasheet.engine.jar", tempDummyJar.toAbsolutePath().toString());
                 }
                 HttpResponse<byte[]> standaloneResp = http.send(
-                        HttpRequest.newBuilder(URI.create(srcUrl + "/api/v1/applications/operations-portal/package/standalone"))
+                        HttpRequest.newBuilder(URI.create(srcUrl + "/datasheets/default/api/v1/applications/operations-portal/package/standalone"))
                                 .GET().build(),
                         HttpResponse.BodyHandlers.ofByteArray());
                 assertEquals(200, standaloneResp.statusCode());
@@ -405,7 +405,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
                 assertTrue(saEntries.stream().anyMatch(e -> e.endsWith("/README.txt")));
 
                 // 6. Auto-increment version on export/standalone/deploy-remote when versionBumpMode='patch'
-                assertEquals(201, postJson(http, srcUrl + "/api/v1/applications", Map.of(
+                assertEquals(201, postJson(http, srcUrl + "/datasheets/default/api/v1/applications", Map.of(
                         "id", "auto-ver-app",
                         "name", "Auto Version App",
                         "version", "1.0.0",
@@ -414,7 +414,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
                         "formIds", List.of("inventory-manager-cb"))).statusCode());
 
                 HttpResponse<byte[]> b1 = http.send(
-                        HttpRequest.newBuilder(URI.create(srcUrl + "/api/v1/applications/auto-ver-app/package/bundle"))
+                        HttpRequest.newBuilder(URI.create(srcUrl + "/datasheets/default/api/v1/applications/auto-ver-app/package/bundle"))
                                 .GET().build(),
                         HttpResponse.BodyHandlers.ofByteArray());
                 assertEquals(200, b1.statusCode());
@@ -422,7 +422,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
                 assertEquals("false", b1.headers().firstValue("X-Application-Version-Bumped").orElse(""));
 
                 HttpResponse<byte[]> b2 = http.send(
-                        HttpRequest.newBuilder(URI.create(srcUrl + "/api/v1/applications/auto-ver-app/package/bundle"))
+                        HttpRequest.newBuilder(URI.create(srcUrl + "/datasheets/default/api/v1/applications/auto-ver-app/package/bundle"))
                                 .GET().build(),
                         HttpResponse.BodyHandlers.ofByteArray());
                 assertEquals(200, b2.statusCode());
@@ -430,7 +430,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
                 assertEquals("true", b2.headers().firstValue("X-Application-Version-Bumped").orElse(""));
 
                 HttpResponse<byte[]> bSkip = http.send(
-                        HttpRequest.newBuilder(URI.create(srcUrl + "/api/v1/applications/auto-ver-app/package/bundle?bump=none"))
+                        HttpRequest.newBuilder(URI.create(srcUrl + "/datasheets/default/api/v1/applications/auto-ver-app/package/bundle?bump=none"))
                                 .GET().build(),
                         HttpResponse.BodyHandlers.ofByteArray());
                 assertEquals(200, bSkip.statusCode());
@@ -438,7 +438,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
                 assertEquals("false", bSkip.headers().firstValue("X-Application-Version-Bumped").orElse(""));
 
                 HttpResponse<byte[]> saAuto = http.send(
-                        HttpRequest.newBuilder(URI.create(srcUrl + "/api/v1/applications/auto-ver-app/package/standalone"))
+                        HttpRequest.newBuilder(URI.create(srcUrl + "/datasheets/default/api/v1/applications/auto-ver-app/package/standalone"))
                                 .GET().build(),
                         HttpResponse.BodyHandlers.ofByteArray());
                 assertEquals(200, saAuto.statusCode());
@@ -446,7 +446,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
                 assertEquals("true", saAuto.headers().firstValue("X-Application-Version-Bumped").orElse(""));
                 assertTrue(readZipEntries(saAuto.body()).stream().anyMatch(e -> e.startsWith("auto-ver-app-1.0.2/")));
 
-                HttpResponse<String> autoPush = postJson(http, srcUrl + "/api/v1/applications/auto-ver-app/deploy-remote", Map.of(
+                HttpResponse<String> autoPush = postJson(http, srcUrl + "/datasheets/default/api/v1/applications/auto-ver-app/deploy-remote", Map.of(
                         "targetCellUrl", isoUrl,
                         "mode", "MERGE_ACTIVE",
                         "overwrite", true));
@@ -454,10 +454,12 @@ class ApplicationsIntegrationAndPlaywrightTest {
                 JsonNode autoPushJson = JsonSupport.MAPPER.readTree(autoPush.body());
                 assertEquals("1.0.3", autoPushJson.path("version").asText());
                 assertTrue(autoPushJson.path("versionBumped").asBoolean());
-                assertEquals("1.0.3", getJson(http, isoUrl + "/api/v1/applications/auto-ver-app").path("version").asText());
-                assertEquals(4, getJson(http, srcUrl + "/api/v1/applications/auto-ver-app/releases").path("releases").size());
+                String autoPushDsId = autoPushJson.path("datasheetId").asText();
+                assertEquals("deployed-ops", autoPushDsId);
+                assertEquals("1.0.3", getJson(http, isoUrl + "/datasheets/" + autoPushDsId + "/api/v1/applications/auto-ver-app").path("version").asText());
+                assertEquals(4, getJson(http, srcUrl + "/datasheets/default/api/v1/applications/auto-ver-app/releases").path("releases").size());
                 assertEquals(200, http.send(
-                        HttpRequest.newBuilder(URI.create(srcUrl + "/api/v1/applications/auto-ver-app")).DELETE().build(),
+                        HttpRequest.newBuilder(URI.create(srcUrl + "/datasheets/default/api/v1/applications/auto-ver-app")).DELETE().build(),
                         HttpResponse.BodyHandlers.ofString()).statusCode());
             } finally {
                 if (prevJarProp == null) {
@@ -592,20 +594,20 @@ class ApplicationsIntegrationAndPlaywrightTest {
             assertTrue(rootHtml.body().contains("app-runner-shell"));
             assertFalse(rootHtml.body().contains("form-editor-panel"));
 
-            JsonNode saStatus = getJson(http, baseUrl + "/api/v1/applications/standalone");
+            JsonNode saStatus = getJson(http, baseUrl + "/datasheets/default/api/v1/applications/standalone");
             assertTrue(saStatus.path("standaloneMode").asBoolean());
             assertEquals("operations-portal", saStatus.path("standaloneAppId").asText());
 
             // Allowed runtime calls return 200
-            assertEquals(200, http.send(HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/applications/operations-portal/runtime"))
+            assertEquals(200, http.send(HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/applications/operations-portal/runtime"))
                     .GET().build(), HttpResponse.BodyHandlers.ofString()).statusCode());
             HttpResponse<byte[]> saSvgIcon = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/applications/operations-portal/icon")).GET().build(),
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/applications/operations-portal/icon")).GET().build(),
                     HttpResponse.BodyHandlers.ofByteArray());
             assertEquals(200, saSvgIcon.statusCode());
             assertTrue(saSvgIcon.headers().firstValue("Content-Type").orElse("").contains("image/svg+xml"));
             HttpResponse<byte[]> saPngIcon = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/applications/operations-portal/icon?format=png&size=64"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/applications/operations-portal/icon?format=png&size=64"))
                             .GET().build(),
                     HttpResponse.BodyHandlers.ofByteArray());
             assertEquals(200, saPngIcon.statusCode());
@@ -615,7 +617,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
             assertEquals((byte) 'N', saPngIcon.body()[2]);
             assertEquals((byte) 'G', saPngIcon.body()[3]);
             HttpResponse<byte[]> saIcoIcon = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/applications/operations-portal/icon?format=ico"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/applications/operations-portal/icon?format=ico"))
                             .GET().build(),
                     HttpResponse.BodyHandlers.ofByteArray());
             assertEquals(200, saIcoIcon.statusCode());
@@ -624,67 +626,67 @@ class ApplicationsIntegrationAndPlaywrightTest {
             assertEquals((byte) 0x00, saIcoIcon.body()[1]);
             assertEquals((byte) 0x01, saIcoIcon.body()[2]);
             assertEquals((byte) 0x00, saIcoIcon.body()[3]);
-            assertEquals(200, http.send(HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/forms/order-entry-master-detail"))
+            assertEquals(200, http.send(HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/forms/order-entry-master-detail"))
                     .GET().build(), HttpResponse.BodyHandlers.ofString()).statusCode());
-            assertEquals(200, http.send(HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/datasources/inventory/tables/Orders/rows"))
+            assertEquals(200, http.send(HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/datasources/inventory/tables/Orders/rows"))
                     .GET().build(), HttpResponse.BodyHandlers.ofString()).statusCode());
-            assertEquals(200, http.send(HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/reports/inventory-executive-summary"))
+            assertEquals(200, http.send(HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/reports/inventory-executive-summary"))
                     .GET().build(), HttpResponse.BodyHandlers.ofString()).statusCode());
-            HttpResponse<String> allowedPreview = postJson(http, baseUrl + "/api/v1/reports/inventory-executive-summary/preview", Map.of());
+            HttpResponse<String> allowedPreview = postJson(http, baseUrl + "/datasheets/default/api/v1/reports/inventory-executive-summary/preview", Map.of());
             assertEquals(200, allowedPreview.statusCode(), allowedPreview.body());
             HttpResponse<byte[]> allowedPdf = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/reports/inventory-executive-summary/render?format=pdf"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/reports/inventory-executive-summary/render?format=pdf"))
                             .GET().build(),
                     HttpResponse.BodyHandlers.ofByteArray());
             assertEquals(200, allowedPdf.statusCode());
             assertTrue(allowedPdf.headers().firstValue("Content-Type").orElse("").contains("application/pdf"));
             HttpResponse<byte[]> allowedChartPng = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/reports/inventory-executive-summary/charts/inv-val-bar.png"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/reports/inventory-executive-summary/charts/inv-val-bar.png"))
                             .GET().build(),
                     HttpResponse.BodyHandlers.ofByteArray());
             assertEquals(200, allowedChartPng.statusCode());
             assertTrue(allowedChartPng.headers().firstValue("Content-Type").orElse("").contains("image/png"));
             HttpResponse<String> allowedUpdatePreview = postJson(http,
-                    baseUrl + "/api/v1/updates/sync-inventory-from-search/preview",
+                    baseUrl + "/datasheets/default/api/v1/updates/sync-inventory-from-search/preview",
                     Map.of("paramValues", Map.of("min_stock", 100)));
             assertEquals(200, allowedUpdatePreview.statusCode(), allowedUpdatePreview.body());
 
             // Blocked design/workbench/MCP/disallowed-form/disallowed-report/icon-mutation routes return 403 STANDALONE_APP_MODE
             for (HttpRequest req : List.of(
                     HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/cell/info")).GET().build(),
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/applications/finance-console/icon")).GET().build(),
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/applications/operations-portal/icon/generate"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/applications/finance-console/icon")).GET().build(),
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/applications/operations-portal/icon/generate"))
                             .header("Content-Type", "application/json")
                             .POST(HttpRequest.BodyPublishers.ofString("{}")).build(),
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/applications/operations-portal/release"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/applications/operations-portal/release"))
                             .header("Content-Type", "application/json")
                             .POST(HttpRequest.BodyPublishers.ofString("{\"bump\":\"patch\"}")).build(),
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/applications/operations-portal/releases"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/applications/operations-portal/releases"))
                             .GET().build(),
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/applications/operations-portal/icon"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/applications/operations-portal/icon"))
                             .DELETE().build(),
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/forms/cost-center-budgets")).GET().build(),
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/forms/order-entry-master-detail"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/forms/cost-center-budgets")).GET().build(),
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/forms/order-entry-master-detail"))
                             .header("Content-Type", "application/json")
                             .PUT(HttpRequest.BodyPublishers.ofString("{}")).build(),
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/reports/stock-3d-analytics")).GET().build(),
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/reports/stock-3d-analytics/preview"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/reports/stock-3d-analytics")).GET().build(),
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/reports/stock-3d-analytics/preview"))
                             .header("Content-Type", "application/json")
                             .POST(HttpRequest.BodyPublishers.ofString("{}")).build(),
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/updates/delete-orders-from-pipeline/preview"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/updates/delete-orders-from-pipeline/preview"))
                             .header("Content-Type", "application/json")
                             .POST(HttpRequest.BodyPublishers.ofString("{}")).build(),
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/reports/inventory-executive-summary"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/reports/inventory-executive-summary"))
                             .header("Content-Type", "application/json")
                             .PUT(HttpRequest.BodyPublishers.ofString("{}")).build(),
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/reports"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/reports"))
                             .header("Content-Type", "application/json")
                             .POST(HttpRequest.BodyPublishers.ofString("{}")).build(),
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/reports/tables")).GET().build(),
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/applications"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/reports/tables")).GET().build(),
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/applications"))
                             .header("Content-Type", "application/json")
                             .POST(HttpRequest.BodyPublishers.ofString("{}")).build(),
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/datasources"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/datasources"))
                             .header("Content-Type", "application/json")
                             .POST(HttpRequest.BodyPublishers.ofString("{}")).build(),
                     HttpRequest.newBuilder(URI.create(baseUrl + "/mcp"))
@@ -702,7 +704,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
              HttpClient http = HttpClient.newHttpClient()) {
             setup.start();
             String setupUrl = "http://127.0.0.1:" + setup.getActualPort();
-            assertEquals(201, postJson(http, setupUrl + "/api/v1/applications", Map.of(
+            assertEquals(201, postJson(http, setupUrl + "/datasheets/default/api/v1/applications", Map.of(
                     "id", "ro-inventory-app",
                     "name", "ReadOnly Inventory",
                     "homeFormId", "inventory-manager-cb",
@@ -714,7 +716,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
              HttpClient http = HttpClient.newHttpClient()) {
             roStandalone.start();
             String roUrl = "http://127.0.0.1:" + roStandalone.getActualPort();
-            HttpResponse<String> writeAttempt = postJson(http, roUrl + "/api/v1/datasources/inventory/tables/Inventory/rows",
+            HttpResponse<String> writeAttempt = postJson(http, roUrl + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows",
                     Map.of("sku", "RO-BLOCKED", "name", "Blocked"));
             assertEquals(403, writeAttempt.statusCode(), writeAttempt.body());
             assertTrue(writeAttempt.body().contains("STANDALONE_APP_MODE"));
@@ -735,7 +737,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
              HttpClient http = HttpClient.newHttpClient()) {
             upgraded.start();
             String baseUrl = "http://127.0.0.1:" + upgraded.getActualPort();
-            JsonNode appsJson = getJson(http, baseUrl + "/api/v1/applications");
+            JsonNode appsJson = getJson(http, baseUrl + "/datasheets/default/api/v1/applications");
             assertEquals(5, appsJson.path("applications").size(), appsJson.toString());
         }
     }
@@ -846,7 +848,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
             page.locator("#app-deploy-close").click();
 
             // Navigate to applications datasource via ds:// location bar
-            page.locator("#ds-location-input").fill("ds://ui-app-cell/applications/Applications");
+            page.locator("#ds-location-input").fill("ds://ui-app-cell/datasheets/default/applications/Applications");
             page.locator("#ds-location-go-btn").click();
             assertThat(page.locator("#grid-title")).hasText("applications / Applications");
             assertThat(page.locator("#data-grid")).isVisible();
@@ -864,7 +866,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
             // Launch Form-Only Player at /apps/operations-portal
             Page playerPage = context.newPage();
             attachErrorListeners(playerPage, pageErrors);
-            playerPage.navigate(baseUrl + "/apps/operations-portal");
+            playerPage.navigate(baseUrl + "/datasheets/default/apps/operations-portal");
             assertThat(playerPage.locator("#app-runner-shell")).isVisible();
             assertThat(playerPage.locator("#app-runner-title")).containsText("Operations Portal");
             assertThat(playerPage.locator("#app-runner-logo")).hasAttribute("src", Pattern.compile("^data:image/svg\\+xml"));
@@ -900,12 +902,12 @@ class ApplicationsIntegrationAndPlaywrightTest {
             playerPage.locator("#app-report-filter-builder-panel [data-fb-op]").first().selectOption("eq");
             playerPage.locator("#app-report-filter-builder-panel [data-fb-value]").first().fill("Hardware");
             playerPage.waitForResponse(
-                    r -> r.url().contains("/api/v1/reports/inventory-executive-summary/preview") && r.status() == 200,
+                    r -> r.url().contains("/datasheets/default/api/v1/reports/inventory-executive-summary/preview") && r.status() == 200,
                     () -> playerPage.locator("#app-report-filter-apply-btn").click());
             assertThat(playerPage.locator("#app-report-filter-clear-btn")).isVisible();
             assertThat(playerPage.locator("#app-report-viewer-body .rpt-doc")).containsText("Hardware");
             Response jsonExportResp = playerPage.waitForResponse(
-                    r -> r.url().contains("/api/v1/reports/inventory-executive-summary/render")
+                    r -> r.url().contains("/datasheets/default/api/v1/reports/inventory-executive-summary/render")
                             && r.url().contains("format=json"),
                     () -> playerPage.locator("#app-report-export-json-btn").click());
             assertEquals(200, jsonExportResp.status());
@@ -933,7 +935,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
         try (CellEngineServer setup = new CellEngineServer(new CellConfig("ro-ui-cell", "127.0.0.1", 0, roDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             setup.start();
-            assertEquals(201, postJson(http, "http://127.0.0.1:" + setup.getActualPort() + "/api/v1/applications", Map.of(
+            assertEquals(201, postJson(http, "http://127.0.0.1:" + setup.getActualPort() + "/datasheets/default/api/v1/applications", Map.of(
                     "id", "ro-kiosk",
                     "name", "ReadOnly Kiosk",
                     "homeFormId", "inventory-manager-cb",
@@ -977,7 +979,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
             Page playerPage = ctx.newPage();
             attachErrorListeners(playerPage, pageErrors);
 
-            playerPage.navigate(baseUrl + "/apps/operations-portal");
+            playerPage.navigate(baseUrl + "/datasheets/default/apps/operations-portal");
             assertThat(playerPage.locator("#app-runner-shell")).isVisible();
             assertThat(playerPage.locator("#app-runner-title")).not().hasText("Loading application…");
             assertThat(playerPage.locator("html")).hasAttribute("data-theme", "light");

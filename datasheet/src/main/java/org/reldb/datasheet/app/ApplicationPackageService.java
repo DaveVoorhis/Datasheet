@@ -10,6 +10,7 @@ import org.reldb.datasheet.code.CodeWorkspaceManager;
 import org.reldb.datasheet.config.CellConfig;
 import org.reldb.datasheet.store.DatasheetManager;
 import org.reldb.datasheet.store.DatasheetManifest;
+import org.reldb.datasheet.store.DatasheetRuntime;
 import org.reldb.datasheet.form.FormDefinition;
 import org.reldb.datasheet.form.FormService;
 import org.reldb.datasheet.report.ReportDefinition;
@@ -91,6 +92,7 @@ public class ApplicationPackageService {
 
     private final CellConfig config;
     private final DatasheetManager datasheetManager;
+    private final DatasheetRuntime runtime;
     private final ApplicationCatalog applicationCatalog;
     private final ApplicationService applicationService;
     private final FormService formService;
@@ -123,7 +125,7 @@ public class ApplicationPackageService {
         Optional<ApplicationService.ReleaseResult> relOpt = applicationService.maybeAutoReleaseForArtifact(
                 appId, requestedBump, releaseNotes, "bundle", null, forceBump);
         if (relOpt.isPresent()) {
-            datasheetManager.persistActive();
+            runtime.persist();
         }
         return new BundlePackage(bundle.fileName(), bundle.zipBytes(), bundle.manifest(), relOpt.orElse(null));
     }
@@ -131,16 +133,16 @@ public class ApplicationPackageService {
     private BundlePackage exportBundleZipInternal(
             ApplicationDefinition app,
             boolean redactSecrets) throws IOException {
-        datasheetManager.checkpointActiveDatasources();
+        runtime.checkpointDatasources();
         CodeWorkspaceManager cwm = this.codeWorkspaceManager;
         if (cwm != null) {
             cwm.ensurePrebuiltJavaArtifact();
         }
-        DatasheetManifest activeManifest = datasheetManager.persistActive();
+        DatasheetManifest activeManifest = runtime.persist();
         DatasheetManifest exportedManifest = redactSecrets ? activeManifest.redactedCopy() : activeManifest;
         // Always export custom codeDir portably inside datasheet/code/
-        Path activeDataDir = datasheetManager.getActiveDataDir().toAbsolutePath().normalize();
-        Path activeCodeDir = datasheetManager.getActiveCodeDir().toAbsolutePath().normalize();
+        Path activeDataDir = runtime.getDataDir().toAbsolutePath().normalize();
+        Path activeCodeDir = runtime.getCodeDir().toAbsolutePath().normalize();
         boolean externalCodeDir = activeManifest.codeDir() != null
                 && !activeCodeDir.startsWith(activeDataDir);
         if (exportedManifest.codeDir() != null) {
@@ -278,7 +280,7 @@ public class ApplicationPackageService {
         Optional<ApplicationService.ReleaseResult> relOpt = applicationService.maybeAutoReleaseForArtifact(
                 appId, requestedBump, releaseNotes, "standalone", null, forceBump);
         if (relOpt.isPresent()) {
-            datasheetManager.persistActive();
+            runtime.persist();
         }
         return new StandalonePackage(fileName, standaloneBytes, bundle.manifest(), relOpt.orElse(null));
     }
@@ -337,7 +339,7 @@ public class ApplicationPackageService {
         }
         String mode = options.normalizedMode();
         if (MODE_DATASHEET.equals(mode)) {
-            DatasheetManifest base = datasheetManager.getActiveManifest();
+            DatasheetManifest base = runtime.getManifest();
             List<FormDefinition> mergedForms = new java.util.ArrayList<>(base.forms());
             if (forms != null) {
                 for (FormDefinition f : forms) {
@@ -366,7 +368,7 @@ public class ApplicationPackageService {
             Path tempDir = null;
             try {
                 tempDir = Files.createTempDirectory("dsapp-inline-");
-                FileTreeSupport.copyDirectoryRecursively(datasheetManager.getActiveDataDir(), tempDir);
+                FileTreeSupport.copyDirectoryRecursively(runtime.getDataDir(), tempDir);
                 Files.writeString(
                         tempDir.resolve("manifest.json"),
                         JsonSupport.MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(staged),
@@ -379,8 +381,8 @@ public class ApplicationPackageService {
                 out.put("datasheetId", installed.id());
                 out.put("activated", options.activate());
                 out.put("application", app);
-                out.put("launchPath", "/apps/" + app.id());
-                out.put("uri", CellUri.forApp(config.cellId(), app.id()).toString());
+                out.put("launchPath", buildAppLaunchPath(installed.id(), app.id()));
+                out.put("uri", CellUri.forApp(config.cellId(), installed.id(), app.id()).toString());
                 return out;
             } catch (IOException e) {
                 throw new IllegalStateException("Failed staging inline application datasheet: " + e.getMessage(), e);
@@ -411,15 +413,15 @@ public class ApplicationPackageService {
             }
             throw e;
         }
-        DatasheetManifest active = datasheetManager.persistActive();
+        DatasheetManifest active = runtime.persist();
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("status", "deployed");
         out.put("mode", MODE_MERGE_ACTIVE);
         out.put("datasheetId", active.id());
         out.put("application", saved);
-        out.put("launchPath", "/apps/" + saved.id());
-        out.put("uri", CellUri.forApp(config.cellId(), saved.id()).toString());
+        out.put("launchPath", buildAppLaunchPath(active.id(), saved.id()));
+        out.put("uri", CellUri.forApp(config.cellId(), active.id(), saved.id()).toString());
         return out;
     }
 
@@ -454,9 +456,17 @@ public class ApplicationPackageService {
         ApplicationDefinition app = previewApp.withVersion(targetVersion);
         BundlePackage bundle = exportBundleZipInternal(app, redactSecrets);
 
+        String normalizedMode = options.normalizedMode();
+        String targetPrefix = "";
+        if (MODE_MERGE_ACTIVE.equals(normalizedMode)
+                && options.targetDatasheetId() != null
+                && !options.targetDatasheetId().isBlank()) {
+            targetPrefix = "/datasheets/" + UrlPathSupport.encodePathSegment(options.targetDatasheetId().trim());
+        }
         StringBuilder url = new StringBuilder(targetUri.toString().replaceAll("/+$", ""))
+                .append(targetPrefix)
                 .append("/api/v1/applications/deploy?mode=")
-                .append(encodeParam(options.normalizedMode()))
+                .append(encodeParam(normalizedMode))
                 .append("&overwrite=").append(options.overwrite())
                 .append("&activate=").append(options.activate());
         if (options.appIdOverride() != null && !options.appIdOverride().isBlank()) {
@@ -488,7 +498,7 @@ public class ApplicationPackageService {
             Optional<ApplicationService.ReleaseResult> relOpt = applicationService.maybeAutoReleaseForArtifact(
                     appId, requestedBump, releaseNotes, "deploy_remote", base, forceBump);
             if (relOpt.isPresent()) {
-                datasheetManager.persistActive();
+                runtime.persist();
             }
             Map<String, Object> parsed = JsonSupport.MAPPER.readValue(resp.body(), new TypeReference<>() {});
             Map<String, Object> out = new LinkedHashMap<>(parsed);
@@ -538,26 +548,29 @@ public class ApplicationPackageService {
             out.put("datasheetId", installed.id());
             out.put("activated", options.activate());
             out.put("application", app);
-            out.put("launchPath", "/apps/" + app.id());
-            out.put("uri", CellUri.forApp(config.cellId(), app.id()).toString());
+            out.put("launchPath", buildAppLaunchPath(installed.id(), app.id()));
+            out.put("uri", CellUri.forApp(config.cellId(), installed.id(), app.id()).toString());
             return out;
         }
 
-        DatasheetManifest merged = datasheetManager.mergeDatasheetDirectory(
+        DatasheetRuntime targetRt = (options.targetDatasheetId() != null && !options.targetDatasheetId().isBlank())
+                ? datasheetManager.getOrLoadRuntime(options.targetDatasheetId().trim())
+                : runtime;
+        DatasheetManifest merged = targetRt.mergeDatasheetDirectory(
                 Files.isDirectory(datasheetDir) ? datasheetDir : null,
                 incomingManifest,
                 options.overwrite(),
                 app);
-        ApplicationDefinition saved = applicationService.getApplication(app.id());
-        log.info("Deployed application '{}' into active datasheet '{}'", saved.id(), merged.id());
+        ApplicationDefinition saved = targetRt.getApplicationService().getApplication(app.id());
+        log.info("Deployed application '{}' into datasheet '{}'", saved.id(), merged.id());
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("status", "deployed");
         out.put("mode", MODE_MERGE_ACTIVE);
         out.put("datasheetId", merged.id());
         out.put("application", saved);
-        out.put("launchPath", "/apps/" + saved.id());
-        out.put("uri", CellUri.forApp(config.cellId(), saved.id()).toString());
+        out.put("launchPath", buildAppLaunchPath(merged.id(), saved.id()));
+        out.put("uri", CellUri.forApp(config.cellId(), merged.id(), saved.id()).toString());
         return out;
     }
 
@@ -757,9 +770,15 @@ public class ApplicationPackageService {
         zos.closeEntry();
     }
 
-    private static String buildUnixLauncher(ApplicationDefinition app, boolean serverMode) {
+    private String buildAppLaunchPath(String datasheetId, String appId) {
+        return "/datasheets/" + UrlPathSupport.encodePathSegment(datasheetId)
+                + "/apps/" + UrlPathSupport.encodePathSegment(appId);
+    }
+
+    private String buildUnixLauncher(ApplicationDefinition app, boolean serverMode) {
         String safeName = sanitizeShellDisplay(app.name());
         String safeAppId = sanitizeShellToken(app.id());
+        String safeDsId = sanitizeShellToken(runtime.getId());
         if (serverMode) {
             return """
                     #!/bin/sh
@@ -768,9 +787,9 @@ public class ApplicationPackageService {
                     exec java --enable-native-access=ALL-UNNAMED -Dio.netty.noUnsafe=true -Dvertx.disableDnsResolver=true \\
                       -Ddatasheet.packaged=true -Ddatasheet.app.name="%s" \\
                       -Ddatasheet.seed.dir="$DIR/lib/seed-data" -Ddatasheet.bootstrap.demo=false \\
-                      -Ddatasheet.standalone.app="%s" \\
-                      -jar "$DIR/lib/datasheet.jar" --app "%s" --noopen --daemon "$@"
-                    """.formatted(safeName, safeAppId, safeAppId);
+                      -Ddatasheet.standalone.app="%s" -Ddatasheet.standalone.datasheet="%s" \\
+                      -jar "$DIR/lib/datasheet.jar" --app "%s" --datasheet "%s" --noopen --daemon "$@"
+                    """.formatted(safeName, safeAppId, safeDsId, safeAppId, safeDsId);
         }
         return """
                 #!/bin/sh
@@ -795,20 +814,21 @@ public class ApplicationPackageService {
                   exec java -splash:"$DIR/lib/splash.png" --enable-native-access=ALL-UNNAMED -Dio.netty.noUnsafe=true -Dvertx.disableDnsResolver=true \\
                     -Ddatasheet.packaged=true -Ddatasheet.app.name="%s" \\
                     -Ddatasheet.seed.dir="$DIR/lib/seed-data" -Ddatasheet.bootstrap.demo=false \\
-                    -Ddatasheet.standalone.app="%s" \\
-                    -jar "$DIR/lib/datasheet.jar" --app "%s" "$@"
+                    -Ddatasheet.standalone.app="%s" -Ddatasheet.standalone.datasheet="%s" \\
+                    -jar "$DIR/lib/datasheet.jar" --app "%s" --datasheet "%s" "$@"
                 fi
                 exec java --enable-native-access=ALL-UNNAMED -Dio.netty.noUnsafe=true -Dvertx.disableDnsResolver=true \\
                   -Ddatasheet.packaged=true -Ddatasheet.app.name="%s" \\
                   -Ddatasheet.seed.dir="$DIR/lib/seed-data" -Ddatasheet.bootstrap.demo=false \\
-                  -Ddatasheet.standalone.app="%s" \\
-                  -jar "$DIR/lib/datasheet.jar" --app "%s" "$@"
-                """.formatted(safeName, safeAppId, safeAppId, safeName, safeAppId, safeAppId);
+                  -Ddatasheet.standalone.app="%s" -Ddatasheet.standalone.datasheet="%s" \\
+                  -jar "$DIR/lib/datasheet.jar" --app "%s" --datasheet "%s" "$@"
+                """.formatted(safeName, safeAppId, safeDsId, safeAppId, safeDsId, safeName, safeAppId, safeDsId, safeAppId, safeDsId);
     }
 
-    private static String buildWindowsLauncher(ApplicationDefinition app, boolean serverMode) {
+    private String buildWindowsLauncher(ApplicationDefinition app, boolean serverMode) {
         String safeName = sanitizeBatchToken(app.name());
         String safeAppId = sanitizeShellToken(app.id());
+        String safeDsId = sanitizeShellToken(runtime.getId());
         if (serverMode) {
             return String.join("\r\n",
                     "@echo off",
@@ -818,7 +838,8 @@ public class ApplicationPackageService {
                             + "-Ddatasheet.packaged=true -Ddatasheet.app.name=\"" + safeName + "\" "
                             + "-Ddatasheet.seed.dir=\"%~dp0lib\\seed-data\" -Ddatasheet.bootstrap.demo=false "
                             + "-Ddatasheet.standalone.app=\"" + safeAppId + "\" "
-                            + "-jar \"%~dp0lib\\datasheet.jar\" --app \"" + safeAppId + "\" --noopen --daemon %*",
+                            + "-Ddatasheet.standalone.datasheet=\"" + safeDsId + "\" "
+                            + "-jar \"%~dp0lib\\datasheet.jar\" --app \"" + safeAppId + "\" --datasheet \"" + safeDsId + "\" --noopen --daemon %*",
                     "endlocal",
                     "");
         }
@@ -847,7 +868,8 @@ public class ApplicationPackageService {
                         + "-Ddatasheet.packaged=true -Ddatasheet.app.name=\"" + safeName + "\" "
                         + "-Ddatasheet.seed.dir=\"%~dp0lib\\seed-data\" -Ddatasheet.bootstrap.demo=false "
                         + "-Ddatasheet.standalone.app=\"" + safeAppId + "\" "
-                        + "-jar \"%~dp0lib\\datasheet.jar\" --app \"" + safeAppId + "\" %*",
+                        + "-Ddatasheet.standalone.datasheet=\"" + safeDsId + "\" "
+                        + "-jar \"%~dp0lib\\datasheet.jar\" --app \"" + safeAppId + "\" --datasheet \"" + safeDsId + "\" %*",
                 "endlocal",
                 "");
     }

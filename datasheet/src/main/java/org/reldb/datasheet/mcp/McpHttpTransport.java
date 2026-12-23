@@ -12,8 +12,11 @@ import org.reldb.datasheet.iam.IamContext;
 import org.reldb.datasheet.iam.IamPrincipal;
 import org.reldb.datasheet.iam.IamService;
 import org.reldb.datasheet.iam.UnauthorizedException;
+import org.reldb.datasheet.util.UrlPathSupport;
 
 import java.net.URI;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Comparator;
@@ -21,6 +24,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Vert.x HTTP transport for the Datasheet MCP Server.
@@ -36,10 +40,27 @@ public class McpHttpTransport implements AutoCloseable {
     private static final int MAX_TERMINATED_SESSIONS = 5_000;
     private static final Duration SESSION_TTL = Duration.ofHours(2);
 
-    private record SessionEntry(String ownerSubject, Instant lastSeen) {
+    private record SessionEntry(
+            String ownerSubject,
+            Instant lastSeen,
+            AtomicReference<String> selectedDatasheetId,
+            boolean fixedDatasheet) {
     }
 
-    private record LegacyStream(HttpServerResponse response, Context context, String ownerSubject) {
+    private record LegacyStream(
+            HttpServerResponse response,
+            Context context,
+            String ownerSubject,
+            AtomicReference<String> selectedDatasheetId,
+            boolean fixedDatasheet) {
+    }
+
+    private static String routeDsId(RoutingContext ctx) {
+        String raw = ctx.pathParam("dsId");
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        return URLDecoder.decode(raw, StandardCharsets.UTF_8);
     }
 
     private final McpServerService mcpService;
@@ -55,14 +76,17 @@ public class McpHttpTransport implements AutoCloseable {
 
     public void handlePost(RoutingContext ctx) {
         withAuthAndOrigin(ctx, () -> {
+            String pinnedDsId = routeDsId(ctx);
+            boolean fixed = pinnedDsId != null;
             String sessionId = ctx.request().getHeader(HEADER_SESSION_ID);
             String currentSubject = currentSubjectOrNull();
+            SessionEntry existing = null;
             if (sessionId != null && !sessionId.isBlank()) {
                 if (terminatedSessions.containsKey(sessionId)) {
                     sendJsonError(ctx, 404, "MCP session terminated");
                     return;
                 }
-                SessionEntry existing = activeSessions.get(sessionId);
+                existing = activeSessions.get(sessionId);
                 if (existing != null) {
                     if (isExpired(existing.lastSeen())) {
                         activeSessions.remove(sessionId, existing);
@@ -73,19 +97,33 @@ public class McpHttpTransport implements AutoCloseable {
                         sendJsonError(ctx, 403, "MCP session belongs to another principal");
                         return;
                     }
-                    activeSessions.put(sessionId, new SessionEntry(existing.ownerSubject(), Instant.now()));
+                    if (fixed && (!existing.fixedDatasheet()
+                            || !pinnedDsId.equalsIgnoreCase(existing.selectedDatasheetId().get()))) {
+                        sendJsonError(ctx, 403, "MCP session belongs to another datasheet");
+                        return;
+                    }
+                    existing = new SessionEntry(
+                            existing.ownerSubject(), Instant.now(), existing.selectedDatasheetId(), existing.fixedDatasheet());
+                    activeSessions.put(sessionId, existing);
                 }
             }
 
+            AtomicReference<String> selectedRef = existing != null
+                    ? existing.selectedDatasheetId()
+                    : new AtomicReference<>(pinnedDsId);
+            boolean effectiveFixed = existing != null ? existing.fixedDatasheet() : fixed;
+            McpServerContext.SessionState sessionState = new McpServerContext.SessionState(selectedRef, effectiveFixed);
+
             String rawBody = ctx.body() == null ? "" : ctx.body().asString();
-            McpServerService.DispatchResult result = mcpService.handleJsonRpc(rawBody);
+            McpServerService.DispatchResult result = mcpService.handleJsonRpc(rawBody, sessionState);
 
             String effectiveSessionId = sessionId;
             if (result.initialized()) {
                 evictExpiredSessions();
                 // Always mint a fresh server-generated session ID on initialize (never trust client-supplied IDs).
                 effectiveSessionId = UUID.randomUUID().toString();
-                activeSessions.put(effectiveSessionId, new SessionEntry(currentSubject, Instant.now()));
+                activeSessions.put(effectiveSessionId,
+                        new SessionEntry(currentSubject, Instant.now(), new AtomicReference<>(pinnedDsId), fixed));
             }
             if (effectiveSessionId != null && !effectiveSessionId.isBlank()) {
                 ctx.response().putHeader(HEADER_SESSION_ID, effectiveSessionId);
@@ -142,7 +180,13 @@ public class McpHttpTransport implements AutoCloseable {
 
             HttpServerResponse resp = initSseResponse(ctx);
             if (sessionId != null && !sessionId.isBlank()) {
-                activeSessions.put(sessionId, new SessionEntry(currentSubject, Instant.now()));
+                String pinnedDsId = routeDsId(ctx);
+                SessionEntry prevEntry = activeSessions.get(sessionId);
+                AtomicReference<String> ref = prevEntry != null
+                        ? prevEntry.selectedDatasheetId()
+                        : new AtomicReference<>(pinnedDsId);
+                boolean fixed = prevEntry != null ? prevEntry.fixedDatasheet() : (pinnedDsId != null);
+                activeSessions.put(sessionId, new SessionEntry(currentSubject, Instant.now(), ref, fixed));
                 HttpServerResponse prev = streamableSseStreams.put(sessionId, resp);
                 closeStreamQuietly(prev);
             }
@@ -184,16 +228,21 @@ public class McpHttpTransport implements AutoCloseable {
 
     public void handleLegacySse(RoutingContext ctx) {
         withAuthAndOrigin(ctx, () -> {
+            String pinnedDsId = routeDsId(ctx);
+            boolean fixed = pinnedDsId != null;
             String sessionId = UUID.randomUUID().toString();
             Context sseCtx = ctx.vertx().getOrCreateContext();
             String currentSubject = currentSubjectOrNull();
             HttpServerResponse resp = initSseResponse(ctx);
-            LegacyStream stream = new LegacyStream(resp, sseCtx, currentSubject);
+            LegacyStream stream = new LegacyStream(resp, sseCtx, currentSubject, new AtomicReference<>(pinnedDsId), fixed);
             LegacyStream prev = legacySseStreams.put(sessionId, stream);
             if (prev != null) {
                 closeStreamQuietly(prev.response());
             }
-            resp.write("event: endpoint\ndata: /mcp/messages?sessionId=" + sessionId + "\n\n");
+            String messagesPath = fixed
+                    ? "/datasheets/" + UrlPathSupport.encodePathSegment(pinnedDsId) + "/mcp/messages?sessionId=" + sessionId
+                    : "/mcp/messages?sessionId=" + sessionId;
+            resp.write("event: endpoint\ndata: " + messagesPath + "\n\n");
 
             long timerId = startKeepalive(ctx.vertx(), resp);
             Runnable cleanup = () -> {
@@ -223,7 +272,9 @@ public class McpHttpTransport implements AutoCloseable {
             }
 
             String rawBody = ctx.body() == null ? "" : ctx.body().asString();
-            McpServerService.DispatchResult result = mcpService.handleJsonRpc(rawBody);
+            McpServerContext.SessionState sessionState =
+                    new McpServerContext.SessionState(stream.selectedDatasheetId(), stream.fixedDatasheet());
+            McpServerService.DispatchResult result = mcpService.handleJsonRpc(rawBody, sessionState);
             if (!result.notificationOnly()) {
                 String payload = "event: message\ndata: " + result.responseJson() + "\n\n";
                 stream.context().runOnContext(_ -> {

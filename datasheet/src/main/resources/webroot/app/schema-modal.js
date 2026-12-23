@@ -969,7 +969,7 @@ export async function submitRenameTable() {
         const finalName = res.data.tableName || newTableName;
         migrateGridPreferencesForTableRename(id, table, finalName);
         if (oldViewKey && state.viewStates[oldViewKey]) {
-            const wsId = state.cellInfo?.activeDatasheet?.id || "default";
+            const wsId = state.currentDatasheetId || state.cellInfo?.datasheet?.id || state.cellInfo?.datasheetId || "default";
             const newViewKey = `${wsId}::sql:${id}:${finalName}`;
             state.viewStates[newViewKey] = state.viewStates[oldViewKey];
             delete state.viewStates[oldViewKey];

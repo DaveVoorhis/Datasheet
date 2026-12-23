@@ -120,7 +120,7 @@ class UpdateIntegrationAndPlaywrightTest {
         if (parameters != null && !parameters.isEmpty()) {
             body.put("parameters", parameters);
         }
-        HttpResponse<String> res = post(base, "/api/v1/views", body);
+        HttpResponse<String> res = post(base, "/datasheets/default/api/v1/views", body);
         assertEquals(201, res.statusCode(), "Failed to create view " + id + ": " + res.body());
     }
 
@@ -131,8 +131,8 @@ class UpdateIntegrationAndPlaywrightTest {
             server.start();
             String base = server.getSelfUrl();
 
-            // 1. Seeded demo updates exist in /cell/info and /updates and were NOT auto-executed
-            JsonNode info = json(get(base, "/api/v1/cell/info"));
+            // 1. Seeded demo updates exist in /datasheets/default/api/v1/info and /updates and were NOT auto-executed
+            JsonNode info = json(get(base, "/datasheets/default/api/v1/info"));
             List<String> seededIds = new ArrayList<>();
             info.path("updates").forEach(u -> seededIds.add(u.path("id").asText()));
             assertTrue(seededIds.contains("log-low-stock-work-notes"), "seeded=" + seededIds);
@@ -146,16 +146,16 @@ class UpdateIntegrationAndPlaywrightTest {
             }
 
             // 2. Removed translation endpoint returns 404
-            HttpResponse<String> trRes = post(base, "/api/v1/updates/translate", Map.of(
+            HttpResponse<String> trRes = post(base, "/datasheets/default/api/v1/updates/translate", Map.of(
                     "sourceMode", "SQL",
                     "targetMode", "QBE"));
             assertEquals(404, trRes.statusCode(), trRes.body());
 
             // 3. Dry-run preview of log-low-stock-work-notes leaves WorkNotes untouched (2 seed rows)
-            JsonNode notesBefore = json(get(base, "/api/v1/programmatic/work-notes/tables/WorkNotes/rows"));
+            JsonNode notesBefore = json(get(base, "/datasheets/default/api/v1/programmatic/work-notes/tables/WorkNotes/rows"));
             assertEquals(2, notesBefore.path("rows").size());
 
-            HttpResponse<String> dryRes = post(base, "/api/v1/updates/log-low-stock-work-notes/preview", Map.of());
+            HttpResponse<String> dryRes = post(base, "/datasheets/default/api/v1/updates/log-low-stock-work-notes/preview", Map.of());
             assertEquals(200, dryRes.statusCode(), dryRes.body());
             JsonNode dryJson = json(dryRes);
             assertTrue(dryJson.path("dryRun").asBoolean());
@@ -167,17 +167,17 @@ class UpdateIntegrationAndPlaywrightTest {
                 assertTrue(outcome.path("existingValues").isMissingNode(),
                         "INSERT dry-run should omit existingValues: " + outcome);
             }
-            assertEquals(2, json(get(base, "/api/v1/programmatic/work-notes/tables/WorkNotes/rows")).path("rows").size());
+            assertEquals(2, json(get(base, "/datasheets/default/api/v1/programmatic/work-notes/tables/WorkNotes/rows")).path("rows").size());
 
             // 4. Live execute INSERT View -> Programmatic WorkNotes
-            HttpResponse<String> insRes = post(base, "/api/v1/updates/log-low-stock-work-notes/execute", Map.of());
+            HttpResponse<String> insRes = post(base, "/datasheets/default/api/v1/updates/log-low-stock-work-notes/execute", Map.of());
             assertEquals(200, insRes.statusCode(), insRes.body());
             assertEquals(4, json(insRes).path("insertedCount").asInt(), insRes.body());
-            assertEquals(6, json(get(base, "/api/v1/programmatic/work-notes/tables/WorkNotes/rows")).path("rows").size());
+            assertEquals(6, json(get(base, "/datasheets/default/api/v1/programmatic/work-notes/tables/WorkNotes/rows")).path("rows").size());
 
             // 5. Seeded parameterized View-backed MERGE (sync-inventory-from-search) with query param
             HttpResponse<String> syncPreview = post(base,
-                    "/api/v1/updates/sync-inventory-from-search/preview?param.min_stock=100", Map.of());
+                    "/datasheets/default/api/v1/updates/sync-inventory-from-search/preview?param.min_stock=100", Map.of());
             assertEquals(200, syncPreview.statusCode(), syncPreview.body());
             JsonNode syncPreviewJson = json(syncPreview);
             assertEquals(2, syncPreviewJson.path("updatedCount").asInt(), syncPreview.body());
@@ -187,7 +187,7 @@ class UpdateIntegrationAndPlaywrightTest {
             assertEquals("Active", syncPreviewJson.path("sampleOutcomes").get(1).path("mappedValues").path("status").asText(), syncPreview.body());
 
             // 6. Seeded Graph View-backed DELETE preview leaves Orders untouched
-            HttpResponse<String> delOrdersPreview = post(base, "/api/v1/updates/delete-orders-from-pipeline/preview", Map.of());
+            HttpResponse<String> delOrdersPreview = post(base, "/datasheets/default/api/v1/updates/delete-orders-from-pipeline/preview", Map.of());
             assertEquals(200, delOrdersPreview.statusCode(), delOrdersPreview.body());
             assertEquals(4, json(delOrdersPreview).path("deletedCount").asInt(), delOrdersPreview.body());
             assertEquals(4L, server.getDataService().executeQuery("inventory", "SELECT COUNT(*) AS cnt FROM Orders").getValue(0, "cnt").asLong());
@@ -198,7 +198,7 @@ class UpdateIntegrationAndPlaywrightTest {
                     List.of(
                             Map.of("name", "max_stock", "type", "INTEGER", "required", true),
                             Map.of("name", "add_qty", "type", "INTEGER", "required", true)));
-            HttpResponse<String> createRestock = post(base, "/api/v1/updates", Map.of(
+            HttpResponse<String> createRestock = post(base, "/datasheets/default/api/v1/updates", Map.of(
                     "id", "restock-low-inventory",
                     "operation", "MERGE",
                     "sourceDatasourceId", "views",
@@ -208,7 +208,7 @@ class UpdateIntegrationAndPlaywrightTest {
             assertEquals(201, createRestock.statusCode(), createRestock.body());
             assertEquals(2, json(createRestock).path("parameters").size(), createRestock.body());
 
-            HttpResponse<String> mergePreview = post(base, "/api/v1/updates/restock-low-inventory/preview",
+            HttpResponse<String> mergePreview = post(base, "/datasheets/default/api/v1/updates/restock-low-inventory/preview",
                     Map.of("paramValues", Map.of("max_stock", 50, "add_qty", 10)));
             assertEquals(200, mergePreview.statusCode(), mergePreview.body());
             JsonNode mergePreviewJson = json(mergePreview);
@@ -218,7 +218,7 @@ class UpdateIntegrationAndPlaywrightTest {
             assertEquals(15, mergePreviewJson.path("sampleOutcomes").get(1).path("existingValues").path("stock").asInt(), mergePreview.body());
             assertEquals(25, mergePreviewJson.path("sampleOutcomes").get(1).path("mappedValues").path("stock").asInt(), mergePreview.body());
 
-            HttpResponse<String> mergeExec = post(base, "/api/v1/updates/restock-low-inventory/execute",
+            HttpResponse<String> mergeExec = post(base, "/datasheets/default/api/v1/updates/restock-low-inventory/execute",
                     Map.of("paramValues", Map.of("max_stock", 50, "add_qty", 10)));
             assertEquals(200, mergeExec.statusCode(), mergeExec.body());
             assertEquals(2, json(mergeExec).path("updatedCount").asInt(), mergeExec.body());
@@ -230,7 +230,7 @@ class UpdateIntegrationAndPlaywrightTest {
                     "SELECT 1 AS location_id, 1 AS inventory_id, 99 AS quantity, 25 AS reorder_point, 'A1-99' AS bin_code "
                             + "UNION ALL SELECT 1, 4, 42, 10, 'Z9-01'",
                     null);
-            HttpResponse<String> createComp = post(base, "/api/v1/updates", Map.of(
+            HttpResponse<String> createComp = post(base, "/datasheets/default/api/v1/updates", Map.of(
                     "id", "upsert-stock-levels",
                     "operation", "MERGE",
                     "sourceDatasourceId", "views",
@@ -238,7 +238,7 @@ class UpdateIntegrationAndPlaywrightTest {
                     "targetDatasourceId", "inventory",
                     "targetTableName", "StockLevels"));
             assertEquals(201, createComp.statusCode(), createComp.body());
-            HttpResponse<String> previewComp = post(base, "/api/v1/updates/upsert-stock-levels/preview", Map.of());
+            HttpResponse<String> previewComp = post(base, "/datasheets/default/api/v1/updates/upsert-stock-levels/preview", Map.of());
             assertEquals(200, previewComp.statusCode(), previewComp.body());
             JsonNode compPreviewJson = json(previewComp);
             assertEquals(1, compPreviewJson.path("updatedCount").asInt(), previewComp.body());
@@ -254,7 +254,7 @@ class UpdateIntegrationAndPlaywrightTest {
                             "MERGE INSERT outcome should omit existingValues: " + o);
                 }
             }
-            HttpResponse<String> execComp = post(base, "/api/v1/updates/upsert-stock-levels/execute", Map.of());
+            HttpResponse<String> execComp = post(base, "/datasheets/default/api/v1/updates/upsert-stock-levels/execute", Map.of());
             assertEquals(200, execComp.statusCode(), execComp.body());
             JsonNode compJson = json(execComp);
             assertEquals(1, compJson.path("updatedCount").asInt(), execComp.body());
@@ -272,7 +272,7 @@ class UpdateIntegrationAndPlaywrightTest {
                             + "UNION ALL SELECT 1, 4 "
                             + "UNION ALL SELECT 99, 99",
                     null);
-            HttpResponse<String> createDelComp = post(base, "/api/v1/updates", Map.of(
+            HttpResponse<String> createDelComp = post(base, "/datasheets/default/api/v1/updates", Map.of(
                     "id", "delete-stock-levels",
                     "operation", "DELETE",
                     "sourceDatasourceId", "views",
@@ -280,7 +280,7 @@ class UpdateIntegrationAndPlaywrightTest {
                     "targetDatasourceId", "inventory",
                     "targetTableName", "StockLevels"));
             assertEquals(201, createDelComp.statusCode(), createDelComp.body());
-            HttpResponse<String> execDelComp = post(base, "/api/v1/updates/delete-stock-levels/execute", Map.of());
+            HttpResponse<String> execDelComp = post(base, "/datasheets/default/api/v1/updates/delete-stock-levels/execute", Map.of());
             assertEquals(200, execDelComp.statusCode(), execDelComp.body());
             JsonNode delCompJson = json(execDelComp);
             assertEquals(1, delCompJson.path("deletedCount").asInt(), execDelComp.body());
@@ -292,7 +292,7 @@ class UpdateIntegrationAndPlaywrightTest {
             createInventorySqlView(base, "orders-by-status-view",
                     "SELECT id FROM Orders WHERE status = :order_status",
                     List.of(Map.of("name", "order_status", "type", "STRING", "required", true, "defaultValue", "CLOSED")));
-            HttpResponse<String> createDelOrders = post(base, "/api/v1/updates", Map.of(
+            HttpResponse<String> createDelOrders = post(base, "/datasheets/default/api/v1/updates", Map.of(
                     "id", "purge-orders-by-status",
                     "operation", "DELETE",
                     "sourceDatasourceId", "views",
@@ -300,7 +300,7 @@ class UpdateIntegrationAndPlaywrightTest {
                     "targetDatasourceId", "inventory",
                     "targetTableName", "Orders"));
             assertEquals(201, createDelOrders.statusCode(), createDelOrders.body());
-            HttpResponse<String> delOrders = post(base, "/api/v1/updates/purge-orders-by-status/execute",
+            HttpResponse<String> delOrders = post(base, "/datasheets/default/api/v1/updates/purge-orders-by-status/execute",
                     Map.of("paramValues", Map.of("order_status", "CLOSED")));
             assertEquals(200, delOrders.statusCode(), delOrders.body());
             assertEquals(1, json(delOrders).path("deletedCount").asInt(), delOrders.body());
@@ -310,7 +310,7 @@ class UpdateIntegrationAndPlaywrightTest {
             createInventorySqlView(base, "mapped-work-notes-view",
                     "SELECT 1 AS note_key, 'Updated via mapping' AS note_title, 'ops' AS note_owner",
                     null);
-            HttpResponse<String> createMap = post(base, "/api/v1/updates", Map.of(
+            HttpResponse<String> createMap = post(base, "/datasheets/default/api/v1/updates", Map.of(
                     "id", "merge-work-notes-mapped",
                     "operation", "MERGE",
                     "sourceDatasourceId", "views",
@@ -320,7 +320,7 @@ class UpdateIntegrationAndPlaywrightTest {
                     "targetDatasourceId", "prog:work-notes",
                     "targetTableName", "WorkNotes"));
             assertEquals(201, createMap.statusCode(), createMap.body());
-            HttpResponse<String> execMap = post(base, "/api/v1/updates/merge-work-notes-mapped/execute", Map.of());
+            HttpResponse<String> execMap = post(base, "/datasheets/default/api/v1/updates/merge-work-notes-mapped/execute", Map.of());
             assertEquals(200, execMap.statusCode(), execMap.body());
             assertEquals(1, json(execMap).path("updatedCount").asInt(), execMap.body());
 
@@ -328,7 +328,7 @@ class UpdateIntegrationAndPlaywrightTest {
             createInventorySqlView(base, "single-note-id-view",
                     "SELECT 1 AS target_note_id",
                     null);
-            HttpResponse<String> autoDel = post(base, "/api/v1/updates", Map.of(
+            HttpResponse<String> autoDel = post(base, "/datasheets/default/api/v1/updates", Map.of(
                     "id", "auto-match-delete",
                     "operation", "DELETE",
                     "sourceDatasourceId", "views",
@@ -336,7 +336,7 @@ class UpdateIntegrationAndPlaywrightTest {
                     "targetDatasourceId", "prog:work-notes",
                     "targetTableName", "WorkNotes"));
             assertEquals(201, autoDel.statusCode(), autoDel.body());
-            HttpResponse<String> execAutoDel = post(base, "/api/v1/updates/auto-match-delete/execute", Map.of());
+            HttpResponse<String> execAutoDel = post(base, "/datasheets/default/api/v1/updates/auto-match-delete/execute", Map.of());
             assertEquals(200, execAutoDel.statusCode(), execAutoDel.body());
             assertEquals(1, json(execAutoDel).path("deletedCount").asInt(), execAutoDel.body());
         }
@@ -352,7 +352,7 @@ class UpdateIntegrationAndPlaywrightTest {
             // Mount a writable CSV file with primary key column 'id'
             Path csvFile = tempDir.resolve("staging.csv");
             Files.writeString(csvFile, "id,sku,qty\n1,SKU-A,10\n2,SKU-B,20\n", StandardCharsets.UTF_8);
-            HttpResponse<String> mountCsv = post(base, "/api/v1/files", Map.of(
+            HttpResponse<String> mountCsv = post(base, "/datasheets/default/api/v1/files", Map.of(
                     "id", "staging",
                     "filePath", csvFile.toString(),
                     "format", "CSV",
@@ -363,7 +363,7 @@ class UpdateIntegrationAndPlaywrightTest {
             // Mount a read-only CSV file
             Path roCsv = tempDir.resolve("readonly.csv");
             Files.writeString(roCsv, "id,name\n1,locked\n", StandardCharsets.UTF_8);
-            HttpResponse<String> mountRoCsv = post(base, "/api/v1/files", Map.of(
+            HttpResponse<String> mountRoCsv = post(base, "/datasheets/default/api/v1/files", Map.of(
                     "id", "ro-file",
                     "filePath", roCsv.toString(),
                     "format", "CSV",
@@ -399,7 +399,7 @@ class UpdateIntegrationAndPlaywrightTest {
                     """);
 
             // 1. Direct table-to-table CSV -> SQL INSERT (no View needed)
-            HttpResponse<String> csvToSql = post(base, "/api/v1/updates", Map.of(
+            HttpResponse<String> csvToSql = post(base, "/datasheets/default/api/v1/updates", Map.of(
                     "id", "csv-to-sql-direct",
                     "operation", "INSERT",
                     "sourceDatasourceId", "file:staging",
@@ -407,10 +407,10 @@ class UpdateIntegrationAndPlaywrightTest {
                     "targetDatasourceId", "inventory",
                     "targetTableName", "CsvStagingCopy"));
             assertEquals(201, csvToSql.statusCode(), csvToSql.body());
-            assertEquals(2, json(post(base, "/api/v1/updates/csv-to-sql-direct/execute", Map.of())).path("insertedCount").asInt());
+            assertEquals(2, json(post(base, "/datasheets/default/api/v1/updates/csv-to-sql-direct/execute", Map.of())).path("insertedCount").asInt());
 
             // 2. Direct table-to-table SQL -> writable CSV MERGE (no View needed)
-            HttpResponse<String> sqlToCsv = post(base, "/api/v1/updates", Map.of(
+            HttpResponse<String> sqlToCsv = post(base, "/datasheets/default/api/v1/updates", Map.of(
                     "id", "sql-to-csv-direct",
                     "operation", "MERGE",
                     "sourceDatasourceId", "inventory",
@@ -418,12 +418,12 @@ class UpdateIntegrationAndPlaywrightTest {
                     "targetDatasourceId", "file:staging",
                     "targetTableName", "staging"));
             assertEquals(201, sqlToCsv.statusCode(), sqlToCsv.body());
-            JsonNode csvUpsertJson = json(post(base, "/api/v1/updates/sql-to-csv-direct/execute", Map.of()));
+            JsonNode csvUpsertJson = json(post(base, "/datasheets/default/api/v1/updates/sql-to-csv-direct/execute", Map.of()));
             assertEquals(1, csvUpsertJson.path("updatedCount").asInt(), csvUpsertJson.toString());
             assertEquals(1, csvUpsertJson.path("insertedCount").asInt(), csvUpsertJson.toString());
 
             // 3. Direct table-to-table SQL -> Programmatic WorkNotes with columnMappings
-            HttpResponse<String> sqlToProg = post(base, "/api/v1/updates", Map.of(
+            HttpResponse<String> sqlToProg = post(base, "/datasheets/default/api/v1/updates", Map.of(
                     "id", "orders-to-notes-direct",
                     "operation", "INSERT",
                     "sourceDatasourceId", "inventory",
@@ -432,7 +432,7 @@ class UpdateIntegrationAndPlaywrightTest {
                     "targetDatasourceId", "prog:work-notes",
                     "targetTableName", "WorkNotes"));
             assertEquals(201, sqlToProg.statusCode(), sqlToProg.body());
-            assertEquals(4, json(post(base, "/api/v1/updates/orders-to-notes-direct/execute", Map.of())).path("insertedCount").asInt());
+            assertEquals(4, json(post(base, "/datasheets/default/api/v1/updates/orders-to-notes-direct/execute", Map.of())).path("insertedCount").asInt());
 
             // 3b. Any registered datasource works as a source (Programmatic, Git, System, Forms, linked ds://)
             List<Map<String, Object>> diverseSources = List.of(
@@ -443,7 +443,7 @@ class UpdateIntegrationAndPlaywrightTest {
                     Map.of("sourceDs", "ds:shared-finance", "sourceTable", "CostCenters", "srcCol", "name"));
             for (int i = 0; i < diverseSources.size(); i++) {
                 Map<String, Object> spec = diverseSources.get(i);
-                HttpResponse<String> pRes = post(base, "/api/v1/updates/preview", Map.of(
+                HttpResponse<String> pRes = post(base, "/datasheets/default/api/v1/updates/preview", Map.of(
                         "id", "src-kind-" + i,
                         "operation", "INSERT",
                         "sourceDatasourceId", spec.get("sourceDs"),
@@ -456,7 +456,7 @@ class UpdateIntegrationAndPlaywrightTest {
             }
 
             // 4. Materialized editable View target INSERT
-            HttpResponse<String> createMatView = post(base, "/api/v1/views", Map.of(
+            HttpResponse<String> createMatView = post(base, "/datasheets/default/api/v1/views", Map.of(
                     "id", "editable-mat-items",
                     "kind", "SQL_QUERY",
                     "sourceDatasourceId", "inventory",
@@ -469,7 +469,7 @@ class UpdateIntegrationAndPlaywrightTest {
 
             createInventorySqlView(base, "new-mat-row",
                     "SELECT 999 AS id, 'SKU-MAT' AS sku, 12 AS stock", null);
-            HttpResponse<String> insMatView = post(base, "/api/v1/updates", Map.of(
+            HttpResponse<String> insMatView = post(base, "/datasheets/default/api/v1/updates", Map.of(
                     "id", "insert-mat-view",
                     "operation", "INSERT",
                     "sourceDatasourceId", "views",
@@ -477,7 +477,7 @@ class UpdateIntegrationAndPlaywrightTest {
                     "targetDatasourceId", "views",
                     "targetTableName", "editable-mat-items"));
             assertEquals(201, insMatView.statusCode(), insMatView.body());
-            assertEquals(1, json(post(base, "/api/v1/updates/insert-mat-view/execute", Map.of())).path("insertedCount").asInt());
+            assertEquals(1, json(post(base, "/datasheets/default/api/v1/updates/insert-mat-view/execute", Map.of())).path("insertedCount").asInt());
 
             // 5. Parameter coercion (STRING, INTEGER, DECIMAL, BOOLEAN, UUID) + missing param 400
             createInventorySqlView(base, "audit-param-view",
@@ -488,7 +488,7 @@ class UpdateIntegrationAndPlaywrightTest {
                             Map.of("name", "label", "type", "STRING", "required", true),
                             Map.of("name", "amt", "type", "DECIMAL", "required", true),
                             Map.of("name", "flag", "type", "BOOLEAN", "required", false, "defaultValue", "true")));
-            HttpResponse<String> createParamUpd = post(base, "/api/v1/updates", Map.of(
+            HttpResponse<String> createParamUpd = post(base, "/datasheets/default/api/v1/updates", Map.of(
                     "id", "audit-param-insert",
                     "operation", "INSERT",
                     "sourceDatasourceId", "views",
@@ -497,14 +497,14 @@ class UpdateIntegrationAndPlaywrightTest {
                     "targetTableName", "AuditLog"));
             assertEquals(201, createParamUpd.statusCode(), createParamUpd.body());
 
-            HttpResponse<String> missingRes = post(base, "/api/v1/updates/audit-param-insert/execute", Map.of());
+            HttpResponse<String> missingRes = post(base, "/datasheets/default/api/v1/updates/audit-param-insert/execute", Map.of());
             assertEquals(400, missingRes.statusCode(), missingRes.body());
             JsonNode missingJson = json(missingRes);
             assertEquals("MISSING_UPDATE_PARAMETERS", missingJson.path("code").asText());
             assertTrue(missingJson.path("missingParameters").size() >= 4, missingRes.body());
 
             String sampleUuid = UUID.randomUUID().toString();
-            HttpResponse<String> okParam = post(base, "/api/v1/updates/audit-param-insert/execute", Map.of(
+            HttpResponse<String> okParam = post(base, "/datasheets/default/api/v1/updates/audit-param-insert/execute", Map.of(
                     "paramValues", Map.of(
                             "row_id", "7",
                             "ref_id", sampleUuid,
@@ -515,7 +515,7 @@ class UpdateIntegrationAndPlaywrightTest {
             assertEquals("Verified", server.getDataService().executeQuery("inventory", "SELECT label FROM AuditLog WHERE id = 7").getValue(0, "label").asString());
 
             // 6. sourceParams pre-bound default + runtime caller override
-            HttpResponse<String> boundUpd = post(base, "/api/v1/updates", Map.of(
+            HttpResponse<String> boundUpd = post(base, "/datasheets/default/api/v1/updates", Map.of(
                     "id", "bound-stock-notes",
                     "operation", "INSERT",
                     "sourceDatasourceId", "views",
@@ -528,15 +528,15 @@ class UpdateIntegrationAndPlaywrightTest {
             assertEquals("200", json(boundUpd).path("sourceParams").path("min_stock").asText(), boundUpd.body());
             assertEquals("200", json(boundUpd).path("parameters").get(0).path("defaultValue").asText(), boundUpd.body());
             // Default bound min_stock=200 matches only id=4 (stock 210)
-            JsonNode boundDefaultPreview = json(post(base, "/api/v1/updates/bound-stock-notes/preview", Map.of()));
+            JsonNode boundDefaultPreview = json(post(base, "/datasheets/default/api/v1/updates/bound-stock-notes/preview", Map.of()));
             assertEquals(1, boundDefaultPreview.path("insertedCount").asInt(), boundDefaultPreview.toString());
             // Caller override min_stock=20 matches 3 rows (120, 48, 210)
-            JsonNode boundOverridePreview = json(post(base, "/api/v1/updates/bound-stock-notes/preview",
+            JsonNode boundOverridePreview = json(post(base, "/datasheets/default/api/v1/updates/bound-stock-notes/preview",
                     Map.of("paramValues", Map.of("min_stock", 20))));
             assertEquals(3, boundOverridePreview.path("insertedCount").asInt(), boundOverridePreview.toString());
 
             // 7. Chained View parameter inheritance (outer-stock-view -> views/inventory-stock-search)
-            HttpResponse<String> outerView = post(base, "/api/v1/views", Map.of(
+            HttpResponse<String> outerView = post(base, "/datasheets/default/api/v1/views", Map.of(
                     "id", "outer-stock-view",
                     "kind", "CROSS_SOURCE_SQL",
                     "inputs", List.of(Map.of("alias", "src", "datasourceId", "views", "tableName", "inventory-stock-search")),
@@ -545,7 +545,7 @@ class UpdateIntegrationAndPlaywrightTest {
                     "readOnly", true));
             assertEquals(201, outerView.statusCode(), outerView.body());
 
-            HttpResponse<String> chainedUpd = post(base, "/api/v1/updates", Map.of(
+            HttpResponse<String> chainedUpd = post(base, "/datasheets/default/api/v1/updates", Map.of(
                     "id", "chained-param-update",
                     "operation", "INSERT",
                     "sourceDatasourceId", "views",
@@ -554,31 +554,31 @@ class UpdateIntegrationAndPlaywrightTest {
                     "targetTableName", "WorkNotes"));
             assertEquals(201, chainedUpd.statusCode(), chainedUpd.body());
             assertTrue(json(chainedUpd).path("parameters").toString().contains("min_stock"), chainedUpd.body());
-            JsonNode inhPreview = json(post(base, "/api/v1/updates/chained-param-update/preview",
+            JsonNode inhPreview = json(post(base, "/datasheets/default/api/v1/updates/chained-param-update/preview",
                     Map.of("paramValues", Map.of("min_stock", 200))));
             assertEquals(1, inhPreview.path("insertedCount").asInt(), inhPreview.toString());
 
             // 8. Writeability guards
-            assertEquals(400, post(base, "/api/v1/updates", Map.of(
+            assertEquals(400, post(base, "/datasheets/default/api/v1/updates", Map.of(
                     "id", "bad-ro-prog", "operation", "INSERT",
                     "sourceDatasourceId", "inventory", "sourceTableName", "Inventory",
                     "targetDatasourceId", "prog:fx-rates", "targetTableName", "ExchangeRates")).statusCode());
-            assertEquals(400, post(base, "/api/v1/updates", Map.of(
+            assertEquals(400, post(base, "/datasheets/default/api/v1/updates", Map.of(
                     "id", "bad-ro-file", "operation", "INSERT",
                     "sourceDatasourceId", "inventory", "sourceTableName", "Inventory",
                     "targetDatasourceId", "file:ro-file", "targetTableName", "ro-file")).statusCode());
-            assertEquals(400, post(base, "/api/v1/updates", Map.of(
+            assertEquals(400, post(base, "/datasheets/default/api/v1/updates", Map.of(
                     "id", "bad-ro-view", "operation", "INSERT",
                     "sourceDatasourceId", "inventory", "sourceTableName", "Inventory",
                     "targetDatasourceId", "views", "targetTableName", "low-stock-alerts")).statusCode());
-            assertEquals(400, post(base, "/api/v1/updates", Map.of(
+            assertEquals(400, post(base, "/datasheets/default/api/v1/updates", Map.of(
                     "id", "bad-git-del", "operation", "DELETE",
                     "sourceDatasourceId", "inventory", "sourceTableName", "Orders",
                     "targetDatasourceId", "git:ops-policies", "targetTableName", "Source_Files")).statusCode());
 
             // SQL VIEW target rejected
             server.getDataService().executeUpdate("inventory", "CREATE VIEW IF NOT EXISTS InvSummary AS SELECT id, sku FROM Inventory");
-            assertEquals(400, post(base, "/api/v1/updates", Map.of(
+            assertEquals(400, post(base, "/datasheets/default/api/v1/updates", Map.of(
                     "id", "bad-sql-view", "operation", "INSERT",
                     "sourceDatasourceId", "inventory", "sourceTableName", "Inventory",
                     "targetDatasourceId", "inventory", "targetTableName", "InvSummary")).statusCode());
@@ -589,8 +589,8 @@ class UpdateIntegrationAndPlaywrightTest {
                  var st = conn.createStatement()) {
                 st.execute("CREATE TABLE T (id INTEGER PRIMARY KEY, name TEXT)");
             }
-            post(base, "/api/v1/datasources", Map.of("id", "ro-sql", "jdbcUrl", "jdbc:sqlite:" + roDb, "readOnly", true));
-            assertEquals(400, post(base, "/api/v1/updates", Map.of(
+            post(base, "/datasheets/default/api/v1/datasources", Map.of("id", "ro-sql", "jdbcUrl", "jdbc:sqlite:" + roDb, "readOnly", true));
+            assertEquals(400, post(base, "/datasheets/default/api/v1/updates", Map.of(
                     "id", "bad-ro-sql", "operation", "INSERT",
                     "sourceDatasourceId", "inventory", "sourceTableName", "Inventory",
                     "targetDatasourceId", "ro-sql", "targetTableName", "T")).statusCode());
@@ -608,7 +608,7 @@ class UpdateIntegrationAndPlaywrightTest {
             // Row 1: id=1 price 45 -> 50 (approved), Row 2: id=2 price 120 -> 500 (rejected!)
             createInventorySqlView(base, "price-batch-view",
                     "SELECT 1 AS id, 50.0 AS price UNION ALL SELECT 2, 500.0", null);
-            HttpResponse<String> createAtomic = post(base, "/api/v1/updates", Map.of(
+            HttpResponse<String> createAtomic = post(base, "/datasheets/default/api/v1/updates", Map.of(
                     "id", "price-batch-atomic",
                     "operation", "MERGE",
                     "sourceDatasourceId", "views",
@@ -618,7 +618,7 @@ class UpdateIntegrationAndPlaywrightTest {
                     "continueOnError", false));
             assertEquals(201, createAtomic.statusCode(), createAtomic.body());
 
-            HttpResponse<String> atomicRes = post(base, "/api/v1/updates/price-batch-atomic/execute", Map.of());
+            HttpResponse<String> atomicRes = post(base, "/datasheets/default/api/v1/updates/price-batch-atomic/execute", Map.of());
             assertEquals(422, atomicRes.statusCode(), atomicRes.body());
             JsonNode atomicJson = json(atomicRes);
             assertTrue(atomicJson.path("rolledBack").asBoolean(), atomicRes.body());
@@ -628,7 +628,7 @@ class UpdateIntegrationAndPlaywrightTest {
             assertEquals(45.0, server.getDataService().executeQuery("inventory", "SELECT price FROM Inventory WHERE id = 1").getValue(0, "price").asDouble(), 0.001);
 
             // Now continueOnError=true -> HTTP 200, id=1 updated to 50.0, id=2 rejected
-            HttpResponse<String> contRes = post(base, "/api/v1/updates/price-batch-atomic/execute",
+            HttpResponse<String> contRes = post(base, "/datasheets/default/api/v1/updates/price-batch-atomic/execute",
                     Map.of("continueOnError", true));
             assertEquals(200, contRes.statusCode(), contRes.body());
             JsonNode contJson = json(contRes);
@@ -649,7 +649,7 @@ class UpdateIntegrationAndPlaywrightTest {
             String base = server.getSelfUrl();
 
             // Create Update referencing views/low-stock-alerts -> prog:work-notes/WorkNotes
-            HttpResponse<String> created = post(base, "/api/v1/updates", Map.of(
+            HttpResponse<String> created = post(base, "/datasheets/default/api/v1/updates", Map.of(
                     "id", "mgmt-upd",
                     "operation", "INSERT",
                     "sourceDatasourceId", "views",
@@ -662,41 +662,41 @@ class UpdateIntegrationAndPlaywrightTest {
             assertNotNull(etag);
 
             // ETag If-Match precondition check
-            HttpResponse<String> badEtag = send(base, "PUT", "/api/v1/updates/mgmt-upd",
+            HttpResponse<String> badEtag = send(base, "PUT", "/datasheets/default/api/v1/updates/mgmt-upd",
                     Map.of("description", "stale"), null, Map.of("If-Match", "\"wrong-etag\""));
             assertEquals(412, badEtag.statusCode(), badEtag.body());
-            HttpResponse<String> goodEtag = send(base, "PUT", "/api/v1/updates/mgmt-upd",
+            HttpResponse<String> goodEtag = send(base, "PUT", "/datasheets/default/api/v1/updates/mgmt-upd",
                     Map.of("description", "fresh"), null, Map.of("If-Match", etag));
             assertEquals(200, goodEtag.statusCode(), goodEtag.body());
 
             // Rename Update -> 410 Gone advisory on old ID
-            HttpResponse<String> renUpd = post(base, "/api/v1/updates/mgmt-upd/rename", Map.of("newId", "mgmt-upd-v2"));
+            HttpResponse<String> renUpd = post(base, "/datasheets/default/api/v1/updates/mgmt-upd/rename", Map.of("newId", "mgmt-upd-v2"));
             assertEquals(200, renUpd.statusCode(), renUpd.body());
-            HttpResponse<String> goneRes = get(base, "/api/v1/updates/mgmt-upd");
+            HttpResponse<String> goneRes = get(base, "/datasheets/default/api/v1/updates/mgmt-upd");
             assertEquals(410, goneRes.statusCode(), goneRes.body());
             assertEquals("updates/mgmt-upd-v2", json(goneRes).path("newId").asText());
 
             // Rename referenced View -> updates sourceTableName rewritten
-            HttpResponse<String> renView = post(base, "/api/v1/datasources/rename",
+            HttpResponse<String> renView = post(base, "/datasheets/default/api/v1/datasources/rename",
                     Map.of("kind", "VIEW", "oldId", "low-stock-alerts", "newId", "low-stock-v2"));
             assertEquals(200, renView.statusCode(), renView.body());
             assertTrue(json(renView).path("updatedReferences").path("updates").asInt() >= 2, renView.body());
-            JsonNode afterViewRen = json(get(base, "/api/v1/updates/mgmt-upd-v2"));
+            JsonNode afterViewRen = json(get(base, "/datasheets/default/api/v1/updates/mgmt-upd-v2"));
             assertEquals("views", afterViewRen.path("sourceDatasourceId").asText());
             assertEquals("low-stock-v2", afterViewRen.path("sourceTableName").asText());
 
             // Rename referenced SQL datasource -> updates targetDatasourceId rewritten
-            HttpResponse<String> renSql = post(base, "/api/v1/datasources/inventory/rename",
+            HttpResponse<String> renSql = post(base, "/datasheets/default/api/v1/datasources/inventory/rename",
                     Map.of("newId", "inv-main"));
             assertEquals(200, renSql.statusCode(), renSql.body());
             assertTrue(json(renSql).path("updatedReferences").path("updates").asInt() >= 2, renSql.body());
-            assertEquals("inv-main", json(get(base, "/api/v1/updates/sync-inventory-from-search")).path("targetDatasourceId").asText());
+            assertEquals("inv-main", json(get(base, "/datasheets/default/api/v1/updates/sync-inventory-from-search")).path("targetDatasourceId").asText());
 
             // Clone Datasheet preserves updates
             HttpResponse<String> cloneRes = post(base, "/api/v1/datasheets", Map.of(
                     "id", "cloned-ws",
                     "name", "Cloned WS",
-                    "cloneActive", true));
+                    "cloneFromId", "default"));
             assertEquals(201, cloneRes.statusCode(), cloneRes.body());
             assertTrue(json(cloneRes).path("datasheet").path("updates").size() >= 4, cloneRes.body());
 
@@ -730,9 +730,9 @@ class UpdateIntegrationAndPlaywrightTest {
                     "arguments", Map.of("id", "mcp-upd", "newId", "mcp-upd-renamed")));
             assertFalse(updMcp.path("result").path("isError").asBoolean(), updMcp.toString());
 
-            JsonNode listResource = rpc(server, "resources/read", Map.of("uri", "ds://upd-mgmt/updates"));
+            JsonNode listResource = rpc(server, "resources/read", Map.of("uri", "ds://upd-mgmt/datasheets/default/updates"));
             assertTrue(listResource.toString().contains("mcp-upd-renamed"), listResource.toString());
-            JsonNode readResource = rpc(server, "resources/read", Map.of("uri", "ds://upd-mgmt/updates/mcp-upd-renamed"));
+            JsonNode readResource = rpc(server, "resources/read", Map.of("uri", "ds://upd-mgmt/datasheets/default/updates/mcp-upd-renamed"));
             assertTrue(readResource.toString().contains("mcp-upd-renamed"), readResource.toString());
 
             JsonNode delMcp = rpc(server, "tools/call", Map.of(
@@ -744,7 +744,7 @@ class UpdateIntegrationAndPlaywrightTest {
         // Restart persistence check
         try (CellEngineServer restarted = new CellEngineServer(cfg)) {
             restarted.start();
-            HttpResponse<String> getAfterRestart = get(restarted.getSelfUrl(), "/api/v1/updates/mgmt-upd-v2");
+            HttpResponse<String> getAfterRestart = get(restarted.getSelfUrl(), "/datasheets/default/api/v1/updates/mgmt-upd-v2");
             assertEquals(200, getAfterRestart.statusCode(), getAfterRestart.body());
             assertEquals("fresh", json(getAfterRestart).path("description").asText());
         }
@@ -786,27 +786,27 @@ class UpdateIntegrationAndPlaywrightTest {
             String base = server.getSelfUrl();
 
             // User without read permission on source View is denied even on dry-run preview
-            assertEquals(403, send(base, "POST", "/api/v1/updates/delete-orders-from-pipeline/preview",
+            assertEquals(403, send(base, "POST", "/datasheets/default/api/v1/updates/delete-orders-from-pipeline/preview",
                     Map.of(), noSourceReadToken, null).statusCode());
 
             // RO user can dry-run preview but cannot execute or create/delete
-            assertEquals(200, send(base, "POST", "/api/v1/updates/delete-orders-from-pipeline/preview",
+            assertEquals(200, send(base, "POST", "/datasheets/default/api/v1/updates/delete-orders-from-pipeline/preview",
                     Map.of(), roToken, null).statusCode());
-            assertEquals(403, send(base, "POST", "/api/v1/updates/delete-orders-from-pipeline/execute",
+            assertEquals(403, send(base, "POST", "/datasheets/default/api/v1/updates/delete-orders-from-pipeline/execute",
                     Map.of(), roToken, null).statusCode());
-            assertEquals(403, send(base, "POST", "/api/v1/updates", Map.of(
+            assertEquals(403, send(base, "POST", "/datasheets/default/api/v1/updates", Map.of(
                     "id", "unauth-upd", "operation", "INSERT",
                     "sourceDatasourceId", "inventory", "sourceTableName", "Inventory",
                     "targetDatasourceId", "inventory", "targetTableName", "Inventory"), roToken, null).statusCode());
-            assertEquals(403, send(base, "DELETE", "/api/v1/updates/delete-orders-from-pipeline", null, roToken, null).statusCode());
+            assertEquals(403, send(base, "DELETE", "/datasheets/default/api/v1/updates/delete-orders-from-pipeline", null, roToken, null).statusCode());
 
             // RW user (editor) with source read + target delete can execute but cannot delete definitions
-            assertEquals(200, send(base, "POST", "/api/v1/updates/delete-orders-from-pipeline/execute",
+            assertEquals(200, send(base, "POST", "/datasheets/default/api/v1/updates/delete-orders-from-pipeline/execute",
                     Map.of(), rwToken, null).statusCode());
-            assertEquals(403, send(base, "DELETE", "/api/v1/updates/delete-orders-from-pipeline", null, rwToken, null).statusCode());
+            assertEquals(403, send(base, "DELETE", "/datasheets/default/api/v1/updates/delete-orders-from-pipeline", null, rwToken, null).statusCode());
 
             // Admin can delete
-            assertEquals(200, send(base, "DELETE", "/api/v1/updates/delete-orders-from-pipeline", null, adminToken, null).statusCode());
+            assertEquals(200, send(base, "DELETE", "/datasheets/default/api/v1/updates/delete-orders-from-pipeline", null, adminToken, null).statusCode());
         }
     }
 
@@ -886,7 +886,7 @@ class UpdateIntegrationAndPlaywrightTest {
             assertThat(page.locator("#update-detail-source")).containsText("views/inventory-stock-search");
 
             // Navigate via location bar with query param pre-populating #params-bar
-            page.locator("#ds-location-input").fill("ds://upd-ui/updates/ui-sync-merge?min_stock=100");
+            page.locator("#ds-location-input").fill("ds://upd-ui/datasheets/default/updates/ui-sync-merge?min_stock=100");
             page.locator("#ds-location-input").press("Enter");
             assertThat(page.locator("#params-bar input[data-update-param=\"min_stock\"]")).hasValue("100");
 
@@ -972,7 +972,7 @@ class UpdateIntegrationAndPlaywrightTest {
             createInventorySqlView(base, "restock-ui-view",
                     "SELECT id, sku, stock + 10 AS stock FROM Inventory WHERE id IN (2, 3) ORDER BY id",
                     null);
-            HttpResponse<String> createRestockUi = post(base, "/api/v1/updates", Map.of(
+            HttpResponse<String> createRestockUi = post(base, "/datasheets/default/api/v1/updates", Map.of(
                     "id", "restock-ui",
                     "operation", "MERGE",
                     "sourceDatasourceId", "views",
@@ -1008,7 +1008,7 @@ class UpdateIntegrationAndPlaywrightTest {
         try (CellEngineServer server = new CellEngineServer(cfg)) {
             server.start();
             String base = server.getSelfUrl();
-            assertEquals(200, send(base, "PUT", "/api/v1/views/inventory-stock-search", Map.of(
+            assertEquals(200, send(base, "PUT", "/datasheets/default/api/v1/views/inventory-stock-search", Map.of(
                     "id", "inventory-stock-search",
                     "kind", "SQL_QUERY",
                     "sourceDatasourceId", "inventory",
@@ -1021,7 +1021,7 @@ class UpdateIntegrationAndPlaywrightTest {
                             "name", "min_stock", "type", "INTEGER", "label", "Min Stock",
                             "description", "Minimum units in stock", "required", true, "defaultValue", "20"))),
                     null, null).statusCode());
-            assertEquals(200, send(base, "PUT", "/api/v1/updates/sync-inventory-from-search", Map.of(
+            assertEquals(200, send(base, "PUT", "/datasheets/default/api/v1/updates/sync-inventory-from-search", Map.of(
                     "id", "sync-inventory-from-search",
                     "operation", "MERGE",
                     "sourceDatasourceId", "views",
@@ -1036,16 +1036,16 @@ class UpdateIntegrationAndPlaywrightTest {
         try (CellEngineServer restarted = new CellEngineServer(cfg)) {
             restarted.start();
             String base = restarted.getSelfUrl();
-            JsonNode upgraded = json(get(base, "/api/v1/updates/sync-inventory-from-search"));
+            JsonNode upgraded = json(get(base, "/datasheets/default/api/v1/updates/sync-inventory-from-search"));
             assertEquals("status", upgraded.path("columnMappings").path("synced_status").asText(), upgraded.toString());
-            HttpResponse<String> previewRes = post(base, "/api/v1/updates/sync-inventory-from-search/preview?param.min_stock=100", Map.of());
+            HttpResponse<String> previewRes = post(base, "/datasheets/default/api/v1/updates/sync-inventory-from-search/preview?param.min_stock=100", Map.of());
             assertEquals(200, previewRes.statusCode(), previewRes.body());
             JsonNode preview = json(previewRes);
             assertEquals("Review", preview.path("sampleOutcomes").get(1).path("existingValues").path("status").asText(), preview.toString());
             assertEquals("Active", preview.path("sampleOutcomes").get(1).path("mappedValues").path("status").asText(), preview.toString());
 
             // 2. Customize the update description -> subsequent restart must NOT overwrite it
-            assertEquals(200, send(base, "PUT", "/api/v1/updates/sync-inventory-from-search", Map.of(
+            assertEquals(200, send(base, "PUT", "/datasheets/default/api/v1/updates/sync-inventory-from-search", Map.of(
                     "id", "sync-inventory-from-search",
                     "operation", "MERGE",
                     "sourceDatasourceId", "views",
@@ -1055,7 +1055,7 @@ class UpdateIntegrationAndPlaywrightTest {
                     "columnMappings", Map.of(),
                     "description", "User-customized sync"),
                     null, null).statusCode());
-            assertEquals(200, send(base, "PUT", "/api/v1/views/inventory-stock-search", Map.of(
+            assertEquals(200, send(base, "PUT", "/datasheets/default/api/v1/views/inventory-stock-search", Map.of(
                     "id", "inventory-stock-search",
                     "kind", "SQL_QUERY",
                     "sourceDatasourceId", "inventory",
@@ -1072,7 +1072,7 @@ class UpdateIntegrationAndPlaywrightTest {
         try (CellEngineServer restartedAgain = new CellEngineServer(cfg)) {
             restartedAgain.start();
             String base = restartedAgain.getSelfUrl();
-            JsonNode kept = json(get(base, "/api/v1/updates/sync-inventory-from-search"));
+            JsonNode kept = json(get(base, "/datasheets/default/api/v1/updates/sync-inventory-from-search"));
             assertEquals("User-customized sync", kept.path("description").asText(), kept.toString());
             assertTrue(kept.path("columnMappings").isEmpty(), kept.toString());
         }

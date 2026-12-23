@@ -172,7 +172,7 @@ public class LogicGitAndTxTools implements McpToolModule {
                         optText(args, "kind"), optText(args, "language"), optText(args, "pluginName"),
                         target, optText(args, "path"), withTest, bind);
                 if (Boolean.TRUE.equals(res.get("bound"))) {
-                    ctx.getDatasheetManager().persistActive();
+                    ctx.getRuntime().persist();
                 }
                 yield res;
             }
@@ -209,7 +209,7 @@ public class LogicGitAndTxTools implements McpToolModule {
                         optText(args, "gitCommitHash"),
                         optText(args, "runtime"));
                 PluginHook saved = ctx.getHookRegistry().register(hook);
-                ctx.getDatasheetManager().persistActive();
+                ctx.getRuntime().persist();
                 return Map.of("status", "registered", "hook", saved);
             }
             case "delete" -> {
@@ -218,7 +218,7 @@ public class LogicGitAndTxTools implements McpToolModule {
                 if (!ctx.getHookRegistry().remove(hookId)) {
                     throw new IllegalArgumentException("Hook not found: " + hookId);
                 }
-                ctx.getDatasheetManager().persistActive();
+                ctx.getRuntime().persist();
                 return Map.of("status", "deleted", "hookId", hookId);
             }
             default -> throw new IllegalArgumentException("Unknown manage_plugin_hook action: " + action);
@@ -259,11 +259,11 @@ public class LogicGitAndTxTools implements McpToolModule {
                     int reloaded = ctx.getCodeWorkspaceManager().syncAfterExternalGitCommit(path);
                     if (GitEndpointManifestLoader.isManifestPath(path)) {
                         out.put("endpointsReloaded", reloaded);
-                        ctx.getDatasheetManager().persistActive();
+                        ctx.getRuntime().persist();
                     }
                 } else if (GitEndpointManifestLoader.isManifestPath(path)) {
                     out.put("endpointsReloaded", ctx.getManifestLoader().reloadRepo(repo));
-                    ctx.getDatasheetManager().persistActive();
+                    ctx.getRuntime().persist();
                 }
                 return out;
             }

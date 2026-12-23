@@ -120,7 +120,7 @@ class SidebarSearchAndGroupsPlaywrightTest {
 
     private static void seedGroupedFixtures(String base) throws Exception {
         HttpClient http = HttpClient.newHttpClient();
-        assertEquals(201, postJson(http, base + "/api/v1/views", Map.of(
+        assertEquals(201, postJson(http, base + "/datasheets/default/api/v1/views", Map.of(
                 "id", "sales-overview-view",
                 "kind", "SQL_QUERY",
                 "sourceDatasourceId", "inventory",
@@ -128,7 +128,7 @@ class SidebarSearchAndGroupsPlaywrightTest {
                 "group", "Sales/Invoicing"
         )).statusCode());
 
-        assertEquals(201, postJson(http, base + "/api/v1/forms", Map.of(
+        assertEquals(201, postJson(http, base + "/datasheets/default/api/v1/forms", Map.of(
                 "id", "invoice-entry-form",
                 "title", "Invoice Entry",
                 "group", "Sales/Invoicing",
@@ -136,7 +136,7 @@ class SidebarSearchAndGroupsPlaywrightTest {
                 "tableName", "Inventory"
         )).statusCode());
 
-        assertEquals(201, postJson(http, base + "/api/v1/code/scaffold", Map.of(
+        assertEquals(201, postJson(http, base + "/datasheets/default/api/v1/code/scaffold", Map.of(
                 "kind", "FORM",
                 "language", "java",
                 "pluginName", "InvoiceEntryFormPlugin",
@@ -145,7 +145,7 @@ class SidebarSearchAndGroupsPlaywrightTest {
                 "bind", true
         )).statusCode());
 
-        assertEquals(201, postJson(http, base + "/api/v1/reports", Map.of(
+        assertEquals(201, postJson(http, base + "/datasheets/default/api/v1/reports", Map.of(
                 "id", "ops-summary-report",
                 "title", "Ops Summary",
                 "group", "Operations",
@@ -153,7 +153,7 @@ class SidebarSearchAndGroupsPlaywrightTest {
                 "tableName", "Inventory"
         )).statusCode());
 
-        assertEquals(201, postJson(http, base + "/api/v1/code/scaffold", Map.of(
+        assertEquals(201, postJson(http, base + "/datasheets/default/api/v1/code/scaffold", Map.of(
                 "kind", "REPORT",
                 "language", "java",
                 "pluginName", "OpsSummaryReportPlugin",
@@ -162,14 +162,14 @@ class SidebarSearchAndGroupsPlaywrightTest {
                 "bind", true
         )).statusCode());
 
-        assertEquals(201, postJson(http, base + "/api/v1/applications", Map.of(
+        assertEquals(201, postJson(http, base + "/datasheets/default/api/v1/applications", Map.of(
                 "id", "ops-portal-app",
                 "name", "Ops Portal",
                 "group", "Operations/Portals",
                 "homeFormId", "invoice-entry-form"
         )).statusCode());
 
-        assertEquals(201, postJson(http, base + "/api/v1/updates", Map.of(
+        assertEquals(201, postJson(http, base + "/datasheets/default/api/v1/updates", Map.of(
                 "id", "ops-sync-update",
                 "operation", "MERGE",
                 "sourceDatasourceId", "views",
@@ -179,7 +179,7 @@ class SidebarSearchAndGroupsPlaywrightTest {
                 "group", "Operations/Pipelines"
         )).statusCode());
 
-        assertEquals(200, postJson(http, base + "/api/v1/code/build", Map.of("language", "java")).statusCode());
+        assertEquals(200, postJson(http, base + "/datasheets/default/api/v1/code/build", Map.of("language", "java")).statusCode());
     }
 
     @Test

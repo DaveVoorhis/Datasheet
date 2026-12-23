@@ -7,6 +7,7 @@ import io.vertx.ext.web.RoutingContext;
 import lombok.RequiredArgsConstructor;
 import org.reldb.datasheet.api.JsonSupport;
 import org.reldb.datasheet.api.RouterSupport;
+import org.reldb.datasheet.store.DatasheetRuntime;
 import org.reldb.datasheet.app.ApplicationDefinition;
 import org.reldb.datasheet.app.ApplicationService;
 import org.reldb.datasheet.form.FormCell;
@@ -54,7 +55,7 @@ public class IamRoutes implements RouteModule {
     public void register(Router router) {
         // Self-service
         router.get("/api/v1/iam/whoami").blockingHandler(s.blocking(this::handleIamWhoAmI), false);
-        router.get("/api/v1/iam/capabilities").blockingHandler(s.blocking(this::handleCapabilities), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/iam/capabilities").blockingHandler(s.blockingDs(this::handleCapabilities), false);
         router.get("/api/v1/iam/my-tokens").blockingHandler(s.blocking(this::handleListMyTokens), false);
         router.post("/api/v1/iam/my-tokens").blockingHandler(s.blocking(this::handleCreateMyToken), false);
         router.delete("/api/v1/iam/my-tokens/:id").blockingHandler(s.blocking(this::handleDeleteMyToken), false);
@@ -88,8 +89,8 @@ public class IamRoutes implements RouteModule {
         router.post("/api/v1/iam/roles").blockingHandler(s.blocking(this::handleCreateRole), false);
         router.patch("/api/v1/iam/roles/:id").blockingHandler(s.blocking(this::handleUpdateRole), false);
         router.delete("/api/v1/iam/roles/:id").blockingHandler(s.blocking(this::handleDeleteRole), false);
-        router.post("/api/v1/iam/roles/generate-for-application/:appId")
-                .blockingHandler(s.blocking(this::handleGenerateRoleForApplication), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/iam/roles/generate-for-application/:appId")
+                .blockingHandler(s.blockingDs(this::handleGenerateRoleForApplication), false);
 
         // Admin: Granular Permissions
         router.get("/api/v1/iam/permissions").blockingHandler(s.blocking(this::handleListPermissions), false);
@@ -131,19 +132,17 @@ public class IamRoutes implements RouteModule {
         JsonSupport.sendJson(ctx, 200, out);
     }
 
-    private void handleCapabilities(RoutingContext ctx) {
+    private void handleCapabilities(RoutingContext ctx, DatasheetRuntime rt) {
         IamPrincipal principal = s.iamService.currentPrincipalOrDefault();
         List<String> dsIds = new ArrayList<>();
-        s.catalog.listSummaries().forEach(d -> dsIds.add(d.id()));
-        s.restCatalog.listSummaries().forEach(d -> dsIds.add(String.valueOf(d.get("datasourceId"))));
-        s.externalDsCatalog.listSummaries().forEach(d -> dsIds.add(String.valueOf(d.get("datasourceId"))));
-        s.buildProgrammaticSummaries().forEach(d -> dsIds.add(String.valueOf(d.get("datasourceId"))));
-        s.buildFileSummaries().forEach(d -> dsIds.add(String.valueOf(d.get("datasourceId"))));
-        List<String> formIds = s.formCatalog != null
-                ? s.formCatalog.listForms().stream().map(FormDefinition::id).toList()
-                : List.of();
-        List<String> reportIds = s.buildReportSummaries().stream().map(r -> String.valueOf(r.get("id"))).toList();
-        List<String> appIds = s.buildApplicationSummaries().stream().map(a -> String.valueOf(a.get("id"))).toList();
+        rt.getCatalog().listSummaries().forEach(d -> dsIds.add(d.id()));
+        rt.getRestCatalog().listSummaries().forEach(d -> dsIds.add(String.valueOf(d.get("datasourceId"))));
+        rt.getExternalDsCatalog().listSummaries().forEach(d -> dsIds.add(String.valueOf(d.get("datasourceId"))));
+        s.buildProgrammaticSummaries(rt).forEach(d -> dsIds.add(String.valueOf(d.get("datasourceId"))));
+        s.buildFileSummaries(rt).forEach(d -> dsIds.add(String.valueOf(d.get("datasourceId"))));
+        List<String> formIds = rt.getFormCatalog().listForms().stream().map(FormDefinition::id).toList();
+        List<String> reportIds = s.buildReportSummaries(rt).stream().map(r -> String.valueOf(r.get("id"))).toList();
+        List<String> appIds = s.buildApplicationSummaries(rt).stream().map(a -> String.valueOf(a.get("id"))).toList();
         JsonSupport.sendJson(ctx, 200, s.iamService.computeCapabilities(principal, dsIds, formIds, reportIds, appIds));
     }
 
@@ -596,21 +595,17 @@ public class IamRoutes implements RouteModule {
         JsonSupport.sendJson(ctx, 200, Map.of("status", "deleted", "id", roleId));
     }
 
-    private void handleGenerateRoleForApplication(RoutingContext ctx) {
+    private void handleGenerateRoleForApplication(RoutingContext ctx, DatasheetRuntime rt) {
         s.iamService.requireAdmin();
         try {
-            if (s.applicationService == null) {
-                JsonSupport.sendError(ctx, 400, "ApplicationService is unavailable");
-                return;
-            }
             String appId = ctx.pathParam("appId");
-            ApplicationDefinition app = s.applicationService.getApplication(appId);
-            ApplicationService.ResolvedApplicationForms resolved = s.applicationService.resolveApplicationForms(app);
+            ApplicationDefinition app = rt.getApplicationService().getApplication(appId);
+            ApplicationService.ResolvedApplicationForms resolved = rt.getApplicationService().resolveApplicationForms(app);
             JsonNode body = JsonSupport.readBodyTree(ctx);
             boolean allowWrite = body != null && body.has("allowWrite") && body.get("allowWrite").asBoolean(false);
             String requestedRoleName = body != null ? RouterSupport.textOrNull(body, "roleName") : null;
             String roleName = requestedRoleName != null ? requestedRoleName : "app-" + app.id() + (allowWrite ? "-editor" : "-user");
-            String datasheetId = s.datasheetManager.getActiveId();
+            String datasheetId = rt.getId();
             String actor = s.iamService.currentPrincipalOrDefault().subject();
 
             IamRole role = s.iamService.getRepository().ensureRole(

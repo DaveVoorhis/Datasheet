@@ -2,6 +2,7 @@ package org.reldb.datasheet.stream;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.reldb.datasheet.store.DatasheetContext;
 
 import java.time.Instant;
 import java.util.List;
@@ -12,7 +13,7 @@ import java.util.function.Consumer;
 
 /**
  * Thread-safe publish/subscribe bus distributing {@link GridChangeEvent}s to
- * active SSE and WebSocket clients.
+ * active SSE and WebSocket clients, scoped by {@code datasheetId}.
  */
 @Slf4j
 @RequiredArgsConstructor
@@ -39,9 +40,21 @@ public class GridEventBus {
             String rowKey,
             Map<String, Object> row,
             String txId) {
+        publishForDatasheet(DatasheetContext.currentId(), eventType, datasourceId, tableName, rowKey, row, txId);
+    }
+
+    public void publishForDatasheet(
+            String datasheetId,
+            String eventType,
+            String datasourceId,
+            String tableName,
+            String rowKey,
+            Map<String, Object> row,
+            String txId) {
         GridChangeEvent event = new GridChangeEvent(
                 sequence.incrementAndGet(),
                 cellId,
+                (datasheetId == null || datasheetId.isBlank()) ? null : datasheetId.trim(),
                 eventType,
                 datasourceId,
                 tableName,
@@ -58,8 +71,55 @@ public class GridEventBus {
         }
     }
 
+    public void publishForDatasheet(String datasheetId, String eventType, String datasourceId, String tableName) {
+        publishForDatasheet(datasheetId, eventType, datasourceId, tableName, null, null, null);
+    }
+
+    public void publishCellEvent(String eventType, String datasourceId, String tableName, String txId) {
+        publishForDatasheet(null, eventType, datasourceId, tableName, null, null, txId);
+    }
+
     public void publish(String eventType, String datasourceId, String tableName) {
         publish(eventType, datasourceId, tableName, null, null, null);
+    }
+
+    public GridEventBus forDatasheet(String datasheetId) {
+        GridEventBus parent = this;
+        return new GridEventBus(cellId) {
+            @Override
+            public Subscription subscribe(Consumer<GridChangeEvent> listener) {
+                return parent.subscribe(listener);
+            }
+
+            @Override
+            public void publishForDatasheet(
+                    String explicitDsId,
+                    String eventType,
+                    String datasourceId,
+                    String tableName,
+                    String rowKey,
+                    Map<String, Object> row,
+                    String txId) {
+                String targetDs = (explicitDsId != null && !explicitDsId.isBlank()) ? explicitDsId : datasheetId;
+                parent.publishForDatasheet(targetDs, eventType, datasourceId, tableName, rowKey, row, txId);
+            }
+
+            @Override
+            public void publish(
+                    String eventType,
+                    String datasourceId,
+                    String tableName,
+                    String rowKey,
+                    Map<String, Object> row,
+                    String txId) {
+                parent.publishForDatasheet(datasheetId, eventType, datasourceId, tableName, rowKey, row, txId);
+            }
+
+            @Override
+            public int subscriberCount() {
+                return parent.subscriberCount();
+            }
+        };
     }
 
     public int subscriberCount() {

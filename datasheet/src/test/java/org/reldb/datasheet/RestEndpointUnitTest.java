@@ -107,7 +107,7 @@ class RestEndpointUnitTest {
                         null, null, false, false)
         );
 
-        Map<String, Object> specMap = OpenApiGenerator.generate("cell-alpha", "http://localhost:8080", defs);
+        Map<String, Object> specMap = OpenApiGenerator.generate("cell-alpha", "default", "http://localhost:8080", defs);
         assertEquals("3.1.0", specMap.get("openapi"));
 
         JsonNode specNode = JsonSupport.MAPPER.valueToTree(specMap);
@@ -118,7 +118,7 @@ class RestEndpointUnitTest {
         RestDatasourceConfig imported = OpenApiImporter.fromOpenApi(
                 "imported-alpha", null, "NONE", null, null, specNode);
         assertEquals("imported-alpha", imported.id());
-        assertEquals("http://localhost:8080/endpoints", imported.baseUrl());
+        assertEquals("http://localhost:8080/datasheets/default/endpoints", imported.baseUrl());
         assertFalse(imported.resources().isEmpty());
         var productRes = imported.resources().stream()
                 .filter(r -> r.listPath().equals("/catalog/products"))

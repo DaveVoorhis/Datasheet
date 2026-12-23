@@ -50,6 +50,7 @@ public class ExternalDsDataService implements AutoCloseable {
     public record PreviewResult(
             String resourceUri,
             String cellId,
+            String remoteDatasheetId,
             String peerBaseUrl,
             String suggestedId,
             String targetKind,
@@ -95,8 +96,11 @@ public class ExternalDsDataService implements AutoCloseable {
         }
         String trimmed = peerOrUrl.trim();
         String baseUrl = resolveDiscoveryBaseUrl(trimmed);
+        String dsHint = extractDatasheetIdHint(trimmed);
 
-        JsonNode info = getJson(baseUrl + "/api/v1/cell/info");
+        JsonNode info = dsHint != null
+                ? getJson(RemoteTargetKind.datasheetBaseUrl(baseUrl, dsHint) + "/api/v1/info")
+                : getJson(baseUrl + "/api/v1/cell/info");
         String cellId = textOrNull(info, "cellId");
         String runtimeMode = textOrNull(info, "runtimeMode");
         if (cellId != null && !cellId.isBlank() && cellRegistry.resolveBaseUrl(cellId).isEmpty()) {
@@ -117,6 +121,10 @@ public class ExternalDsDataService implements AutoCloseable {
 
     public PreviewResult preview(String rawUri, String peerBaseUrl) {
         CellUri uri = CellUri.parse(rawUri);
+        if (!uri.hasDatasheetScope()) {
+            throw new IllegalArgumentException(
+                    "ds:// resource URI must include datasheet scope (ds://<cellId>/datasheets/<dsId>/...): " + rawUri);
+        }
         String resolvedBaseUrl = resolveBaseUrlForPreview(uri.getCellId(), peerBaseUrl);
         Map<String, String> defaultQuery = uri.getQueryParams();
 
@@ -133,8 +141,9 @@ public class ExternalDsDataService implements AutoCloseable {
             return previewDirectTable(uri, resolvedBaseUrl, defaultQuery);
         }
         throw new IllegalArgumentException(
-                "Unsupported ds:// resource URI. Expected ds://<cell>/resources/<name>[/<table>], "
-                        + "ds://<cell>/views[/<viewName>], ds://<cell>/rest:<id>[/<resource>], or ds://<cell>/<ds>/<table>: "
+                "Unsupported ds:// resource URI. Expected ds://<cell>/datasheets/<dsId>/resources/<name>[/<table>], "
+                        + "ds://<cell>/datasheets/<dsId>/views[/<viewName>], ds://<cell>/datasheets/<dsId>/rest:<id>[/<resource>], "
+                        + "or ds://<cell>/datasheets/<dsId>/<ds>/<table>: "
                         + rawUri);
     }
 
@@ -161,6 +170,7 @@ public class ExternalDsDataService implements AutoCloseable {
                 effectiveId,
                 preview.resourceUri(),
                 preview.cellId(),
+                preview.remoteDatasheetId(),
                 preview.peerBaseUrl(),
                 preview.targetKind(),
                 preview.remoteResourceName(),
@@ -181,6 +191,7 @@ public class ExternalDsDataService implements AutoCloseable {
                 existing.id(),
                 existing.resourceUri(),
                 existing.cellId(),
+                refreshed.remoteDatasheetId(),
                 refreshed.peerBaseUrl(),
                 refreshed.targetKind(),
                 refreshed.remoteResourceName(),
@@ -220,6 +231,7 @@ public class ExternalDsDataService implements AutoCloseable {
                 existing.id(),
                 existing.resourceUri(),
                 existing.cellId(),
+                existing.remoteDatasheetId(),
                 nextPeerUrl,
                 existing.targetKind(),
                 existing.remoteResourceName(),
@@ -239,7 +251,7 @@ public class ExternalDsDataService implements AutoCloseable {
             return List.of(cfg.scopedTableName());
         }
         RemoteTargetKind target = RemoteTargetKind.fromConfig(cfg);
-        String tablesUrl = target.tablesUrl(resolveBaseUrl(cfg), cfg.remoteResourceName());
+        String tablesUrl = target.tablesUrl(dsBaseUrl(cfg), cfg.remoteResourceName());
         if (tablesUrl != null) {
             JsonNode res = getJson(tablesUrl);
             return readStringArray(res.get(target.tablesArrayField()));
@@ -251,7 +263,7 @@ public class ExternalDsDataService implements AutoCloseable {
         ExternalDsConfig cfg = catalog.get(id);
         String canonicalTable = requireAllowedTable(cfg, tableName);
         RemoteTargetKind target = RemoteTargetKind.fromConfig(cfg);
-        TableMetadata remoteMeta = getSchema(target.schemaUrl(resolveBaseUrl(cfg), cfg.remoteResourceName(), canonicalTable));
+        TableMetadata remoteMeta = getSchema(target.schemaUrl(dsBaseUrl(cfg), cfg.remoteResourceName(), canonicalTable));
 
         List<ColumnMetadata> columns = cfg.effectiveReadOnly()
                 ? remoteMeta.columns().stream()
@@ -299,7 +311,7 @@ public class ExternalDsDataService implements AutoCloseable {
         ExternalDsConfig cfg = catalog.get(id);
         String canonicalTable = requireAllowedTable(cfg, tableName);
         RemoteTargetKind target = RemoteTargetKind.fromConfig(cfg);
-        String baseUrl = resolveBaseUrl(cfg);
+        String baseUrl = dsBaseUrl(cfg);
         int boundedLimit = Math.clamp(limit, 1, 1000);
 
         String rowsUrl = target.rowsUrl(baseUrl, cfg.remoteResourceName(), canonicalTable);
@@ -338,7 +350,7 @@ public class ExternalDsDataService implements AutoCloseable {
         ExternalDsConfig cfg = catalog.get(id);
         String canonicalTable = requireAllowedTable(cfg, tableName);
         RemoteTargetKind target = RemoteTargetKind.fromConfig(cfg);
-        String baseUrl = resolveBaseUrl(cfg);
+        String baseUrl = dsBaseUrl(cfg);
 
         if (target == RemoteTargetKind.RESOURCE) {
             String url = target.rowsUrl(baseUrl, cfg.remoteResourceName(), canonicalTable) + "/" + encode(pk);
@@ -375,7 +387,7 @@ public class ExternalDsDataService implements AutoCloseable {
         requireWritable(cfg);
         String canonicalTable = requireAllowedTable(cfg, tableName);
         RemoteTargetKind target = RemoteTargetKind.fromConfig(cfg);
-        String baseUrl = resolveBaseUrl(cfg);
+        String baseUrl = dsBaseUrl(cfg);
         maybeEnlistPeerTx(cfg, txId);
 
         if (target == RemoteTargetKind.GIT_TABLE) {
@@ -413,7 +425,7 @@ public class ExternalDsDataService implements AutoCloseable {
         requireWritable(cfg);
         String canonicalTable = requireAllowedTable(cfg, tableName);
         RemoteTargetKind target = RemoteTargetKind.fromConfig(cfg);
-        String baseUrl = resolveBaseUrl(cfg);
+        String baseUrl = dsBaseUrl(cfg);
         maybeEnlistPeerTx(cfg, txId);
 
         if (target == RemoteTargetKind.GIT_TABLE) {
@@ -440,7 +452,7 @@ public class ExternalDsDataService implements AutoCloseable {
         requireWritable(cfg);
         String canonicalTable = requireAllowedTable(cfg, tableName);
         RemoteTargetKind target = RemoteTargetKind.fromConfig(cfg);
-        String baseUrl = resolveBaseUrl(cfg);
+        String baseUrl = dsBaseUrl(cfg);
         maybeEnlistPeerTx(cfg, txId);
 
         if (target == RemoteTargetKind.GIT_TABLE) {
@@ -479,7 +491,7 @@ public class ExternalDsDataService implements AutoCloseable {
         if (!cfg.allowQuery()) {
             throw new SecurityException("SQL queries are disabled on external ds:// datasource 'ds:" + cfg.id() + "'");
         }
-        String baseUrl = resolveBaseUrl(cfg);
+        String baseUrl = dsBaseUrl(cfg);
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("sql", sql);
         body.put("params", params == null ? List.of() : Arrays.asList(params));
@@ -496,18 +508,20 @@ public class ExternalDsDataService implements AutoCloseable {
     // ==================== Preview Helpers ====================
 
     private PreviewResult previewView(CellUri uri, String resolvedBaseUrl, Map<String, String> defaultQuery) {
+        String remoteDsId = uri.getDatasheetId();
+        String dsBase = RemoteTargetKind.datasheetBaseUrl(resolvedBaseUrl, remoteDsId);
         String scopedView = uri.getViewName();
         if (scopedView != null && !scopedView.isBlank()) {
-            TableMetadata schema = getSchema(RemoteTargetKind.VIEW.schemaUrl(resolvedBaseUrl, "views", scopedView));
+            TableMetadata schema = getSchema(RemoteTargetKind.VIEW.schemaUrl(dsBase, "views", scopedView));
             String viewName = schema.tableName();
             boolean remoteReadOnly = schema.columns().stream().noneMatch(ColumnMetadata::editable);
             String suggested = sanitizeId("view-" + viewName);
             return new PreviewResult(
-                    uri.toString(), uri.getCellId(), resolvedBaseUrl, suggested,
+                    uri.toString(), uri.getCellId(), remoteDsId, resolvedBaseUrl, suggested,
                     RemoteTargetKind.VIEW.wireName(), "views", viewName, List.of(viewName),
                     defaultQuery, remoteReadOnly, true, "External ds:// view " + uri, schema.columns());
         }
-        JsonNode listNode = getJson(RemoteTargetKind.VIEW.tablesUrl(resolvedBaseUrl, "views"));
+        JsonNode listNode = getJson(RemoteTargetKind.VIEW.tablesUrl(dsBase, "views"));
         List<String> tables = new ArrayList<>();
         JsonNode arr = listNode.has("views") ? listNode.get("views") : listNode.path("derivedDatasources");
         if (arr != null && arr.isArray()) {
@@ -519,18 +533,20 @@ public class ExternalDsDataService implements AutoCloseable {
             }
         }
         return new PreviewResult(
-                uri.toString(), uri.getCellId(), resolvedBaseUrl, "views",
+                uri.toString(), uri.getCellId(), remoteDsId, resolvedBaseUrl, "views",
                 RemoteTargetKind.VIEW.wireName(), "views", null, tables,
                 defaultQuery, false, true, "External ds:// views " + uri, List.of());
     }
 
     private PreviewResult previewExposedResource(CellUri uri, String resolvedBaseUrl, Map<String, String> defaultQuery) {
+        String remoteDsId = uri.getDatasheetId();
+        String dsBase = RemoteTargetKind.datasheetBaseUrl(resolvedBaseUrl, remoteDsId);
         String resourceName = uri.getResourceName();
         if (resourceName == null || resourceName.isBlank()) {
             throw new IllegalArgumentException("Missing resource name in URI: " + uri);
         }
         String scopedTable = uri.getResourceTableName();
-        JsonNode descriptor = getJson(resolvedBaseUrl + "/api/v1/resources/" + encode(resourceName));
+        JsonNode descriptor = getJson(dsBase + "/api/v1/resources/" + encode(resourceName));
         if (!descriptor.path("enabled").asBoolean(true)) {
             throw new IllegalStateException("Remote exposed resource '" + resourceName + "' is disabled");
         }
@@ -541,35 +557,38 @@ public class ExternalDsDataService implements AutoCloseable {
         List<ColumnMetadata> columns = List.of();
 
         if (scopedTable != null && !scopedTable.isBlank()) {
-            TableMetadata schema = getSchema(RemoteTargetKind.RESOURCE.schemaUrl(resolvedBaseUrl, resourceName, scopedTable));
+            TableMetadata schema = getSchema(RemoteTargetKind.RESOURCE.schemaUrl(dsBase, resourceName, scopedTable));
             scopedTable = schema.tableName();
             tables = List.of(scopedTable);
             columns = schema.columns();
         } else if (tables.isEmpty()) {
-            JsonNode tNode = getJson(RemoteTargetKind.RESOURCE.tablesUrl(resolvedBaseUrl, resourceName));
+            JsonNode tNode = getJson(RemoteTargetKind.RESOURCE.tablesUrl(dsBase, resourceName));
             tables = readStringArray(tNode.get("tables"));
         }
 
         String suggested = sanitizeId(scopedTable != null ? resourceName + "-" + scopedTable : resourceName);
         return new PreviewResult(
-                uri.toString(), uri.getCellId(), resolvedBaseUrl, suggested,
+                uri.toString(), uri.getCellId(), remoteDsId, resolvedBaseUrl, suggested,
                 RemoteTargetKind.RESOURCE.wireName(), resourceName, scopedTable, tables,
                 defaultQuery, remoteReadOnly, allowQuery, desc, columns);
     }
 
     private PreviewResult previewRestResource(CellUri uri, String resolvedBaseUrl, Map<String, String> defaultQuery) {
+        String remoteDsId = uri.getDatasheetId();
+        String dsBase = RemoteTargetKind.datasheetBaseUrl(resolvedBaseUrl, remoteDsId);
         String restId = uri.getRestDatasourceId();
         if (restId == null || restId.isBlank()) {
             throw new IllegalArgumentException("Missing REST datasource id in URI: " + uri);
         }
-        String scopedTable = uri.getSegments().size() >= 2 ? uri.getSegments().get(1) : null;
-        JsonNode resListNode = getJson(RemoteTargetKind.REST.tablesUrl(resolvedBaseUrl, restId));
+        List<String> resSegs = uri.getResourceSegments();
+        String scopedTable = resSegs.size() >= 2 ? resSegs.get(1) : null;
+        JsonNode resListNode = getJson(RemoteTargetKind.REST.tablesUrl(dsBase, restId));
         List<String> tables = readStringArray(resListNode.get("resources"));
-        boolean remoteReadOnly = fetchFlagFromList(resolvedBaseUrl + "/api/v1/rest", "restDatasources", restId);
+        boolean remoteReadOnly = fetchFlagFromList(dsBase + "/api/v1/rest", "restDatasources", restId);
         List<ColumnMetadata> columns = List.of();
 
         if (scopedTable != null && !scopedTable.isBlank()) {
-            TableMetadata schema = getSchema(RemoteTargetKind.REST.schemaUrl(resolvedBaseUrl, restId, scopedTable));
+            TableMetadata schema = getSchema(RemoteTargetKind.REST.schemaUrl(dsBase, restId, scopedTable));
             scopedTable = schema.tableName();
             tables = List.of(scopedTable);
             columns = schema.columns();
@@ -580,12 +599,14 @@ public class ExternalDsDataService implements AutoCloseable {
 
         String suggested = sanitizeId(scopedTable != null ? "rest-" + restId + "-" + scopedTable : "rest-" + restId);
         return new PreviewResult(
-                uri.toString(), uri.getCellId(), resolvedBaseUrl, suggested,
+                uri.toString(), uri.getCellId(), remoteDsId, resolvedBaseUrl, suggested,
                 RemoteTargetKind.REST.wireName(), restId, scopedTable, tables,
                 defaultQuery, remoteReadOnly, false, "External ds:// REST resource " + uri, columns);
     }
 
     private PreviewResult previewDirectTable(CellUri uri, String resolvedBaseUrl, Map<String, String> defaultQuery) {
+        String remoteDsId = uri.getDatasheetId();
+        String dsBase = RemoteTargetKind.datasheetBaseUrl(resolvedBaseUrl, remoteDsId);
         String dsId = Objects.requireNonNull(uri.getDatasourceId(), "ds:// URI missing datasourceId");
         String table = Objects.requireNonNull(uri.getTableName(), "ds:// URI missing tableName");
         boolean isGit = dsId.toLowerCase().startsWith("git:");
@@ -593,21 +614,50 @@ public class ExternalDsDataService implements AutoCloseable {
         RemoteTargetKind target = isGit
                 ? RemoteTargetKind.GIT_TABLE
                 : (isFile ? RemoteTargetKind.FILE : RemoteTargetKind.SQL_TABLE);
-        TableMetadata schema = getSchema(target.schemaUrl(resolvedBaseUrl, dsId, table));
+        TableMetadata schema = getSchema(target.schemaUrl(dsBase, dsId, table));
         boolean remoteReadOnly;
         if (isGit) {
             remoteReadOnly = !GitGridSchemas.TABLE_SOURCE_FILES.equalsIgnoreCase(schema.tableName());
         } else if (isFile) {
             remoteReadOnly = schema.columns().stream().noneMatch(ColumnMetadata::editable);
         } else {
-            remoteReadOnly = fetchFlagFromList(resolvedBaseUrl + "/api/v1/datasources", "datasources", dsId);
+            remoteReadOnly = fetchFlagFromList(dsBase + "/api/v1/datasources", "datasources", dsId);
         }
 
         String suggested = sanitizeId(dsId.replace(':', '-') + "-" + schema.tableName());
         return new PreviewResult(
-                uri.toString(), uri.getCellId(), resolvedBaseUrl, suggested,
+                uri.toString(), uri.getCellId(), remoteDsId, resolvedBaseUrl, suggested,
                 target.wireName(), dsId, schema.tableName(), List.of(schema.tableName()),
                 defaultQuery, remoteReadOnly, false, "External ds:// table " + uri, schema.columns());
+    }
+
+    private String dsBaseUrl(ExternalDsConfig cfg) {
+        return RemoteTargetKind.datasheetBaseUrl(resolveBaseUrl(cfg), cfg.remoteDatasheetId());
+    }
+
+    private static String extractDatasheetIdHint(String peerOrUrl) {
+        if (peerOrUrl == null || peerOrUrl.isBlank()) {
+            return null;
+        }
+        String trimmed = peerOrUrl.trim();
+        if (trimmed.toLowerCase().startsWith("ds://")) {
+            CellUri parsed = CellUri.parse(trimmed);
+            return parsed.hasDatasheetScope() ? parsed.getDatasheetId() : null;
+        }
+        try {
+            URI u = URI.create(trimmed);
+            String path = u.getRawPath();
+            if (path != null) {
+                String[] parts = path.split("/");
+                for (int i = 0; i < parts.length - 1; i++) {
+                    if ("datasheets".equalsIgnoreCase(parts[i]) && !parts[i + 1].isBlank()) {
+                        return UrlPathSupport.decodePathSegment(parts[i + 1]);
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
     }
 
     // ==================== Resolution & Guard Helpers ====================

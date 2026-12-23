@@ -105,7 +105,7 @@ Once the browser finishes loading, the workbench is organized into three main ar
 
 ![The Datasheet workbench layout showing the sidebar, location bar, toolbar, and Inventory grid](assets/screenshots/workbench-grid.png)
 
-*The workbench layout with the `default` demo workspace open to `ds://local-cell/inventory/Inventory`.*
+*The workbench layout with the `default` demo workspace open to `ds://local-cell/datasheets/default/inventory/Inventory`.*
 
 ### Left Sidebar
 
@@ -193,7 +193,7 @@ Under **Datasources → Views**, open each seeded example to see how Views work:
 - **`orders-pipeline`** — authored in the visual **Relational Graph** editor.
 - **`budget-utilization-qbe`** — authored with **Query by Example (QBE)** against the `finance` database.
 - **`inventory-eur-rates`** — a cross-source View joining SQL `inventory.Inventory` with programmatic `prog:fx-rates`.
-- **`inventory-stock-search`** — a parameterized live View accepting `:min_stock` (enter a value in the inline parameter bar or navigate to `ds://local-cell/views/inventory-stock-search?min_stock=50`).
+- **`inventory-stock-search`** — a parameterized live View accepting `:min_stock` (enter a value in the inline parameter bar or navigate to `ds://local-cell/datasheets/default/views/inventory-stock-search?min_stock=50`).
 
 Click **Edit View** on any View to switch between **SQL**, **Graph**, and **QBE** modes (The Datasheet warns before any lossy conversion).
 
@@ -212,10 +212,10 @@ Next, expand **Datasources → Updates** to inspect reusable write operations su
 1. Under **Forms**, open:
    - **`order-entry-master-detail`** — a master-detail form linking `Orders` to its reusable `orderitems-subform`.
    - **`inventory-manager-cb`** — a form wired to Java code-behind (`InventoryFormCodeBehindPlugin`), including low-stock highlighting and discount/restock buttons.
-   - **`quick-quote-calculator`** — a calculator form that calls the hosted `/endpoints/quotes/:sku` REST endpoint directly.
+   - **`quick-quote-calculator`** — a calculator form that calls the hosted `/datasheets/default/endpoints/quotes/:sku` REST endpoint directly.
 2. Under **Reports**, open **`inventory-executive-summary`** and **`stock-3d-analytics`** to preview multi-band analytical reports with KPI bars, breakpoints, 2D/3D charts, and interactive Plotly visuals. Use **PDF**, **DOCX**, **DOC**, or **HTML** in the toolbar to export them.
 3. Under **Applications**, select **`operations-portal`** and click **Launch App**.
-   - It opens in a new tab at `/apps/operations-portal` inside the stripped, form-only **Application Player** — no workbench chrome, no SQL editors, just the application's navigation bar, forms, and reports.
+   - It opens in a new tab at `/datasheets/default/apps/operations-portal` inside the stripped, form-only **Application Player** — no workbench chrome, no SQL editors, just the application's navigation bar, forms, and reports.
 
 ![3D Inventory Multivariate Analytics report preview](assets/screenshots/report-3d-analytics.png)
 
@@ -228,7 +228,7 @@ Next, expand **Datasources → Updates** to inspect reusable write operations su
    - `java/src/main/java/org/reldb/datasheet/workspace/hooks/PriceGuardPlugin.java` — the price guard you triggered in step 1.
    - `java/src/main/java/org/reldb/datasheet/workspace/endpoints/InventoryQuotePlugin.java` — the quote/price endpoint handler.
    - `python/hooks/promo_guard.py` and `js/hooks/sku-badge.js` — sample Python and Node.js hooks.
-   - `endpoints.json` — the manifest mapping HTTP routes under `/endpoints/*` to `PLUGIN`, `SQL`, and `TABLE_RESOURCE` handlers.
+   - `endpoints.json` — the manifest mapping HTTP routes under `/datasheets/:dsId/endpoints/*` to `PLUGIN`, `SQL`, and `TABLE_RESOURCE` handlers.
 
 ![Inline Code Workbench editing PriceGuardPlugin.java](assets/screenshots/code-workbench.png)
 
@@ -237,9 +237,9 @@ Next, expand **Datasources → Updates** to inspect reusable write operations su
 3. Call the live hosted endpoint and its generated OpenAPI 3.1 document from your terminal:
 
 ```bash
-curl "http://localhost:8080/endpoints/quotes/SKU-1001?qty=4&discount=0.10"
-curl "http://localhost:8080/endpoints/inventory/low-stock?threshold=50"
-curl "http://localhost:8080/api/v1/endpoints/openapi.json"
+curl "http://localhost:8080/datasheets/default/endpoints/quotes/SKU-1001?qty=4&discount=0.10"
+curl "http://localhost:8080/datasheets/default/endpoints/inventory/low-stock?threshold=50"
+curl "http://localhost:8080/datasheets/default/api/v1/endpoints/openapi.json"
 ```
 
 ---

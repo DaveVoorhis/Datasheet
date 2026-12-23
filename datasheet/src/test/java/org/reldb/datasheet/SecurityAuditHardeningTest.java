@@ -160,7 +160,7 @@ class SecurityAuditHardeningTest {
                     "jsonrpc", "2.0",
                     "id", 2,
                     "method", "resources/read",
-                    "params", Map.of("uri", "ds://sec-mcp-cell/endpoints/openapi.json")));
+                    "params", Map.of("uri", "ds://sec-mcp-cell/datasheets/default/endpoints/openapi.json")));
             HttpResponse<String> readRes = http.send(
                     HttpRequest.newBuilder(URI.create(mcpUrl))
                             .header("Content-Type", "application/json")

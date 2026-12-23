@@ -185,18 +185,18 @@ class McpServerIntegrationTest {
                     "resourceName", "crm-feed",
                     "description", "CRM customers feed"));
             assertFalse(exposed.path("isError").asBoolean());
-            assertEquals("ds://mcp-cell/resources/crm-feed", exposed.path("structuredContent").path("resourceUri").asText());
+            assertEquals("ds://mcp-cell/datasheets/default/resources/crm-feed", exposed.path("structuredContent").path("resourceUri").asText());
 
             JsonNode resList = rpcCall(http, mcpUrl, sessionId, 15, "resources/list", Map.of());
-            assertTrue(resList.path("result").path("resources").toString().contains("ds://mcp-cell/crm/Customers/schema"));
+            assertTrue(resList.path("result").path("resources").toString().contains("ds://mcp-cell/datasheets/default/crm/Customers/schema"));
 
             JsonNode readSchema = rpcCall(http, mcpUrl, sessionId, 16, "resources/read", Map.of(
-                    "uri", "ds://mcp-cell/crm/Customers/schema"));
+                    "uri", "ds://mcp-cell/datasheets/default/crm/Customers/schema"));
             String schemaText = readSchema.path("result").path("contents").get(0).path("text").asText();
             assertTrue(schemaText.contains("Customers"));
 
             JsonNode readOpenApi = rpcCall(http, mcpUrl, sessionId, 17, "resources/read", Map.of(
-                    "uri", "ds://mcp-cell/endpoints/openapi.json"));
+                    "uri", "ds://mcp-cell/datasheets/default/endpoints/openapi.json"));
             String openApiText = readOpenApi.path("result").path("contents").get(0).path("text").asText();
             assertTrue(openApiText.contains("/crm/customers"));
 
@@ -293,7 +293,7 @@ class McpServerIntegrationTest {
 
             JsonNode linked = callTool(http, mcpB, null, 5, "link_ds_resource", Map.of(
                     "id", "shared-inv",
-                    "resourceUri", "ds://cell-a/resources/inv-share",
+                    "resourceUri", "ds://cell-a/datasheets/default/resources/inv-share",
                     "peerBaseUrl", "http://127.0.0.1:" + cellA.getActualPort()));
             assertFalse(linked.path("isError").asBoolean());
             assertEquals("ds:shared-inv", linked.path("structuredContent").path("datasourceId").asText());

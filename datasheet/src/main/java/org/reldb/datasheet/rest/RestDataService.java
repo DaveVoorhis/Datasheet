@@ -735,14 +735,9 @@ public class RestDataService implements AutoCloseable {
         @Override public HttpClient.Version version() { return delegate.version(); }
     }
 
-    private static final Pattern SELF_URL_PLACEHOLDER = Pattern.compile("\\$\\{DATASHEET_SELF_URL(?::[^}]*)?}");
-
     private String resolveBaseUrl(RestDatasourceConfig cfg) {
-        String raw = cfg.baseUrl();
+        String raw = catalog.resolveDisplayBaseUrl(cfg.baseUrl());
         String self = selfBaseUrl;
-        if (self != null && !self.isBlank()) {
-            raw = SELF_URL_PLACEHOLDER.matcher(raw).replaceAll(Matcher.quoteReplacement(self));
-        }
         String resolved = EnvPlaceholderResolver.resolve(raw);
         if (resolved.startsWith("/") && self != null && !self.isBlank()) {
             resolved = self + resolved;

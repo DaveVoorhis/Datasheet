@@ -189,14 +189,14 @@ class ProgrammaticDatasourceIntegrationTest {
             String urlB = "http://127.0.0.1:" + cellB.getActualPort();
 
             // 1. Seeded programmatic datasources in cell-info and /api/v1/programmatic
-            HttpResponse<String> infoRes = get(http, urlA + "/api/v1/cell/info");
+            HttpResponse<String> infoRes = get(http, urlA + "/datasheets/default/api/v1/info");
             assertEquals(200, infoRes.statusCode());
             JsonNode infoJson = JsonSupport.MAPPER.readTree(infoRes.body());
             assertTrue(infoJson.has("programmaticDatasources"));
             assertTrue(infoJson.get("programmaticDatasources").size() >= 2);
 
             // 2. Read-only programmatic datasource (prog:fx-rates / ExchangeRates)
-            HttpResponse<String> fxSchemaRes = get(http, urlA + "/api/v1/programmatic/fx-rates/tables/ExchangeRates/schema");
+            HttpResponse<String> fxSchemaRes = get(http, urlA + "/datasheets/default/api/v1/programmatic/fx-rates/tables/ExchangeRates/schema");
             assertEquals(200, fxSchemaRes.statusCode());
             TableMetadata fxSchema = JsonSupport.MAPPER.readValue(fxSchemaRes.body(), TableMetadata.class);
             assertEquals("prog:fx-rates", fxSchema.datasourceId());
@@ -204,58 +204,58 @@ class ProgrammaticDatasourceIntegrationTest {
             assertEquals("PROGRAMMATIC_VIRTUAL", fxSchema.tableType());
             assertTrue(fxSchema.columns().stream().noneMatch(ColumnMetadata::editable), "Read-only columns must not be editable");
 
-            HttpResponse<String> fxRowsRes = get(http, urlA + "/api/v1/programmatic/fx-rates/tables/ExchangeRates/rows");
+            HttpResponse<String> fxRowsRes = get(http, urlA + "/datasheets/default/api/v1/programmatic/fx-rates/tables/ExchangeRates/rows");
             assertEquals(200, fxRowsRes.statusCode());
             QueryResult fxRows = JsonSupport.MAPPER.readValue(fxRowsRes.body(), QueryResult.class);
             assertEquals(5, fxRows.rowCount());
             assertEquals("USD", fxRows.getValue(0, "base_currency").asString());
 
             // Verify query execution works and mutation returns 403 Forbidden
-            HttpResponse<String> fxQueryRes = postJson(http, urlA + "/api/v1/programmatic/fx-rates/query",
+            HttpResponse<String> fxQueryRes = postJson(http, urlA + "/datasheets/default/api/v1/programmatic/fx-rates/query",
                     Map.of("sql", "currency=EUR"));
             assertEquals(200, fxQueryRes.statusCode(), fxQueryRes.body());
             QueryResult eurQuery = JsonSupport.MAPPER.readValue(fxQueryRes.body(), QueryResult.class);
             assertEquals(1, eurQuery.rowCount());
             assertEquals("EUR", eurQuery.getValue(0, "quote_currency").asString());
 
-            assertEquals(403, postJson(http, urlA + "/api/v1/programmatic/fx-rates/tables/ExchangeRates/rows",
+            assertEquals(403, postJson(http, urlA + "/datasheets/default/api/v1/programmatic/fx-rates/tables/ExchangeRates/rows",
                     Map.of("pair", "USD/AUD", "base_currency", "USD", "quote_currency", "AUD", "rate", 1.5, "inverse_rate", 0.66)).statusCode());
-            assertEquals(403, patchJson(http, urlA + "/api/v1/programmatic/fx-rates/tables/ExchangeRates/rows/USD%2FEUR",
+            assertEquals(403, patchJson(http, urlA + "/datasheets/default/api/v1/programmatic/fx-rates/tables/ExchangeRates/rows/USD%2FEUR",
                     Map.of("rate", 1.25)).statusCode());
-            assertEquals(403, delete(http, urlA + "/api/v1/programmatic/fx-rates/tables/ExchangeRates/rows/USD%2FEUR").statusCode());
+            assertEquals(403, delete(http, urlA + "/datasheets/default/api/v1/programmatic/fx-rates/tables/ExchangeRates/rows/USD%2FEUR").statusCode());
 
             // 3. Update-able programmatic datasource (prog:work-notes / WorkNotes): full CRUD
-            HttpResponse<String> wnSchemaRes = get(http, urlA + "/api/v1/programmatic/work-notes/tables/WorkNotes/schema");
+            HttpResponse<String> wnSchemaRes = get(http, urlA + "/datasheets/default/api/v1/programmatic/work-notes/tables/WorkNotes/schema");
             assertEquals(200, wnSchemaRes.statusCode());
             TableMetadata wnSchema = JsonSupport.MAPPER.readValue(wnSchemaRes.body(), TableMetadata.class);
             assertTrue(wnSchema.columns().stream().anyMatch(c -> c.name().equals("title") && c.editable()));
 
-            HttpResponse<String> wnInsert = postJson(http, urlA + "/api/v1/programmatic/work-notes/tables/WorkNotes/rows",
+            HttpResponse<String> wnInsert = postJson(http, urlA + "/datasheets/default/api/v1/programmatic/work-notes/tables/WorkNotes/rows",
                     Map.of("title", "Inspect London Bay 4", "owner", "claire", "priority", "LOW", "completed", false));
             assertEquals(201, wnInsert.statusCode(), wnInsert.body());
             String insertedId = JsonSupport.MAPPER.readTree(wnInsert.body()).path("row").path("id").asText();
             assertFalse(insertedId.isBlank());
 
-            HttpResponse<String> wnPatch = patchJson(http, urlA + "/api/v1/programmatic/work-notes/tables/WorkNotes/rows/" + insertedId,
+            HttpResponse<String> wnPatch = patchJson(http, urlA + "/datasheets/default/api/v1/programmatic/work-notes/tables/WorkNotes/rows/" + insertedId,
                     Map.of("completed", true, "priority", "HIGH"));
             assertEquals(200, wnPatch.statusCode(), wnPatch.body());
             assertTrue(JsonSupport.MAPPER.readTree(wnPatch.body()).path("row").path("completed").asBoolean());
 
             // Pagination & filter on programmatic rows
-            HttpResponse<String> wnFiltered = get(http, urlA + "/api/v1/programmatic/work-notes/tables/WorkNotes/rows?filter=London");
+            HttpResponse<String> wnFiltered = get(http, urlA + "/datasheets/default/api/v1/programmatic/work-notes/tables/WorkNotes/rows?filter=London");
             assertEquals(200, wnFiltered.statusCode());
             QueryResult wnFilteredQr = JsonSupport.MAPPER.readValue(wnFiltered.body(), QueryResult.class);
             assertEquals(1, wnFilteredQr.rowCount());
 
-            assertEquals(200, delete(http, urlA + "/api/v1/programmatic/work-notes/tables/WorkNotes/rows/" + insertedId).statusCode());
+            assertEquals(200, delete(http, urlA + "/datasheets/default/api/v1/programmatic/work-notes/tables/WorkNotes/rows/" + insertedId).statusCode());
 
             // 4. Attach a Git-compiled validation hook to prog:work-notes/WorkNotes.title -> 422 REJECTED
-            HttpResponse<String> guardPut = putJson(http, urlA + "/api/v1/logic/repos/code/files/plugins/WorkNoteGuardPlugin.java",
+            HttpResponse<String> guardPut = putJson(http, urlA + "/datasheets/default/api/v1/logic/repos/code/files/plugins/WorkNoteGuardPlugin.java",
                     Map.of("content", WORK_NOTE_GUARD_SOURCE, "message", "Add WorkNoteGuardPlugin"));
             assertEquals(200, guardPut.statusCode());
             String guardCommit = JsonSupport.MAPPER.readTree(guardPut.body()).path("commitHash").asText();
 
-            HttpResponse<String> hookReg = postJson(http, urlA + "/api/v1/logic/hooks", Map.of(
+            HttpResponse<String> hookReg = postJson(http, urlA + "/datasheets/default/api/v1/logic/hooks", Map.of(
                     "hookId", "hook-work-note-guard",
                     "datasourceId", "prog:work-notes",
                     "tableName", "WorkNotes",
@@ -267,32 +267,32 @@ class ProgrammaticDatasourceIntegrationTest {
                     "runtime", "jvm-inprocess"));
             assertEquals(201, hookReg.statusCode(), hookReg.body());
 
-            HttpResponse<String> guardReject = patchJson(http, urlA + "/api/v1/programmatic/work-notes/tables/WorkNotes/rows/1",
+            HttpResponse<String> guardReject = patchJson(http, urlA + "/datasheets/default/api/v1/programmatic/work-notes/tables/WorkNotes/rows/1",
                     Map.of("title", "This is FORBIDDEN content"));
             assertEquals(422, guardReject.statusCode(), guardReject.body());
             assertTrue(guardReject.body().contains("FORBIDDEN"));
 
             // 5. Config-enforced readOnly toggle on an update-able plugin (prog:work-notes)
-            HttpResponse<String> makeRo = patchJson(http, urlA + "/api/v1/programmatic/work-notes",
+            HttpResponse<String> makeRo = patchJson(http, urlA + "/datasheets/default/api/v1/programmatic/work-notes",
                     Map.of("readOnly", true));
             assertEquals(200, makeRo.statusCode(), makeRo.body());
-            assertEquals(403, patchJson(http, urlA + "/api/v1/programmatic/work-notes/tables/WorkNotes/rows/1",
+            assertEquals(403, patchJson(http, urlA + "/datasheets/default/api/v1/programmatic/work-notes/tables/WorkNotes/rows/1",
                     Map.of("owner", "blocked-user")).statusCode());
 
-            HttpResponse<String> makeRw = patchJson(http, urlA + "/api/v1/programmatic/work-notes",
+            HttpResponse<String> makeRw = patchJson(http, urlA + "/datasheets/default/api/v1/programmatic/work-notes",
                     Map.of("readOnly", false));
             assertEquals(200, makeRw.statusCode(), makeRw.body());
-            HttpResponse<String> okAfterToggle = patchJson(http, urlA + "/api/v1/programmatic/work-notes/tables/WorkNotes/rows/1",
+            HttpResponse<String> okAfterToggle = patchJson(http, urlA + "/datasheets/default/api/v1/programmatic/work-notes/tables/WorkNotes/rows/1",
                     Map.of("owner", "alice-v2"));
             assertEquals(200, okAfterToggle.statusCode(), okAfterToggle.body());
 
             // 6. Git-compiled DatasourcePlugin mounted dynamically as prog:git-counter
-            HttpResponse<String> gitPluginPut = putJson(http, urlA + "/api/v1/logic/repos/code/files/plugins/GitCounterDatasourcePlugin.java",
+            HttpResponse<String> gitPluginPut = putJson(http, urlA + "/datasheets/default/api/v1/logic/repos/code/files/plugins/GitCounterDatasourcePlugin.java",
                     Map.of("content", GIT_COUNTER_PLUGIN_SOURCE, "message", "Add GitCounterDatasourcePlugin"));
             assertEquals(200, gitPluginPut.statusCode(), gitPluginPut.body());
             String counterCommit = JsonSupport.MAPPER.readTree(gitPluginPut.body()).path("commitHash").asText();
 
-            HttpResponse<String> regCounter = postJson(http, urlA + "/api/v1/programmatic", Map.of(
+            HttpResponse<String> regCounter = postJson(http, urlA + "/datasheets/default/api/v1/programmatic", Map.of(
                     "id", "git-counter",
                     "pluginName", "GitCounterDatasourcePlugin",
                     "runtime", "jvm-inprocess",
@@ -303,24 +303,24 @@ class ProgrammaticDatasourceIntegrationTest {
                     "config", Map.of("initial", 25)));
             assertEquals(201, regCounter.statusCode(), regCounter.body());
 
-            HttpResponse<String> counterRowsRes = get(http, urlA + "/api/v1/programmatic/git-counter/tables/Counters/rows");
+            HttpResponse<String> counterRowsRes = get(http, urlA + "/datasheets/default/api/v1/programmatic/git-counter/tables/Counters/rows");
             assertEquals(200, counterRowsRes.statusCode(), counterRowsRes.body());
             QueryResult counterRows = JsonSupport.MAPPER.readValue(counterRowsRes.body(), QueryResult.class);
             assertEquals(1, counterRows.rowCount());
             assertEquals(25L, counterRows.getValue(0, "count").asLong());
 
-            HttpResponse<String> insertBeta = postJson(http, urlA + "/api/v1/programmatic/git-counter/tables/Counters/rows",
+            HttpResponse<String> insertBeta = postJson(http, urlA + "/datasheets/default/api/v1/programmatic/git-counter/tables/Counters/rows",
                     Map.of("name", "beta", "count", 77));
             assertEquals(201, insertBeta.statusCode(), insertBeta.body());
 
             // 7. RestCellContext over prog: datasource
-            RestCellContext fxCtx = new RestCellContext("prog-cell-a", urlA, "prog:fx-rates");
+            RestCellContext fxCtx = new RestCellContext("prog-cell-a", urlA + "/datasheets/default", "prog:fx-rates");
             assertEquals("ExchangeRates", fxCtx.getTableMetadata("ExchangeRates").tableName());
             QueryResult fxRestQr = fxCtx.executeQuery("prog:fx-rates", "SELECT * FROM ExchangeRates WHERE quote_currency = ?", "GBP");
             assertEquals(1, fxRestQr.rowCount());
 
             // 8. Derived View over programmatic datasource (prog:fx-rates)
-            HttpResponse<String> derivedRes = postJson(http, urlA + "/api/v1/views", Map.of(
+            HttpResponse<String> derivedRes = postJson(http, urlA + "/datasheets/default/api/v1/views", Map.of(
                     "id", "major-fx",
                     "kind", "CROSS_SOURCE_SQL",
                     "inputs", List.of(Map.of(
@@ -331,13 +331,13 @@ class ProgrammaticDatasourceIntegrationTest {
                     "materialized", false,
                     "refresh", true));
             assertEquals(201, derivedRes.statusCode(), derivedRes.body());
-            HttpResponse<String> derivedRowsRes = get(http, urlA + "/api/v1/views/major-fx/rows");
+            HttpResponse<String> derivedRowsRes = get(http, urlA + "/datasheets/default/api/v1/views/major-fx/rows");
             assertEquals(200, derivedRowsRes.statusCode(), derivedRowsRes.body());
             QueryResult derivedQr = JsonSupport.MAPPER.readValue(derivedRowsRes.body(), QueryResult.class);
             assertEquals(3, derivedQr.rowCount());
 
             // 9. Expose prog:work-notes over ds:// on cellA and mount as ds:remote-notes on cellB
-            HttpResponse<String> exposeRes = postJson(http, urlA + "/api/v1/resources", Map.of(
+            HttpResponse<String> exposeRes = postJson(http, urlA + "/datasheets/default/api/v1/resources", Map.of(
                     "resourceName", "work-notes-feed",
                     "datasourceId", "prog:work-notes",
                     "includedTables", List.of("WorkNotes"),
@@ -346,28 +346,28 @@ class ProgrammaticDatasourceIntegrationTest {
                     "enabled", true));
             assertEquals(201, exposeRes.statusCode(), exposeRes.body());
             String dsUri = JsonSupport.MAPPER.readTree(exposeRes.body()).path("resourceUri").asText();
-            assertEquals("ds://prog-cell-a/resources/work-notes-feed", dsUri);
+            assertEquals("ds://prog-cell-a/datasheets/default/resources/work-notes-feed", dsUri);
 
-            HttpResponse<String> linkRes = postJson(http, urlB + "/api/v1/ds", Map.of(
+            HttpResponse<String> linkRes = postJson(http, urlB + "/datasheets/default/api/v1/ds", Map.of(
                     "id", "remote-notes",
                     "resourceUri", dsUri,
                     "peerBaseUrl", urlA));
             assertEquals(201, linkRes.statusCode(), linkRes.body());
 
             QueryResult remoteRows = JsonSupport.MAPPER.readValue(
-                    get(http, urlB + "/api/v1/ds/remote-notes/tables/WorkNotes/rows").body(), QueryResult.class);
+                    get(http, urlB + "/datasheets/default/api/v1/ds/remote-notes/tables/WorkNotes/rows").body(), QueryResult.class);
             assertEquals(2, remoteRows.rowCount());
 
-            HttpResponse<String> remoteInsert = postJson(http, urlB + "/api/v1/ds/remote-notes/tables/WorkNotes/rows",
+            HttpResponse<String> remoteInsert = postJson(http, urlB + "/datasheets/default/api/v1/ds/remote-notes/tables/WorkNotes/rows",
                     Map.of("title", "Inserted via ds:// peer", "owner", "dave", "priority", "MEDIUM", "completed", false));
             assertEquals(201, remoteInsert.statusCode(), remoteInsert.body());
 
             // 10. Rename prog:work-notes -> prog:ops-notes + 410 Gone advisory on old path
-            HttpResponse<String> renameRes = postJson(http, urlA + "/api/v1/programmatic/work-notes/rename",
+            HttpResponse<String> renameRes = postJson(http, urlA + "/datasheets/default/api/v1/programmatic/work-notes/rename",
                     Map.of("newId", "ops-notes"));
             assertEquals(200, renameRes.statusCode(), renameRes.body());
-            assertEquals(200, get(http, urlA + "/api/v1/programmatic/ops-notes/tables/WorkNotes/rows").statusCode());
-            HttpResponse<String> goneRes = get(http, urlA + "/api/v1/programmatic/work-notes/tables/WorkNotes/rows");
+            assertEquals(200, get(http, urlA + "/datasheets/default/api/v1/programmatic/ops-notes/tables/WorkNotes/rows").statusCode());
+            HttpResponse<String> goneRes = get(http, urlA + "/datasheets/default/api/v1/programmatic/work-notes/tables/WorkNotes/rows");
             assertEquals(410, goneRes.statusCode(), goneRes.body());
             assertEquals("prog:ops-notes", JsonSupport.MAPPER.readTree(goneRes.body()).path("newId").asText());
 
@@ -399,7 +399,7 @@ class ProgrammaticDatasourceIntegrationTest {
             assertFalse(mcpUnreg.path("isError").asBoolean(), mcpUnreg.toString());
 
             // 12. Save and reload Datasheet persistence on cellA restart
-            assertEquals(200, postJson(http, urlA + "/api/v1/datasheets/active/save", Map.of()).statusCode());
+            assertEquals(200, postJson(http, urlA + "/api/v1/datasheets/default/save", Map.of()).statusCode());
         }
 
         // Restart cellA pointing at same cellADir (bootstrapDemo=true loads existing default datasheet)
@@ -407,9 +407,9 @@ class ProgrammaticDatasourceIntegrationTest {
              HttpClient http = HttpClient.newHttpClient()) {
             restarted.start();
             String urlA = "http://127.0.0.1:" + restarted.getActualPort();
-            assertEquals(200, get(http, urlA + "/api/v1/programmatic/ops-notes/tables/WorkNotes/rows").statusCode());
-            assertEquals(200, get(http, urlA + "/api/v1/programmatic/git-counter/tables/Counters/rows").statusCode());
-            assertEquals(410, get(http, urlA + "/api/v1/programmatic/work-notes/tables/WorkNotes/rows").statusCode());
+            assertEquals(200, get(http, urlA + "/datasheets/default/api/v1/programmatic/ops-notes/tables/WorkNotes/rows").statusCode());
+            assertEquals(200, get(http, urlA + "/datasheets/default/api/v1/programmatic/git-counter/tables/Counters/rows").statusCode());
+            assertEquals(410, get(http, urlA + "/datasheets/default/api/v1/programmatic/work-notes/tables/WorkNotes/rows").statusCode());
         }
     }
 
@@ -423,7 +423,7 @@ class ProgrammaticDatasourceIntegrationTest {
 
             // 1. Verify all 6 tables in inventory (Inventory still first alphabetically)
             JsonNode tablesResp = JsonSupport.MAPPER.readTree(
-                    get(http, baseUrl + "/api/v1/datasources/inventory/tables").body());
+                    get(http, baseUrl + "/datasheets/default/api/v1/datasources/inventory/tables").body());
             JsonNode tables = tablesResp.path("tables");
             assertEquals(6, tables.size());
             assertEquals("Inventory", tables.get(0).asText());
@@ -433,7 +433,7 @@ class ProgrammaticDatasourceIntegrationTest {
 
             // 2. Inspect FKs on Orders, OrderItems, and StockLevels
             TableMetadata ordersSchema = JsonSupport.MAPPER.readValue(
-                    get(http, baseUrl + "/api/v1/datasources/inventory/tables/Orders/schema").body(),
+                    get(http, baseUrl + "/datasheets/default/api/v1/datasources/inventory/tables/Orders/schema").body(),
                     TableMetadata.class);
             assertEquals(2, ordersSchema.foreignKeys().size());
             assertTrue(ordersSchema.foreignKeys().stream().anyMatch(fk ->
@@ -442,7 +442,7 @@ class ProgrammaticDatasourceIntegrationTest {
                     fk.referencedTable().equals("Suppliers") && "SET NULL".equalsIgnoreCase(fk.onDelete())));
 
             TableMetadata stockSchema = JsonSupport.MAPPER.readValue(
-                    get(http, baseUrl + "/api/v1/datasources/inventory/tables/StockLevels/schema").body(),
+                    get(http, baseUrl + "/datasheets/default/api/v1/datasources/inventory/tables/StockLevels/schema").body(),
                     TableMetadata.class);
             assertEquals(java.util.Set.of("location_id", "inventory_id"), java.util.Set.copyOf(stockSchema.primaryKeyColumns()));
             assertEquals(2, stockSchema.foreignKeys().size());
@@ -450,7 +450,7 @@ class ProgrammaticDatasourceIntegrationTest {
             // 3. Automatic FK lookups on Orders resolve display labels for Locations & Suppliers
             assertTrue(ordersSchema.lookups().stream().anyMatch(l -> "location_id".equalsIgnoreCase(l.columnName())));
             assertTrue(ordersSchema.lookups().stream().anyMatch(l -> "supplier_id".equalsIgnoreCase(l.columnName())));
-            HttpResponse<String> lookupsRes = postJson(http, baseUrl + "/api/v1/lookups/options", Map.of(
+            HttpResponse<String> lookupsRes = postJson(http, baseUrl + "/datasheets/default/api/v1/lookups/options", Map.of(
                     "datasourceId", "inventory",
                     "tableName", "Orders",
                     "columnName", "location_id"));
@@ -459,24 +459,24 @@ class ProgrammaticDatasourceIntegrationTest {
             assertTrue(lookupsJson.path("options").toString().contains("London Hub"));
 
             // 4. RESTRICT: deleting Location 1 referenced by Order 1 fails
-            HttpResponse<String> restrictDel = delete(http, baseUrl + "/api/v1/datasources/inventory/tables/Locations/rows/1");
+            HttpResponse<String> restrictDel = delete(http, baseUrl + "/datasheets/default/api/v1/datasources/inventory/tables/Locations/rows/1");
             assertTrue(restrictDel.statusCode() >= 400 && restrictDel.body().contains("FOREIGN KEY"),
                     "Expected FK RESTRICT to block deleting Locations row 1, got " + restrictDel.statusCode() + ": " + restrictDel.body());
 
             // 5. SET NULL: deleting Supplier 1 sets Orders(id=1).supplier_id to null
-            HttpResponse<String> setNullDel = delete(http, baseUrl + "/api/v1/datasources/inventory/tables/Suppliers/rows/1");
+            HttpResponse<String> setNullDel = delete(http, baseUrl + "/datasheets/default/api/v1/datasources/inventory/tables/Suppliers/rows/1");
             assertEquals(200, setNullDel.statusCode(), setNullDel.body());
             QueryResult order1After = JsonSupport.MAPPER.readValue(
-                    get(http, baseUrl + "/api/v1/datasources/inventory/tables/Orders/rows?filter=PO-2026-001").body(),
+                    get(http, baseUrl + "/datasheets/default/api/v1/datasources/inventory/tables/Orders/rows?filter=PO-2026-001").body(),
                     QueryResult.class);
             assertEquals(1, order1After.rowCount());
             assertTrue(order1After.getValue(0, "supplier_id").isNull());
 
             // 6. CASCADE: deleting Order 1 removes OrderItems rows belonging to order_id=1 (rows 1 & 2)
-            HttpResponse<String> cascadeDel = delete(http, baseUrl + "/api/v1/datasources/inventory/tables/Orders/rows/1");
+            HttpResponse<String> cascadeDel = delete(http, baseUrl + "/datasheets/default/api/v1/datasources/inventory/tables/Orders/rows/1");
             assertEquals(200, cascadeDel.statusCode(), cascadeDel.body());
             QueryResult remainingItems = JsonSupport.MAPPER.readValue(
-                    get(http, baseUrl + "/api/v1/datasources/inventory/tables/OrderItems/rows").body(),
+                    get(http, baseUrl + "/datasheets/default/api/v1/datasources/inventory/tables/OrderItems/rows").body(),
                     QueryResult.class);
             assertEquals(4, remainingItems.rowCount());
             for (int i = 0; i < remainingItems.rowCount(); i++) {
@@ -485,25 +485,25 @@ class ProgrammaticDatasourceIntegrationTest {
 
             // 7. Second SQL datasource (finance: CostCenters, Budgets, Invoices)
             JsonNode finTables = JsonSupport.MAPPER.readTree(
-                    get(http, baseUrl + "/api/v1/datasources/finance/tables").body()).path("tables");
+                    get(http, baseUrl + "/datasheets/default/api/v1/datasources/finance/tables").body()).path("tables");
             assertEquals(3, finTables.size());
             QueryResult budgetsQr = JsonSupport.MAPPER.readValue(
-                    get(http, baseUrl + "/api/v1/datasources/finance/tables/Budgets/rows").body(),
+                    get(http, baseUrl + "/datasheets/default/api/v1/datasources/finance/tables/Budgets/rows").body(),
                     QueryResult.class);
             assertEquals(4, budgetsQr.rowCount());
 
             // 8. Seeded loopback REST datasources & operations (rest:inventory-api RW/RO, rest:cell-directory RO)
-            HttpResponse<String> restItemsRes = get(http, baseUrl + "/api/v1/rest/inventory-api/resources/Items/rows");
+            HttpResponse<String> restItemsRes = get(http, baseUrl + "/datasheets/default/api/v1/rest/inventory-api/resources/Items/rows");
             assertEquals(200, restItemsRes.statusCode(), restItemsRes.body());
             QueryResult restItems = JsonSupport.MAPPER.readValue(restItemsRes.body(), QueryResult.class);
             assertEquals(4, restItems.rowCount());
 
-            HttpResponse<String> restEndpointsRes = get(http, baseUrl + "/api/v1/rest/cell-directory/resources/HostedEndpoints/rows");
+            HttpResponse<String> restEndpointsRes = get(http, baseUrl + "/datasheets/default/api/v1/rest/cell-directory/resources/HostedEndpoints/rows");
             assertEquals(200, restEndpointsRes.statusCode(), restEndpointsRes.body());
             assertEquals(8, JsonSupport.MAPPER.readTree(restEndpointsRes.body()).path("rows").size());
 
             // 8b. REST summaries expose resolved live self-URL while raw config keeps portable template
-            JsonNode cellInfoNode = JsonSupport.MAPPER.readTree(get(http, baseUrl + "/api/v1/cell/info").body());
+            JsonNode cellInfoNode = JsonSupport.MAPPER.readTree(get(http, baseUrl + "/datasheets/default/api/v1/info").body());
             String cellDirSummaryUrl = null;
             String invApiSummaryUrl = null;
             for (JsonNode rs : cellInfoNode.path("restDatasources")) {
@@ -515,46 +515,46 @@ class ProgrammaticDatasourceIntegrationTest {
             }
             assertNotNull(cellDirSummaryUrl);
             assertNotNull(invApiSummaryUrl);
-            assertEquals(baseUrl + "/api/v1", cellDirSummaryUrl);
-            assertEquals(baseUrl + "/endpoints", invApiSummaryUrl);
+            assertEquals(baseUrl + "/datasheets/default/api/v1", cellDirSummaryUrl);
+            assertEquals(baseUrl + "/datasheets/default/endpoints", invApiSummaryUrl);
             assertFalse(cellDirSummaryUrl.contains("${DATASHEET_SELF_URL"));
             assertFalse(invApiSummaryUrl.contains("${DATASHEET_SELF_URL"));
 
-            JsonNode cellDirCfgNode = JsonSupport.MAPPER.readTree(get(http, baseUrl + "/api/v1/rest/cell-directory/config").body());
-            assertEquals("${DATASHEET_SELF_URL:http://127.0.0.1:8080}/api/v1", cellDirCfgNode.path("baseUrl").asText());
+            JsonNode cellDirCfgNode = JsonSupport.MAPPER.readTree(get(http, baseUrl + "/datasheets/default/api/v1/rest/cell-directory/config").body());
+            assertEquals("${DATASHEET_SELF_URL:http://127.0.0.1:8080}/datasheets/${DATASHEET_ID:default}/api/v1", cellDirCfgNode.path("baseUrl").asText());
 
             // 9. Seeded linked ds:// datasources (ds:shared-finance RO, ds:shared-notes RW)
-            HttpResponse<String> dsFinRes = get(http, baseUrl + "/api/v1/ds/shared-finance/tables/Budgets/rows");
+            HttpResponse<String> dsFinRes = get(http, baseUrl + "/datasheets/default/api/v1/ds/shared-finance/tables/Budgets/rows");
             assertEquals(200, dsFinRes.statusCode(), dsFinRes.body());
             assertEquals(4, JsonSupport.MAPPER.readValue(dsFinRes.body(), QueryResult.class).rowCount());
 
-            HttpResponse<String> dsNotesInsert = postJson(http, baseUrl + "/api/v1/ds/shared-notes/tables/WorkNotes/rows",
+            HttpResponse<String> dsNotesInsert = postJson(http, baseUrl + "/datasheets/default/api/v1/ds/shared-notes/tables/WorkNotes/rows",
                     Map.of("title", "Loopback ds:// note", "owner", "ops", "priority", "LOW", "completed", false));
             assertEquals(201, dsNotesInsert.statusCode(), dsNotesInsert.body());
 
             // 10. Third programmatic datasource (prog:fx-rates-eur with EUR baseCurrency)
             QueryResult eurRates = JsonSupport.MAPPER.readValue(
-                    get(http, baseUrl + "/api/v1/programmatic/fx-rates-eur/tables/ExchangeRates/rows").body(),
+                    get(http, baseUrl + "/datasheets/default/api/v1/programmatic/fx-rates-eur/tables/ExchangeRates/rows").body(),
                     QueryResult.class);
             assertEquals(5, eurRates.rowCount());
             assertEquals("EUR", eurRates.getValue(0, "base_currency").asString());
 
             // 11. Multiple seeded Views across SQL, GRAPH, QBE, and SQL+Programmatic cross-source
             assertTrue(JsonSupport.MAPPER.readValue(
-                    get(http, baseUrl + "/api/v1/views/low-stock-alerts/rows").body(), QueryResult.class).rowCount() >= 1);
+                    get(http, baseUrl + "/datasheets/default/api/v1/views/low-stock-alerts/rows").body(), QueryResult.class).rowCount() >= 1);
             // Orders row 1 was deleted in step 6, so live GRAPH view orders-pipeline reflects 3 rows
             assertEquals(3, JsonSupport.MAPPER.readValue(
-                    get(http, baseUrl + "/api/v1/views/orders-pipeline/rows").body(), QueryResult.class).rowCount());
+                    get(http, baseUrl + "/datasheets/default/api/v1/views/orders-pipeline/rows").body(), QueryResult.class).rowCount());
             assertEquals(4, JsonSupport.MAPPER.readValue(
-                    get(http, baseUrl + "/api/v1/views/budget-utilization-qbe/rows").body(), QueryResult.class).rowCount());
+                    get(http, baseUrl + "/datasheets/default/api/v1/views/budget-utilization-qbe/rows").body(), QueryResult.class).rowCount());
             QueryResult eurInvView = JsonSupport.MAPPER.readValue(
-                    get(http, baseUrl + "/api/v1/views/inventory-eur-rates/rows").body(), QueryResult.class);
+                    get(http, baseUrl + "/datasheets/default/api/v1/views/inventory-eur-rates/rows").body(), QueryResult.class);
             assertEquals(4, eurInvView.rowCount());
             assertTrue(eurInvView.getColumns().contains("price_eur"));
 
             // 12. Second Git repo (git:ops-policies) with 2 commits and polyglot source files
             QueryResult opsCommits = JsonSupport.MAPPER.readValue(
-                    get(http, baseUrl + "/api/v1/logic/repos/ops-policies/commits").body(), QueryResult.class);
+                    get(http, baseUrl + "/datasheets/default/api/v1/logic/repos/ops-policies/commits").body(), QueryResult.class);
             assertEquals(2, opsCommits.rowCount());
         }
     }

@@ -133,7 +133,7 @@ class FileDatasourceIntegrationTest {
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
 
             // Register read-only CSV
-            HttpResponse<String> regCsvRo = sendJson(http, "POST", baseUrl + "/api/v1/files", Map.of(
+            HttpResponse<String> regCsvRo = sendJson(http, "POST", baseUrl + "/datasheets/default/api/v1/files", Map.of(
                     "id", "catalog-ro",
                     "filePath", csvRoPath.toString(),
                     "readOnly", true,
@@ -145,7 +145,7 @@ class FileDatasourceIntegrationTest {
             assertEquals("catalog-ro", csvRoNode.path("tables").get(0).asText());
 
             // Inspect read-only CSV schema: BOM stripped, types inferred, no primary key, all non-editable
-            HttpResponse<String> roSchemaRes = sendGet(http, baseUrl + "/api/v1/files/catalog-ro/tables/catalog-ro/schema");
+            HttpResponse<String> roSchemaRes = sendGet(http, baseUrl + "/datasheets/default/api/v1/files/catalog-ro/tables/catalog-ro/schema");
             assertEquals(200, roSchemaRes.statusCode(), roSchemaRes.body());
             TableMetadata csvRoSchema = JsonSupport.MAPPER.readValue(roSchemaRes.body(), TableMetadata.class);
             assertTrue(csvRoSchema.primaryKeyColumns().isEmpty());
@@ -157,50 +157,50 @@ class FileDatasourceIntegrationTest {
 
             // Read-only CSV supports filter, sort, pagination, and rejects mutations with 403
             QueryResult filteredCsv = JsonSupport.MAPPER.readValue(
-                    sendGet(http, baseUrl + "/api/v1/files/catalog-ro/tables/catalog-ro/rows?filter=pro&sortBy=price&sortDir=DESC").body(),
+                    sendGet(http, baseUrl + "/datasheets/default/api/v1/files/catalog-ro/tables/catalog-ro/rows?filter=pro&sortBy=price&sortDir=DESC").body(),
                     QueryResult.class);
             assertEquals(1, filteredCsv.rowCount());
             assertEquals("Widget, Pro", filteredCsv.getRows().getFirst().get("title"));
 
-            assertEquals(403, sendJson(http, "POST", baseUrl + "/api/v1/files/catalog-ro/tables/catalog-ro/rows",
+            assertEquals(403, sendJson(http, "POST", baseUrl + "/datasheets/default/api/v1/files/catalog-ro/tables/catalog-ro/rows",
                     Map.of("sku", "SKU-9", "title", "Blocked", "price", 1.0)).statusCode());
-            assertEquals(403, sendJson(http, "PATCH", baseUrl + "/api/v1/files/catalog-ro/tables/catalog-ro/rows/1",
+            assertEquals(403, sendJson(http, "PATCH", baseUrl + "/datasheets/default/api/v1/files/catalog-ro/tables/catalog-ro/rows/1",
                     Map.of("title", "Blocked")).statusCode());
-            assertEquals(403, sendDelete(http, baseUrl + "/api/v1/files/catalog-ro/tables/catalog-ro/rows/1").statusCode());
-            assertEquals(403, sendJson(http, "POST", baseUrl + "/api/v1/files/catalog-ro/tables/catalog-ro/columns",
+            assertEquals(403, sendDelete(http, baseUrl + "/datasheets/default/api/v1/files/catalog-ro/tables/catalog-ro/rows/1").statusCode());
+            assertEquals(403, sendJson(http, "POST", baseUrl + "/datasheets/default/api/v1/files/catalog-ro/tables/catalog-ro/columns",
                     Map.of("name", "blocked_col")).statusCode());
             TableMetadata roSchema = JsonSupport.MAPPER.readValue(
-                    sendGet(http, baseUrl + "/api/v1/files/catalog-ro/tables/catalog-ro/schema").body(),
+                    sendGet(http, baseUrl + "/datasheets/default/api/v1/files/catalog-ro/tables/catalog-ro/schema").body(),
                     TableMetadata.class);
             assertFalse(roSchema.canAddColumns());
 
             // Toggle read-only -> update-able via PATCH, verify edit succeeds, then toggle back
-            HttpResponse<String> toggleRw = sendJson(http, "PATCH", baseUrl + "/api/v1/files/catalog-ro",
+            HttpResponse<String> toggleRw = sendJson(http, "PATCH", baseUrl + "/datasheets/default/api/v1/files/catalog-ro",
                     Map.of("readOnly", false));
             assertEquals(200, toggleRw.statusCode(), toggleRw.body());
             assertFalse(JsonSupport.MAPPER.readTree(toggleRw.body()).path("readOnly").asBoolean());
             HttpResponse<String> patchCsvRow = sendJson(http, "PATCH",
-                    baseUrl + "/api/v1/files/catalog-ro/tables/catalog-ro/rows/2",
+                    baseUrl + "/datasheets/default/api/v1/files/catalog-ro/tables/catalog-ro/rows/2",
                     Map.of("title", "Gadget Updated"));
             assertEquals(200, patchCsvRow.statusCode(), patchCsvRow.body());
             assertTrue(Files.readString(csvRoPath).contains("Gadget Updated"));
 
             // Headerless CSV
-            HttpResponse<String> regNoHdr = sendJson(http, "POST", baseUrl + "/api/v1/files", Map.of(
+            HttpResponse<String> regNoHdr = sendJson(http, "POST", baseUrl + "/datasheets/default/api/v1/files", Map.of(
                     "id", "raw-lines",
                     "filePath", csvNoHeaderPath.toString(),
                     "readOnly", true,
                     "hasHeader", false));
             assertEquals(201, regNoHdr.statusCode(), regNoHdr.body());
             QueryResult noHdrRows = JsonSupport.MAPPER.readValue(
-                    sendGet(http, baseUrl + "/api/v1/files/raw-lines/tables/raw-lines/rows").body(),
+                    sendGet(http, baseUrl + "/datasheets/default/api/v1/files/raw-lines/tables/raw-lines/rows").body(),
                     QueryResult.class);
             assertEquals(List.of("col_1", "col_2"), noHdrRows.getColumns());
             assertEquals("alpha", noHdrRows.getRows().get(0).get("col_1"));
             assertEquals(20, ((Number) noHdrRows.getRows().get(1).get("col_2")).intValue());
 
             // Semicolon-delimited update-able CSV with explicitly configured 'id' PK
-            HttpResponse<String> regCsvRw = sendJson(http, "POST", baseUrl + "/api/v1/files", Map.of(
+            HttpResponse<String> regCsvRw = sendJson(http, "POST", baseUrl + "/datasheets/default/api/v1/files", Map.of(
                     "id", "orders-rw",
                     "filePath", csvRwPath.toString(),
                     "delimiter", ";",
@@ -208,28 +208,28 @@ class FileDatasourceIntegrationTest {
                     "readOnly", false));
             assertEquals(201, regCsvRw.statusCode(), regCsvRw.body());
             TableMetadata csvRwSchema = JsonSupport.MAPPER.readValue(
-                    sendGet(http, baseUrl + "/api/v1/files/orders-rw/tables/orders-rw/schema").body(),
+                    sendGet(http, baseUrl + "/datasheets/default/api/v1/files/orders-rw/tables/orders-rw/schema").body(),
                     TableMetadata.class);
             assertEquals(List.of("id"), csvRwSchema.primaryKeyColumns());
             assertTrue(csvRwSchema.canAddColumns());
 
             // Insert, update, delete on update-able CSV
             HttpResponse<String> insCsv = sendJson(http, "POST",
-                    baseUrl + "/api/v1/files/orders-rw/tables/orders-rw/rows",
+                    baseUrl + "/datasheets/default/api/v1/files/orders-rw/tables/orders-rw/rows",
                     Map.of("id", 103, "customer", "Charlie", "qty", 3, "total", 75.25));
             assertEquals(201, insCsv.statusCode(), insCsv.body());
 
             // Duplicate PK rejected
             HttpResponse<String> dupCsv = sendJson(http, "POST",
-                    baseUrl + "/api/v1/files/orders-rw/tables/orders-rw/rows",
+                    baseUrl + "/datasheets/default/api/v1/files/orders-rw/tables/orders-rw/rows",
                     Map.of("id", 103, "customer", "Dup", "qty", 1, "total", 1.0));
             assertEquals(400, dupCsv.statusCode());
 
             assertEquals(200, sendJson(http, "PATCH",
-                    baseUrl + "/api/v1/files/orders-rw/tables/orders-rw/rows/101",
+                    baseUrl + "/datasheets/default/api/v1/files/orders-rw/tables/orders-rw/rows/101",
                     Map.of("qty", 4)).statusCode());
             assertEquals(200, sendDelete(http,
-                    baseUrl + "/api/v1/files/orders-rw/tables/orders-rw/rows/102").statusCode());
+                    baseUrl + "/datasheets/default/api/v1/files/orders-rw/tables/orders-rw/rows/102").statusCode());
 
             String persistedCsv = Files.readString(csvRwPath);
             assertTrue(persistedCsv.contains(";"), "Semicolon delimiter must be preserved: " + persistedCsv);
@@ -239,27 +239,27 @@ class FileDatasourceIntegrationTest {
 
             // Add column to update-able CSV (no column type required)
             HttpResponse<String> addCsvCol = sendJson(http, "POST",
-                    baseUrl + "/api/v1/files/orders-rw/tables/orders-rw/columns",
+                    baseUrl + "/datasheets/default/api/v1/files/orders-rw/tables/orders-rw/columns",
                     Map.of("name", "notes", "defaultValue", "pending"));
             assertEquals(201, addCsvCol.statusCode(), addCsvCol.body());
             TableMetadata csvAfterAddCol = JsonSupport.MAPPER.readValue(addCsvCol.body(), TableMetadata.class);
             assertTrue(csvAfterAddCol.findColumn("notes").isPresent());
             assertEquals(400, sendJson(http, "POST",
-                    baseUrl + "/api/v1/files/orders-rw/tables/orders-rw/columns",
+                    baseUrl + "/datasheets/default/api/v1/files/orders-rw/tables/orders-rw/columns",
                     Map.of("name", "NOTES")).statusCode());
             String persistedCsvAfterCol = Files.readString(csvRwPath);
             assertTrue(persistedCsvAfterCol.contains("notes"), persistedCsvAfterCol);
             assertTrue(persistedCsvAfterCol.contains("pending"), persistedCsvAfterCol);
 
             // Create-if-missing empty CSV (no initial columns, no PK): adding columns must NOT add a PK
-            HttpResponse<String> regEmptyCsv = sendJson(http, "POST", baseUrl + "/api/v1/files", Map.of(
+            HttpResponse<String> regEmptyCsv = sendJson(http, "POST", baseUrl + "/datasheets/default/api/v1/files", Map.of(
                     "id", "empty-csv",
                     "filePath", "files/empty.csv",
                     "createIfMissing", true,
                     "readOnly", false));
             assertEquals(201, regEmptyCsv.statusCode(), regEmptyCsv.body());
             HttpResponse<String> addEmptyCol1 = sendJson(http, "POST",
-                    baseUrl + "/api/v1/files/empty-csv/tables/empty/columns",
+                    baseUrl + "/datasheets/default/api/v1/files/empty-csv/tables/empty/columns",
                     Map.of("name", "title"));
             assertEquals(201, addEmptyCol1.statusCode(), addEmptyCol1.body());
             TableMetadata emptySchema1 = JsonSupport.MAPPER.readValue(addEmptyCol1.body(), TableMetadata.class);
@@ -267,25 +267,25 @@ class FileDatasourceIntegrationTest {
             assertEquals(List.of("title"), emptySchema1.columns().stream().map(ColumnMetadata::name).toList());
             assertTrue(emptySchema1.columns().stream().noneMatch(ColumnMetadata::primaryKey));
             assertEquals(201, sendJson(http, "POST",
-                    baseUrl + "/api/v1/files/empty-csv/tables/empty/columns",
+                    baseUrl + "/datasheets/default/api/v1/files/empty-csv/tables/empty/columns",
                     Map.of("name", "priority")).statusCode());
             assertEquals(201, sendJson(http, "POST",
-                    baseUrl + "/api/v1/files/empty-csv/tables/empty/rows",
+                    baseUrl + "/datasheets/default/api/v1/files/empty-csv/tables/empty/rows",
                     Map.of("title", "First Task", "priority", 1)).statusCode());
             // Positional edit & delete without a PK still work via 1-based row number
             assertEquals(200, sendJson(http, "PATCH",
-                    baseUrl + "/api/v1/files/empty-csv/tables/empty/rows/1",
+                    baseUrl + "/datasheets/default/api/v1/files/empty-csv/tables/empty/rows/1",
                     Map.of("priority", 2)).statusCode());
             QueryResult emptyAfterEdit = JsonSupport.MAPPER.readValue(
-                    sendGet(http, baseUrl + "/api/v1/files/empty-csv/tables/empty/rows").body(),
+                    sendGet(http, baseUrl + "/datasheets/default/api/v1/files/empty-csv/tables/empty/rows").body(),
                     QueryResult.class);
             assertEquals(List.of("title", "priority"), emptyAfterEdit.getColumns());
             assertEquals(2L, ((Number) emptyAfterEdit.getRows().getFirst().get("priority")).longValue());
             assertEquals(200, sendDelete(http,
-                    baseUrl + "/api/v1/files/empty-csv/tables/empty/rows/1").statusCode());
+                    baseUrl + "/datasheets/default/api/v1/files/empty-csv/tables/empty/rows/1").statusCode());
 
             // Create-if-missing CSV
-            HttpResponse<String> regCreatedCsv = sendJson(http, "POST", baseUrl + "/api/v1/files", Map.of(
+            HttpResponse<String> regCreatedCsv = sendJson(http, "POST", baseUrl + "/datasheets/default/api/v1/files", Map.of(
                     "id", "created-csv",
                     "filePath", "files/created.csv",
                     "createIfMissing", true,
@@ -293,12 +293,12 @@ class FileDatasourceIntegrationTest {
             assertEquals(201, regCreatedCsv.statusCode(), regCreatedCsv.body());
             assertTrue(Files.isRegularFile(cellDir.resolve("datasheets/default/files/created.csv")));
             assertEquals(201, sendJson(http, "POST",
-                    baseUrl + "/api/v1/files/created-csv/tables/created/rows",
+                    baseUrl + "/datasheets/default/api/v1/files/created-csv/tables/created/rows",
                     Map.of("code", "A1", "amount", 42)).statusCode());
 
             // Base64 file upload
             String uploadedCsvB64 = Base64.getEncoder().encodeToString("name,score\nAda,99\n".getBytes(StandardCharsets.UTF_8));
-            HttpResponse<String> regUploaded = sendJson(http, "POST", baseUrl + "/api/v1/files", Map.of(
+            HttpResponse<String> regUploaded = sendJson(http, "POST", baseUrl + "/datasheets/default/api/v1/files", Map.of(
                     "id", "uploaded-scores",
                     "fileName", "scores.csv",
                     "contentBase64", uploadedCsvB64,
@@ -307,12 +307,12 @@ class FileDatasourceIntegrationTest {
             assertTrue(Files.isRegularFile(cellDir.resolve("datasheets/default/files/scores.csv")));
 
             // Directory browse endpoint for "Choose file" UI
-            HttpResponse<String> browseBase = sendGet(http, baseUrl + "/api/v1/files/browse?dir=files");
+            HttpResponse<String> browseBase = sendGet(http, baseUrl + "/datasheets/default/api/v1/files/browse?dir=files");
             assertEquals(200, browseBase.statusCode(), browseBase.body());
             JsonNode browseJson = JsonSupport.MAPPER.readTree(browseBase.body());
             assertTrue(browseJson.path("entries").toString().contains("scores.csv"), browseJson.toString());
             assertTrue(browseJson.path("entries").toString().contains("files/scores.csv"), browseJson.toString());
-            assertEquals(400, sendGet(http, baseUrl + "/api/v1/files/browse?dir=no-such-folder-xyz").statusCode());
+            assertEquals(400, sendGet(http, baseUrl + "/datasheets/default/api/v1/files/browse?dir=no-such-folder-xyz").statusCode());
 
             // Excel .xlsx & .xls: multi-sheet, formula eval, CRUD, style & sheet preservation
             for (String[] spec : new String[][] {
@@ -323,7 +323,7 @@ class FileDatasourceIntegrationTest {
                 String pathStr = spec[1];
                 String expectedFmt = spec[2];
 
-                HttpResponse<String> regExcel = sendJson(http, "POST", baseUrl + "/api/v1/files", Map.of(
+                HttpResponse<String> regExcel = sendJson(http, "POST", baseUrl + "/datasheets/default/api/v1/files", Map.of(
                         "id", dsId,
                         "filePath", pathStr,
                         "readOnly", false));
@@ -335,7 +335,7 @@ class FileDatasourceIntegrationTest {
 
                 // Inspect Items sheet (no configured primaryKeyColumn -> primaryKeyColumns is empty; positional row addressing works)
                 TableMetadata itemsSchema = JsonSupport.MAPPER.readValue(
-                        sendGet(http, baseUrl + "/api/v1/files/" + dsId + "/tables/Items/schema").body(),
+                        sendGet(http, baseUrl + "/datasheets/default/api/v1/files/" + dsId + "/tables/Items/schema").body(),
                         TableMetadata.class);
                 assertTrue(itemsSchema.canAddColumns());
                 assertTrue(itemsSchema.primaryKeyColumns().isEmpty());
@@ -345,7 +345,7 @@ class FileDatasourceIntegrationTest {
 
                 // Formula evaluation check on Notes sheet (no synthetic _row column)
                 QueryResult notesRows = JsonSupport.MAPPER.readValue(
-                        sendGet(http, baseUrl + "/api/v1/files/" + dsId + "/tables/Notes/rows").body(),
+                        sendGet(http, baseUrl + "/datasheets/default/api/v1/files/" + dsId + "/tables/Notes/rows").body(),
                         QueryResult.class);
                 assertEquals(1, notesRows.rowCount());
                 assertFalse(notesRows.getColumns().contains("_row"));
@@ -353,20 +353,20 @@ class FileDatasourceIntegrationTest {
 
                 // Insert, update, delete on Items sheet
                 HttpResponse<String> insItem = sendJson(http, "POST",
-                        baseUrl + "/api/v1/files/" + dsId + "/tables/Items/rows",
+                        baseUrl + "/datasheets/default/api/v1/files/" + dsId + "/tables/Items/rows",
                         Map.of("id", 3, "name", "Gamma", "qty", 7, "price", 12.50, "active", true, "added", "2026-04-01"));
                 assertEquals(201, insItem.statusCode(), insItem.body());
 
                 assertEquals(200, sendJson(http, "PATCH",
-                        baseUrl + "/api/v1/files/" + dsId + "/tables/Items/rows/1",
+                        baseUrl + "/datasheets/default/api/v1/files/" + dsId + "/tables/Items/rows/1",
                         Map.of("qty", 15, "name", "Alpha-Updated")).statusCode());
 
                 // Delete middle row (id=2) to exercise shiftRows on both HSSF and XSSF
                 assertEquals(200, sendDelete(http,
-                        baseUrl + "/api/v1/files/" + dsId + "/tables/Items/rows/2").statusCode());
+                        baseUrl + "/datasheets/default/api/v1/files/" + dsId + "/tables/Items/rows/2").statusCode());
 
                 QueryResult afterMut = JsonSupport.MAPPER.readValue(
-                        sendGet(http, baseUrl + "/api/v1/files/" + dsId + "/tables/Items/rows?sortBy=id&sortDir=ASC").body(),
+                        sendGet(http, baseUrl + "/datasheets/default/api/v1/files/" + dsId + "/tables/Items/rows?sortBy=id&sortDir=ASC").body(),
                         QueryResult.class);
                 assertEquals(2, afterMut.rowCount());
                 assertEquals("Alpha-Updated", afterMut.getRows().get(0).get("name"));
@@ -375,13 +375,13 @@ class FileDatasourceIntegrationTest {
 
                 // Add column to update-able Excel sheet
                 HttpResponse<String> addExcelCol = sendJson(http, "POST",
-                        baseUrl + "/api/v1/files/" + dsId + "/tables/Items/columns",
+                        baseUrl + "/datasheets/default/api/v1/files/" + dsId + "/tables/Items/columns",
                         Map.of("name", "category", "defaultValue", "general"));
                 assertEquals(201, addExcelCol.statusCode(), addExcelCol.body());
                 TableMetadata afterExcelCol = JsonSupport.MAPPER.readValue(addExcelCol.body(), TableMetadata.class);
                 assertTrue(afterExcelCol.findColumn("category").isPresent());
                 assertEquals(400, sendJson(http, "POST",
-                        baseUrl + "/api/v1/files/" + dsId + "/tables/Items/columns",
+                        baseUrl + "/datasheets/default/api/v1/files/" + dsId + "/tables/Items/columns",
                         Map.of("name", "category")).statusCode());
 
                 // Verify physical workbook on disk still opens cleanly in POI with Notes sheet & header font preserved
@@ -395,24 +395,24 @@ class FileDatasourceIntegrationTest {
                 }
 
                 // Switch Excel datasource to read-only and verify mutations are blocked with 403
-                assertEquals(200, sendJson(http, "PATCH", baseUrl + "/api/v1/files/" + dsId,
+                assertEquals(200, sendJson(http, "PATCH", baseUrl + "/datasheets/default/api/v1/files/" + dsId,
                         Map.of("readOnly", true)).statusCode());
                 TableMetadata roExcelSchema = JsonSupport.MAPPER.readValue(
-                        sendGet(http, baseUrl + "/api/v1/files/" + dsId + "/tables/Items/schema").body(),
+                        sendGet(http, baseUrl + "/datasheets/default/api/v1/files/" + dsId + "/tables/Items/schema").body(),
                         TableMetadata.class);
                 assertFalse(roExcelSchema.canAddColumns());
                 assertEquals(403, sendJson(http, "POST",
-                        baseUrl + "/api/v1/files/" + dsId + "/tables/Items/columns",
+                        baseUrl + "/datasheets/default/api/v1/files/" + dsId + "/tables/Items/columns",
                         Map.of("name", "blocked_col")).statusCode());
                 assertEquals(403, sendJson(http, "PATCH",
-                        baseUrl + "/api/v1/files/" + dsId + "/tables/Items/rows/1",
+                        baseUrl + "/datasheets/default/api/v1/files/" + dsId + "/tables/Items/rows/1",
                         Map.of("qty", 99)).statusCode());
                 assertEquals(403, sendDelete(http,
-                        baseUrl + "/api/v1/files/" + dsId + "/tables/Items/rows/1").statusCode());
+                        baseUrl + "/datasheets/default/api/v1/files/" + dsId + "/tables/Items/rows/1").statusCode());
             }
 
             // Probe multi-sheet workbook & mount each tab as a distinct datasource (splitSheets=true)
-            HttpResponse<String> probeRes = sendJson(http, "POST", baseUrl + "/api/v1/files/probe", Map.of(
+            HttpResponse<String> probeRes = sendJson(http, "POST", baseUrl + "/datasheets/default/api/v1/files/probe", Map.of(
                     "filePath", xlsxPath.toString(),
                     "format", "AUTO"));
             assertEquals(200, probeRes.statusCode(), probeRes.body());
@@ -421,7 +421,7 @@ class FileDatasourceIntegrationTest {
             assertEquals(List.of("Items", "Notes"),
                     JsonSupport.MAPPER.convertValue(probeJson.path("sheets"), List.class));
 
-            HttpResponse<String> splitRes = sendJson(http, "POST", baseUrl + "/api/v1/files", Map.of(
+            HttpResponse<String> splitRes = sendJson(http, "POST", baseUrl + "/datasheets/default/api/v1/files", Map.of(
                     "id", "splitbook",
                     "filePath", xlsxPath.toString(),
                     "splitSheets", true,
@@ -437,15 +437,15 @@ class FileDatasourceIntegrationTest {
 
             // Each split datasource exposes ONLY its own sheet
             JsonNode itemsOnlyTables = JsonSupport.MAPPER.readTree(
-                    sendGet(http, baseUrl + "/api/v1/files/splitbook-Items/tables").body());
+                    sendGet(http, baseUrl + "/datasheets/default/api/v1/files/splitbook-Items/tables").body());
             assertEquals(List.of("Items"), JsonSupport.MAPPER.convertValue(itemsOnlyTables.path("tables"), List.class));
             JsonNode notesOnlyTables = JsonSupport.MAPPER.readTree(
-                    sendGet(http, baseUrl + "/api/v1/files/splitbook-Notes/tables").body());
+                    sendGet(http, baseUrl + "/datasheets/default/api/v1/files/splitbook-Notes/tables").body());
             assertEquals(List.of("Notes"), JsonSupport.MAPPER.convertValue(notesOnlyTables.path("tables"), List.class));
-            assertEquals(404, sendGet(http, baseUrl + "/api/v1/files/splitbook-Items/tables/Notes/rows").statusCode());
+            assertEquals(404, sendGet(http, baseUrl + "/datasheets/default/api/v1/files/splitbook-Items/tables/Notes/rows").statusCode());
 
             // Single explicit sheet mount via sheetName
-            HttpResponse<String> singleSheetRes = sendJson(http, "POST", baseUrl + "/api/v1/files", Map.of(
+            HttpResponse<String> singleSheetRes = sendJson(http, "POST", baseUrl + "/datasheets/default/api/v1/files", Map.of(
                     "id", "only-notes",
                     "filePath", xlsxPath.toString(),
                     "sheetName", "Notes",
@@ -488,7 +488,7 @@ class FileDatasourceIntegrationTest {
             }
 
             // Register XLSX via relative path (update-able)
-            HttpResponse<String> regXlsx = sendJson(http, "POST", baseA + "/api/v1/files", Map.of(
+            HttpResponse<String> regXlsx = sendJson(http, "POST", baseA + "/datasheets/default/api/v1/files", Map.of(
                     "id", "sheet-prices",
                     "filePath", "files/prices.xlsx",
                     "primaryKeyColumn", "sku",
@@ -510,14 +510,14 @@ class FileDatasourceIntegrationTest {
 
             // Attach Git-compiled hook to file:sheet-prices/Prices.price
             HttpResponse<String> guardPut = sendJson(http, "PUT",
-                    baseA + "/api/v1/logic/repos/code/files/plugins/NegativePriceGuardPlugin.java",
+                    baseA + "/datasheets/default/api/v1/logic/repos/code/files/plugins/NegativePriceGuardPlugin.java",
                     Map.of("content", GUARD_PLUGIN_SOURCE, "message", "Add NegativePriceGuardPlugin"));
             assertEquals(200, guardPut.statusCode(), guardPut.body());
             JsonNode buildJson = JsonSupport.MAPPER.readTree(sendJson(http, "POST",
-                    baseA + "/api/v1/logic/artifacts/build", Map.of("gitRepo", "code")).body());
+                    baseA + "/datasheets/default/api/v1/logic/artifacts/build", Map.of("gitRepo", "code")).body());
             String commitHash = buildJson.path("gitCommitHash").asText();
 
-            assertEquals(201, sendJson(http, "POST", baseA + "/api/v1/logic/hooks", Map.of(
+            assertEquals(201, sendJson(http, "POST", baseA + "/datasheets/default/api/v1/logic/hooks", Map.of(
                     "datasourceId", "file:sheet-prices",
                     "tableName", "Prices",
                     "columnName", "price",
@@ -528,12 +528,12 @@ class FileDatasourceIntegrationTest {
 
             // Negative price rejected with 422 REJECTED
             HttpResponse<String> rej = sendJson(http, "PATCH",
-                    baseA + "/api/v1/files/sheet-prices/tables/Prices/rows/SKU-1001",
+                    baseA + "/datasheets/default/api/v1/files/sheet-prices/tables/Prices/rows/SKU-1001",
                     Map.of("price", -5.0));
             assertEquals(422, rej.statusCode(), rej.body());
 
             // RestCellContext works transparently against file:sheet-prices
-            RestCellContext restCtx = new RestCellContext("file-cell-a", baseA, "file:sheet-prices");
+            RestCellContext restCtx = new RestCellContext("file-cell-a", baseA + "/datasheets/default", "file:sheet-prices");
             TableMetadata viaCtx = restCtx.getTableMetadata("file:sheet-prices", "Prices");
             assertEquals("Prices", viaCtx.tableName());
             ActionResponse ctxIns = restCtx.insertRow("Prices", Map.of("sku", "SKU-1002", "price", 99.5));
@@ -542,7 +542,7 @@ class FileDatasourceIntegrationTest {
             assertEquals(ActionResponse.Status.REJECTED, ctxRej.getStatus());
 
             // Cross-source View joining SQL inventory + file:sheet-prices
-            HttpResponse<String> viewRes = sendJson(http, "POST", baseA + "/api/v1/views", Map.of(
+            HttpResponse<String> viewRes = sendJson(http, "POST", baseA + "/datasheets/default/api/v1/views", Map.of(
                     "id", "inv-with-excel-prices",
                     "kind", "CROSS_SOURCE_SQL",
                     "inputs", List.of(
@@ -551,61 +551,61 @@ class FileDatasourceIntegrationTest {
                     "sql", "SELECT inv.sku, inv.name, xp.price AS sheet_price FROM inv JOIN xp ON inv.sku = xp.sku"));
             assertEquals(201, viewRes.statusCode(), viewRes.body());
             QueryResult viewRows = JsonSupport.MAPPER.readValue(
-                    sendGet(http, baseA + "/api/v1/views/inv-with-excel-prices/rows?sortBy=sku&sortDir=ASC").body(),
+                    sendGet(http, baseA + "/datasheets/default/api/v1/views/inv-with-excel-prices/rows?sortBy=sku&sortDir=ASC").body(),
                     QueryResult.class);
             assertEquals(2, viewRows.rowCount());
             assertEquals(25.0, ((Number) viewRows.getRows().get(0).get("sheet_price")).doubleValue());
             assertEquals(99.5, ((Number) viewRows.getRows().get(1).get("sheet_price")).doubleValue());
 
             // Share file:sheet-prices via ds:// and link from cellB
-            HttpResponse<String> expRes = sendJson(http, "POST", baseA + "/api/v1/resources", Map.of(
+            HttpResponse<String> expRes = sendJson(http, "POST", baseA + "/datasheets/default/api/v1/resources", Map.of(
                     "resourceName", "shared-excel-prices",
                     "datasourceId", "file:sheet-prices",
                     "readOnly", false));
             assertEquals(201, expRes.statusCode(), expRes.body());
 
-            HttpResponse<String> linkRes = sendJson(http, "POST", baseB + "/api/v1/ds", Map.of(
+            HttpResponse<String> linkRes = sendJson(http, "POST", baseB + "/datasheets/default/api/v1/ds", Map.of(
                     "id", "remote-prices",
-                    "resourceUri", "ds://file-cell-a/resources/shared-excel-prices",
+                    "resourceUri", "ds://file-cell-a/datasheets/default/resources/shared-excel-prices",
                     "peerBaseUrl", baseA,
                     "readOnly", false));
             assertEquals(201, linkRes.statusCode(), linkRes.body());
             assertEquals(200, sendJson(http, "PATCH",
-                    baseB + "/api/v1/ds/remote-prices/tables/Prices/rows/SKU-1001",
+                    baseB + "/datasheets/default/api/v1/ds/remote-prices/tables/Prices/rows/SKU-1001",
                     Map.of("price", 30.0)).statusCode());
 
             // Direct ds:// link to file:csv-notes
-            HttpResponse<String> linkDirect = sendJson(http, "POST", baseB + "/api/v1/ds", Map.of(
+            HttpResponse<String> linkDirect = sendJson(http, "POST", baseB + "/datasheets/default/api/v1/ds", Map.of(
                     "id", "direct-csv-notes",
-                    "resourceUri", "ds://file-cell-a/file:csv-notes/notes",
+                    "resourceUri", "ds://file-cell-a/datasheets/default/file:csv-notes/notes",
                     "peerBaseUrl", baseA,
                     "readOnly", false));
             assertEquals(201, linkDirect.statusCode(), linkDirect.body());
             QueryResult directRows = JsonSupport.MAPPER.readValue(
-                    sendGet(http, baseB + "/api/v1/ds/direct-csv-notes/tables/notes/rows").body(),
+                    sendGet(http, baseB + "/datasheets/default/api/v1/ds/direct-csv-notes/tables/notes/rows").body(),
                     QueryResult.class);
             assertEquals("Initial note", directRows.getRows().getFirst().get("note"));
 
             // cell:system Datasources & Datasheets reflect FILE datasources
-            String sysDsBody = sendGet(http, baseA + "/api/v1/system/tables/Datasources/rows").body();
+            String sysDsBody = sendGet(http, baseA + "/datasheets/default/api/v1/system/tables/Datasources/rows").body();
             assertTrue(sysDsBody.contains("file:sheet-prices"));
             assertTrue(sysDsBody.contains("\"kind\":\"FILE\""));
-            String sysSheetsBody = sendGet(http, baseA + "/api/v1/system/tables/Datasheets/rows").body();
+            String sysSheetsBody = sendGet(http, baseA + "/datasheets/default/api/v1/system/tables/Datasheets/rows").body();
             assertTrue(sysSheetsBody.contains("\"fileCount\":2"), sysSheetsBody);
 
             // Rename file:sheet-prices -> file:workbook-prices, verify reference updates & 410 Gone
             HttpResponse<String> renRes = sendJson(http, "POST",
-                    baseA + "/api/v1/files/sheet-prices/rename",
+                    baseA + "/datasheets/default/api/v1/files/sheet-prices/rename",
                     Map.of("newId", "workbook-prices"));
             assertEquals(200, renRes.statusCode(), renRes.body());
             assertTrue(JsonSupport.MAPPER.readTree(renRes.body()).path("updatedReferences").path("total").asInt() >= 3);
-            assertEquals(410, sendGet(http, baseA + "/api/v1/files/sheet-prices/tables").statusCode());
+            assertEquals(410, sendGet(http, baseA + "/datasheets/default/api/v1/files/sheet-prices/tables").statusCode());
 
             // MCP resources/list and resources/read for file:workbook-prices
             JsonNode resList = callMcpMethod(http, baseA, "resources/list", Map.of());
-            assertTrue(resList.toString().contains("ds://file-cell-a/file:workbook-prices/Prices/rows"));
+            assertTrue(resList.toString().contains("ds://file-cell-a/datasheets/default/file:workbook-prices/Prices/rows"));
             JsonNode resRead = callMcpMethod(http, baseA, "resources/read",
-                    Map.of("uri", "ds://file-cell-a/file:workbook-prices/Prices/rows"));
+                    Map.of("uri", "ds://file-cell-a/datasheets/default/file:workbook-prices/Prices/rows"));
             assertTrue(resRead.toString().contains("SKU-1001"));
 
             // MCP add_column on update-able file:csv-notes (no type required)
@@ -622,8 +622,7 @@ class FileDatasourceIntegrationTest {
             HttpResponse<String> cloneRes = sendJson(http, "POST", baseA + "/api/v1/datasheets", Map.of(
                     "id", "cloned-ws",
                     "name", "Cloned With Files",
-                    "cloneActive", true,
-                    "activate", true));
+                    "cloneFromId", "default"));
             assertEquals(201, cloneRes.statusCode(), cloneRes.body());
             assertTrue(Files.isRegularFile(cellADir.resolve("datasheets/cloned-ws/files/prices.xlsx")));
             assertTrue(Files.isRegularFile(cellADir.resolve("datasheets/cloned-ws/files/notes.csv")));
@@ -634,7 +633,7 @@ class FileDatasourceIntegrationTest {
              HttpClient http = HttpClient.newHttpClient()) {
             restarted.start();
             String baseUrl = "http://127.0.0.1:" + restarted.getActualPort();
-            String infoBody = sendGet(http, baseUrl + "/api/v1/cell/info").body();
+            String infoBody = sendGet(http, baseUrl + "/datasheets/default/api/v1/info").body();
             assertTrue(infoBody.contains("file:workbook-prices"), infoBody);
             assertTrue(infoBody.contains("file:csv-notes"), infoBody);
         }
@@ -659,11 +658,11 @@ class FileDatasourceIntegrationTest {
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
 
             // Directory browse & probe include .txt
-            HttpResponse<String> browseRes = sendGet(http, baseUrl + "/api/v1/files/browse?dir=" + java.net.URLEncoder.encode(dataFiles.toString(), StandardCharsets.UTF_8));
+            HttpResponse<String> browseRes = sendGet(http, baseUrl + "/datasheets/default/api/v1/files/browse?dir=" + java.net.URLEncoder.encode(dataFiles.toString(), StandardCharsets.UTF_8));
             assertEquals(200, browseRes.statusCode(), browseRes.body());
             assertTrue(browseRes.body().contains("server-log.txt"), browseRes.body());
 
-            HttpResponse<String> probeRes = sendJson(http, "POST", baseUrl + "/api/v1/files/probe", Map.of(
+            HttpResponse<String> probeRes = sendJson(http, "POST", baseUrl + "/datasheets/default/api/v1/files/probe", Map.of(
                     "filePath", roTxtPath.toString()));
             assertEquals(200, probeRes.statusCode(), probeRes.body());
             JsonNode probeJson = JsonSupport.MAPPER.readTree(probeRes.body());
@@ -671,7 +670,7 @@ class FileDatasourceIntegrationTest {
             assertEquals(0, probeJson.path("sheets").size());
 
             // 1. Register read-only .txt file
-            HttpResponse<String> regRo = sendJson(http, "POST", baseUrl + "/api/v1/files", Map.of(
+            HttpResponse<String> regRo = sendJson(http, "POST", baseUrl + "/datasheets/default/api/v1/files", Map.of(
                     "id", "log-ro",
                     "filePath", roTxtPath.toString(),
                     "readOnly", true));
@@ -681,7 +680,7 @@ class FileDatasourceIntegrationTest {
             assertEquals(List.of("server-log"), JsonSupport.MAPPER.convertValue(roJson.path("tables"), List.class));
 
             TableMetadata roSchema = JsonSupport.MAPPER.readValue(
-                    sendGet(http, baseUrl + "/api/v1/files/log-ro/tables/server-log/schema").body(),
+                    sendGet(http, baseUrl + "/datasheets/default/api/v1/files/log-ro/tables/server-log/schema").body(),
                     TableMetadata.class);
             assertEquals("TXT_FILE", roSchema.tableType());
             assertFalse(roSchema.canAddColumns());
@@ -693,7 +692,7 @@ class FileDatasourceIntegrationTest {
             assertFalse(roCol.editable());
 
             QueryResult roRows = JsonSupport.MAPPER.readValue(
-                    sendGet(http, baseUrl + "/api/v1/files/log-ro/tables/server-log/rows?includeTotal=true").body(),
+                    sendGet(http, baseUrl + "/datasheets/default/api/v1/files/log-ro/tables/server-log/rows?includeTotal=true").body(),
                     QueryResult.class);
             assertEquals(4L, roRows.getPageInfo().totalCount());
             assertEquals(List.of("line"), roRows.getColumns());
@@ -703,18 +702,18 @@ class FileDatasourceIntegrationTest {
             assertEquals("omega line", roRows.getRows().get(3).get("line"));
 
             // Read-only .txt rejects mutations (both row and raw text)
-            assertEquals(403, sendJson(http, "POST", baseUrl + "/api/v1/files/log-ro/tables/server-log/rows",
+            assertEquals(403, sendJson(http, "POST", baseUrl + "/datasheets/default/api/v1/files/log-ro/tables/server-log/rows",
                     Map.of("line", "blocked")).statusCode());
-            assertEquals(403, sendJson(http, "PUT", baseUrl + "/api/v1/files/log-ro/text",
+            assertEquals(403, sendJson(http, "PUT", baseUrl + "/datasheets/default/api/v1/files/log-ro/text",
                     Map.of("content", "blocked")).statusCode());
-            HttpResponse<String> roTextRes = sendGet(http, baseUrl + "/api/v1/files/log-ro/text");
+            HttpResponse<String> roTextRes = sendGet(http, baseUrl + "/datasheets/default/api/v1/files/log-ro/text");
             assertEquals(200, roTextRes.statusCode(), roTextRes.body());
             JsonNode roTextJson = JsonSupport.MAPPER.readTree(roTextRes.body());
             assertEquals("alpha line\n\n42\nomega line\n", roTextJson.path("content").asText());
             assertTrue(roTextJson.path("readOnly").asBoolean());
 
             // 2. Register update-able .txt file
-            HttpResponse<String> regRw = sendJson(http, "POST", baseUrl + "/api/v1/files", Map.of(
+            HttpResponse<String> regRw = sendJson(http, "POST", baseUrl + "/datasheets/default/api/v1/files", Map.of(
                     "id", "todo-rw",
                     "filePath", rwTxtPath.toString(),
                     "readOnly", false));
@@ -722,7 +721,7 @@ class FileDatasourceIntegrationTest {
             assertEquals("ROWS", JsonSupport.MAPPER.readTree(regRw.body()).path("txtMode").asText());
 
             TableMetadata rwSchema = JsonSupport.MAPPER.readValue(
-                    sendGet(http, baseUrl + "/api/v1/files/todo-rw/tables/todo-lines/schema").body(),
+                    sendGet(http, baseUrl + "/datasheets/default/api/v1/files/todo-rw/tables/todo-lines/schema").body(),
                     TableMetadata.class);
             assertEquals(1, rwSchema.columns().size());
             assertEquals("line", rwSchema.columns().getFirst().name());
@@ -731,35 +730,35 @@ class FileDatasourceIntegrationTest {
             assertFalse(rwSchema.canAddColumns());
 
             // Adding a column to .txt is rejected
-            assertEquals(400, sendJson(http, "POST", baseUrl + "/api/v1/files/todo-rw/tables/todo-lines/columns",
+            assertEquals(400, sendJson(http, "POST", baseUrl + "/datasheets/default/api/v1/files/todo-rw/tables/todo-lines/columns",
                     Map.of("name", "extra")).statusCode());
 
             // Insert, update, delete rows
-            HttpResponse<String> insRes = sendJson(http, "POST", baseUrl + "/api/v1/files/todo-rw/tables/todo-lines/rows",
+            HttpResponse<String> insRes = sendJson(http, "POST", baseUrl + "/datasheets/default/api/v1/files/todo-rw/tables/todo-lines/rows",
                     Map.of("line", "Ship release"));
             assertEquals(201, insRes.statusCode(), insRes.body());
 
-            HttpResponse<String> updRes = sendJson(http, "PATCH", baseUrl + "/api/v1/files/todo-rw/tables/todo-lines/rows/2",
+            HttpResponse<String> updRes = sendJson(http, "PATCH", baseUrl + "/datasheets/default/api/v1/files/todo-rw/tables/todo-lines/rows/2",
                     Map.of("line", "Write thorough tests"));
             assertEquals(200, updRes.statusCode(), updRes.body());
 
-            HttpResponse<String> delRes = sendDelete(http, baseUrl + "/api/v1/files/todo-rw/tables/todo-lines/rows/1");
+            HttpResponse<String> delRes = sendDelete(http, baseUrl + "/datasheets/default/api/v1/files/todo-rw/tables/todo-lines/rows/1");
             assertEquals(200, delRes.statusCode(), delRes.body());
 
             // Newline in 'line' value is rejected
-            assertEquals(400, sendJson(http, "POST", baseUrl + "/api/v1/files/todo-rw/tables/todo-lines/rows",
+            assertEquals(400, sendJson(http, "POST", baseUrl + "/datasheets/default/api/v1/files/todo-rw/tables/todo-lines/rows",
                     Map.of("line", "one\ntwo")).statusCode());
 
             List<String> diskLines = Files.readAllLines(rwTxtPath, StandardCharsets.UTF_8);
             assertEquals(List.of("Write thorough tests", "Ship release"), diskLines);
 
             // Switch txtMode to TEXT and edit raw text via /api/v1/files/:id/text
-            HttpResponse<String> patchModeRes = sendJson(http, "PATCH", baseUrl + "/api/v1/files/todo-rw",
+            HttpResponse<String> patchModeRes = sendJson(http, "PATCH", baseUrl + "/datasheets/default/api/v1/files/todo-rw",
                     Map.of("txtMode", "TEXT"));
             assertEquals(200, patchModeRes.statusCode(), patchModeRes.body());
             assertEquals("TEXT", JsonSupport.MAPPER.readTree(patchModeRes.body()).path("txtMode").asText());
 
-            HttpResponse<String> putTextRes = sendJson(http, "PUT", baseUrl + "/api/v1/files/todo-rw/text",
+            HttpResponse<String> putTextRes = sendJson(http, "PUT", baseUrl + "/datasheets/default/api/v1/files/todo-rw/text",
                     Map.of("content", "Edited line A\nEdited line B\nEdited line C\n"));
             assertEquals(200, putTextRes.statusCode(), putTextRes.body());
             assertEquals(3, JsonSupport.MAPPER.readTree(putTextRes.body()).path("lineCount").asInt());
@@ -767,19 +766,19 @@ class FileDatasourceIntegrationTest {
                     Files.readAllLines(rwTxtPath, StandardCharsets.UTF_8));
 
             // 3. Create-if-missing empty .txt file still exposes single 'line' STRING attribute
-            HttpResponse<String> createEmpty = sendJson(http, "POST", baseUrl + "/api/v1/files", Map.of(
+            HttpResponse<String> createEmpty = sendJson(http, "POST", baseUrl + "/datasheets/default/api/v1/files", Map.of(
                     "id", "scratch-txt",
                     "filePath", "files/scratch.txt",
                     "createIfMissing", true));
             assertEquals(201, createEmpty.statusCode(), createEmpty.body());
             TableMetadata emptySchema = JsonSupport.MAPPER.readValue(
-                    sendGet(http, baseUrl + "/api/v1/files/scratch-txt/tables/scratch/schema").body(),
+                    sendGet(http, baseUrl + "/datasheets/default/api/v1/files/scratch-txt/tables/scratch/schema").body(),
                     TableMetadata.class);
             assertEquals(1, emptySchema.columns().size());
             assertEquals("line", emptySchema.columns().getFirst().name());
             assertEquals(DatasheetType.STRING, emptySchema.columns().getFirst().datasheetType());
 
-            HttpResponse<String> insEmpty = sendJson(http, "POST", baseUrl + "/api/v1/files/scratch-txt/tables/scratch/rows",
+            HttpResponse<String> insEmpty = sendJson(http, "POST", baseUrl + "/datasheets/default/api/v1/files/scratch-txt/tables/scratch/rows",
                     Map.of("line", "First line"));
             assertEquals(201, insEmpty.statusCode(), insEmpty.body());
             assertEquals(List.of("First line"), Files.readAllLines(cellDir.resolve("datasheets/default/files/scratch.txt")));
@@ -855,7 +854,7 @@ class FileDatasourceIntegrationTest {
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
 
             // Register multi-tab workbook with per-tab offsets
-            HttpResponse<String> regMulti = sendJson(http, "POST", baseUrl + "/api/v1/files", Map.of(
+            HttpResponse<String> regMulti = sendJson(http, "POST", baseUrl + "/datasheets/default/api/v1/files", Map.of(
                     "id", "report-wb",
                     "filePath", multiXlsx.toString(),
                     "readOnly", false,
@@ -871,7 +870,7 @@ class FileDatasourceIntegrationTest {
 
             // Verify Quarterly reads only B4:C6
             QueryResult qRows = JsonSupport.MAPPER.readValue(
-                    sendGet(http, baseUrl + "/api/v1/files/report-wb/tables/Quarterly/rows").body(),
+                    sendGet(http, baseUrl + "/datasheets/default/api/v1/files/report-wb/tables/Quarterly/rows").body(),
                     QueryResult.class);
             assertEquals(List.of("dept", "revenue"), qRows.getColumns());
             assertEquals(2, qRows.rowCount());
@@ -881,7 +880,7 @@ class FileDatasourceIntegrationTest {
 
             // Verify Targets reads only C2:D3
             QueryResult tRows = JsonSupport.MAPPER.readValue(
-                    sendGet(http, baseUrl + "/api/v1/files/report-wb/tables/Targets/rows").body(),
+                    sendGet(http, baseUrl + "/datasheets/default/api/v1/files/report-wb/tables/Targets/rows").body(),
                     QueryResult.class);
             assertEquals(List.of("year", "goal"), tRows.getColumns());
             assertEquals(1, tRows.rowCount());
@@ -890,19 +889,19 @@ class FileDatasourceIntegrationTest {
 
             // Insert, update, add column, and delete on Quarterly; confirm headings & left legend survive intact
             assertEquals(201, sendJson(http, "POST",
-                    baseUrl + "/api/v1/files/report-wb/tables/Quarterly/rows",
+                    baseUrl + "/datasheets/default/api/v1/files/report-wb/tables/Quarterly/rows",
                     Map.of("dept", "APAC", "revenue", 800)).statusCode());
             assertEquals(200, sendJson(http, "PATCH",
-                    baseUrl + "/api/v1/files/report-wb/tables/Quarterly/rows/1",
+                    baseUrl + "/datasheets/default/api/v1/files/report-wb/tables/Quarterly/rows/1",
                     Map.of("revenue", 1350)).statusCode());
             assertEquals(201, sendJson(http, "POST",
-                    baseUrl + "/api/v1/files/report-wb/tables/Quarterly/columns",
+                    baseUrl + "/datasheets/default/api/v1/files/report-wb/tables/Quarterly/columns",
                     Map.of("name", "status", "defaultValue", "active")).statusCode());
             assertEquals(200, sendDelete(http,
-                    baseUrl + "/api/v1/files/report-wb/tables/Quarterly/rows/2").statusCode());
+                    baseUrl + "/datasheets/default/api/v1/files/report-wb/tables/Quarterly/rows/2").statusCode());
 
             QueryResult qAfter = JsonSupport.MAPPER.readValue(
-                    sendGet(http, baseUrl + "/api/v1/files/report-wb/tables/Quarterly/rows").body(),
+                    sendGet(http, baseUrl + "/datasheets/default/api/v1/files/report-wb/tables/Quarterly/rows").body(),
                     QueryResult.class);
             assertEquals(List.of("dept", "revenue", "status"), qAfter.getColumns());
             assertEquals(2, qAfter.rowCount());
@@ -924,7 +923,7 @@ class FileDatasourceIntegrationTest {
             }
 
             // Register splitSheets with per-tab offsets and verify each split datasource gets its tab's startRow/startColumn
-            HttpResponse<String> regSplit = sendJson(http, "POST", baseUrl + "/api/v1/files", Map.of(
+            HttpResponse<String> regSplit = sendJson(http, "POST", baseUrl + "/datasheets/default/api/v1/files", Map.of(
                     "id", "split-rep",
                     "filePath", multiXlsx.toString(),
                     "splitSheets", true,
@@ -933,7 +932,7 @@ class FileDatasourceIntegrationTest {
                             "Targets", Map.of("startRow", 2, "startColumn", 3))));
             assertEquals(201, regSplit.statusCode(), regSplit.body());
             QueryResult splitTargets = JsonSupport.MAPPER.readValue(
-                    sendGet(http, baseUrl + "/api/v1/files/split-rep-Targets/tables/Targets/rows").body(),
+                    sendGet(http, baseUrl + "/datasheets/default/api/v1/files/split-rep-Targets/tables/Targets/rows").body(),
                     QueryResult.class);
             assertEquals(List.of("year", "goal"), splitTargets.getColumns());
             assertEquals(5000L, ((Number) splitTargets.getRows().getFirst().get("goal")).longValue());
@@ -946,7 +945,7 @@ class FileDatasourceIntegrationTest {
                     "startColumn", "B"));
             assertFalse(mcpReg.path("isError").asBoolean(false), mcpReg.toString());
             QueryResult ledgerRows = JsonSupport.MAPPER.readValue(
-                    sendGet(http, baseUrl + "/api/v1/files/legacy-off/tables/Ledger/rows").body(),
+                    sendGet(http, baseUrl + "/datasheets/default/api/v1/files/legacy-off/tables/Ledger/rows").body(),
                     QueryResult.class);
             assertEquals(List.of("acct", "balance"), ledgerRows.getColumns());
             assertEquals("Cash", ledgerRows.getRows().getFirst().get("acct"));
@@ -961,13 +960,13 @@ class FileDatasourceIntegrationTest {
             String baseUrl = "http://127.0.0.1:" + restarted.getActualPort();
 
             QueryResult tRows = JsonSupport.MAPPER.readValue(
-                    sendGet(http, baseUrl + "/api/v1/files/report-wb/tables/Targets/rows").body(),
+                    sendGet(http, baseUrl + "/datasheets/default/api/v1/files/report-wb/tables/Targets/rows").body(),
                     QueryResult.class);
             assertEquals(List.of("year", "goal"), tRows.getColumns());
             assertEquals(5000L, ((Number) tRows.getRows().getFirst().get("goal")).longValue());
 
             QueryResult ledgerRows = JsonSupport.MAPPER.readValue(
-                    sendGet(http, baseUrl + "/api/v1/files/legacy-off/tables/Ledger/rows").body(),
+                    sendGet(http, baseUrl + "/datasheets/default/api/v1/files/legacy-off/tables/Ledger/rows").body(),
                     QueryResult.class);
             assertEquals(List.of("acct", "balance"), ledgerRows.getColumns());
         }
@@ -1011,7 +1010,7 @@ class FileDatasourceIntegrationTest {
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
 
             // 1. hasHeader = true: headers come from startRow (row 3 on Alpha, row 4 on Beta), NOT row 1
-            HttpResponse<String> reg = sendJson(http, "POST", baseUrl + "/api/v1/files", Map.of(
+            HttpResponse<String> reg = sendJson(http, "POST", baseUrl + "/datasheets/default/api/v1/files", Map.of(
                     "id", "multi-hdr",
                     "filePath", xlsxPath.toString(),
                     "hasHeader", true,
@@ -1021,26 +1020,26 @@ class FileDatasourceIntegrationTest {
             assertEquals(201, reg.statusCode(), reg.body());
 
             QueryResult alphaRows = JsonSupport.MAPPER.readValue(
-                    sendGet(http, baseUrl + "/api/v1/files/multi-hdr/tables/Alpha/rows").body(),
+                    sendGet(http, baseUrl + "/datasheets/default/api/v1/files/multi-hdr/tables/Alpha/rows").body(),
                     QueryResult.class);
             assertEquals(List.of("sku", "price"), alphaRows.getColumns());
             assertEquals(1, alphaRows.rowCount());
             assertEquals("A-1", alphaRows.getRows().getFirst().get("sku"));
 
             QueryResult betaRows = JsonSupport.MAPPER.readValue(
-                    sendGet(http, baseUrl + "/api/v1/files/multi-hdr/tables/Beta/rows").body(),
+                    sendGet(http, baseUrl + "/datasheets/default/api/v1/files/multi-hdr/tables/Beta/rows").body(),
                     QueryResult.class);
             assertEquals(List.of("region", "units"), betaRows.getColumns());
             assertEquals(1, betaRows.rowCount());
             assertEquals("West", betaRows.getRows().getFirst().get("region"));
 
             // 2. hasHeader = false: synthetic col_1/col_2 headers, and data starts at startRow (NOT row 1)
-            HttpResponse<String> patchNoHdr = sendJson(http, "PATCH", baseUrl + "/api/v1/files/multi-hdr",
+            HttpResponse<String> patchNoHdr = sendJson(http, "PATCH", baseUrl + "/datasheets/default/api/v1/files/multi-hdr",
                     Map.of("hasHeader", false));
             assertEquals(200, patchNoHdr.statusCode(), patchNoHdr.body());
 
             QueryResult alphaNoHdr = JsonSupport.MAPPER.readValue(
-                    sendGet(http, baseUrl + "/api/v1/files/multi-hdr/tables/Alpha/rows").body(),
+                    sendGet(http, baseUrl + "/datasheets/default/api/v1/files/multi-hdr/tables/Alpha/rows").body(),
                     QueryResult.class);
             assertEquals(List.of("col_1", "col_2"), alphaNoHdr.getColumns());
             assertEquals(2, alphaNoHdr.rowCount());
@@ -1048,7 +1047,7 @@ class FileDatasourceIntegrationTest {
             assertEquals("A-1", alphaNoHdr.getRows().get(1).get("col_1"));
 
             QueryResult betaNoHdr = JsonSupport.MAPPER.readValue(
-                    sendGet(http, baseUrl + "/api/v1/files/multi-hdr/tables/Beta/rows").body(),
+                    sendGet(http, baseUrl + "/datasheets/default/api/v1/files/multi-hdr/tables/Beta/rows").body(),
                     QueryResult.class);
             assertEquals(List.of("col_1", "col_2"), betaNoHdr.getColumns());
             assertEquals(2, betaNoHdr.rowCount());
@@ -1056,7 +1055,7 @@ class FileDatasourceIntegrationTest {
             assertEquals("West", betaNoHdr.getRows().get(1).get("col_1"));
 
             // 3. Mixed per-tab hasHeader: Alpha has headers (true), Beta does NOT (false)
-            HttpResponse<String> patchMixed = sendJson(http, "PATCH", baseUrl + "/api/v1/files/multi-hdr", Map.of(
+            HttpResponse<String> patchMixed = sendJson(http, "PATCH", baseUrl + "/datasheets/default/api/v1/files/multi-hdr", Map.of(
                     "hasHeader", true,
                     "sheetOffsets", Map.of(
                             "Alpha", Map.of("startRow", 3, "hasHeader", true),
@@ -1064,32 +1063,32 @@ class FileDatasourceIntegrationTest {
             assertEquals(200, patchMixed.statusCode(), patchMixed.body());
 
             TableMetadata alphaMixedSchema = JsonSupport.MAPPER.readValue(
-                    sendGet(http, baseUrl + "/api/v1/files/multi-hdr/tables/Alpha/schema").body(),
+                    sendGet(http, baseUrl + "/datasheets/default/api/v1/files/multi-hdr/tables/Alpha/schema").body(),
                     TableMetadata.class);
             assertTrue(alphaMixedSchema.canAddColumns());
             QueryResult alphaMixedRows = JsonSupport.MAPPER.readValue(
-                    sendGet(http, baseUrl + "/api/v1/files/multi-hdr/tables/Alpha/rows").body(),
+                    sendGet(http, baseUrl + "/datasheets/default/api/v1/files/multi-hdr/tables/Alpha/rows").body(),
                     QueryResult.class);
             assertEquals(List.of("sku", "price"), alphaMixedRows.getColumns());
             assertEquals(1, alphaMixedRows.rowCount());
             assertEquals("A-1", alphaMixedRows.getRows().getFirst().get("sku"));
 
             TableMetadata betaMixedSchema = JsonSupport.MAPPER.readValue(
-                    sendGet(http, baseUrl + "/api/v1/files/multi-hdr/tables/Beta/schema").body(),
+                    sendGet(http, baseUrl + "/datasheets/default/api/v1/files/multi-hdr/tables/Beta/schema").body(),
                     TableMetadata.class);
             assertFalse(betaMixedSchema.canAddColumns());
             assertEquals(400, sendJson(http, "POST",
-                    baseUrl + "/api/v1/files/multi-hdr/tables/Beta/columns",
+                    baseUrl + "/datasheets/default/api/v1/files/multi-hdr/tables/Beta/columns",
                     Map.of("name", "blocked_col")).statusCode());
             QueryResult betaMixedRows = JsonSupport.MAPPER.readValue(
-                    sendGet(http, baseUrl + "/api/v1/files/multi-hdr/tables/Beta/rows").body(),
+                    sendGet(http, baseUrl + "/datasheets/default/api/v1/files/multi-hdr/tables/Beta/rows").body(),
                     QueryResult.class);
             assertEquals(List.of("col_1", "col_2"), betaMixedRows.getColumns());
             assertEquals(1, betaMixedRows.rowCount());
             assertEquals("West", betaMixedRows.getRows().getFirst().get("col_1"));
 
             // 4. Split-sheets inherits per-tab hasHeader onto each split datasource
-            HttpResponse<String> regSplitMixed = sendJson(http, "POST", baseUrl + "/api/v1/files", Map.of(
+            HttpResponse<String> regSplitMixed = sendJson(http, "POST", baseUrl + "/datasheets/default/api/v1/files", Map.of(
                     "id", "split-hdr",
                     "filePath", xlsxPath.toString(),
                     "splitSheets", true,
@@ -1098,11 +1097,11 @@ class FileDatasourceIntegrationTest {
                             "Beta", Map.of("startRow", 5, "hasHeader", false))));
             assertEquals(201, regSplitMixed.statusCode(), regSplitMixed.body());
             QueryResult splitAlpha = JsonSupport.MAPPER.readValue(
-                    sendGet(http, baseUrl + "/api/v1/files/split-hdr-Alpha/tables/Alpha/rows").body(),
+                    sendGet(http, baseUrl + "/datasheets/default/api/v1/files/split-hdr-Alpha/tables/Alpha/rows").body(),
                     QueryResult.class);
             assertEquals(List.of("sku", "price"), splitAlpha.getColumns());
             QueryResult splitBeta = JsonSupport.MAPPER.readValue(
-                    sendGet(http, baseUrl + "/api/v1/files/split-hdr-Beta/tables/Beta/rows").body(),
+                    sendGet(http, baseUrl + "/datasheets/default/api/v1/files/split-hdr-Beta/tables/Beta/rows").body(),
                     QueryResult.class);
             assertEquals(List.of("col_1", "col_2"), splitBeta.getColumns());
             assertEquals("West", splitBeta.getRows().getFirst().get("col_1"));
@@ -1142,7 +1141,7 @@ class FileDatasourceIntegrationTest {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
 
-            HttpResponse<String> reg = sendJson(http, "POST", baseUrl + "/api/v1/files", Map.of(
+            HttpResponse<String> reg = sendJson(http, "POST", baseUrl + "/datasheets/default/api/v1/files", Map.of(
                     "id", "sample_test_workbook",
                     "filePath", xlsxPath.toString()));
             assertEquals(201, reg.statusCode(), reg.body());
@@ -1153,7 +1152,7 @@ class FileDatasourceIntegrationTest {
                     "tableName", "Sales_Transactions"));
 
             // 1. Preview Query on virtual CROSS_SOURCE_SQL view with spaces/quotes in column names
-            HttpResponse<String> previewResp = sendJson(http, "POST", baseUrl + "/api/v1/views/preview", Map.of(
+            HttpResponse<String> previewResp = sendJson(http, "POST", baseUrl + "/datasheets/default/api/v1/views/preview", Map.of(
                     "id", "Blat",
                     "kind", "CROSS_SOURCE_SQL",
                     "inputs", inputs,
@@ -1168,7 +1167,7 @@ class FileDatasourceIntegrationTest {
             assertEquals("Col \"Quote\"", previewJson.path("columns").get(3).asText());
 
             // 2. Create virtual view, inspect schema, list/sort/filter rows, and recompute/refresh
-            HttpResponse<String> createVirtual = sendJson(http, "POST", baseUrl + "/api/v1/views", Map.of(
+            HttpResponse<String> createVirtual = sendJson(http, "POST", baseUrl + "/datasheets/default/api/v1/views", Map.of(
                     "id", "Blat",
                     "kind", "CROSS_SOURCE_SQL",
                     "inputs", inputs,
@@ -1178,22 +1177,22 @@ class FileDatasourceIntegrationTest {
             assertEquals(201, createVirtual.statusCode(), createVirtual.body());
 
             TableMetadata virtualSchema = JsonSupport.MAPPER.readValue(
-                    sendGet(http, baseUrl + "/api/v1/views/Blat/schema").body(),
+                    sendGet(http, baseUrl + "/datasheets/default/api/v1/views/Blat/schema").body(),
                     TableMetadata.class);
             assertEquals(4, virtualSchema.columns().size());
             assertEquals("Transaction ID", virtualSchema.columns().getFirst().name());
 
-            HttpResponse<String> refreshVirtual = sendJson(http, "POST", baseUrl + "/api/v1/views/Blat/refresh", Map.of());
+            HttpResponse<String> refreshVirtual = sendJson(http, "POST", baseUrl + "/datasheets/default/api/v1/views/Blat/refresh", Map.of());
             assertEquals(200, refreshVirtual.statusCode(), refreshVirtual.body());
 
             QueryResult virtualSorted = JsonSupport.MAPPER.readValue(
-                    sendGet(http, baseUrl + "/api/v1/views/Blat/rows?sortBy=Order%20Count&sortDir=DESC").body(),
+                    sendGet(http, baseUrl + "/datasheets/default/api/v1/views/Blat/rows?sortBy=Order%20Count&sortDir=DESC").body(),
                     QueryResult.class);
             assertEquals(2, virtualSorted.rowCount());
             assertEquals("TX-101", virtualSorted.getRows().getFirst().get("Transaction ID"));
 
             // 3. Create materialized & editable view with explicit PK column containing a space
-            HttpResponse<String> createMat = sendJson(http, "POST", baseUrl + "/api/v1/views", Map.of(
+            HttpResponse<String> createMat = sendJson(http, "POST", baseUrl + "/datasheets/default/api/v1/views", Map.of(
                     "id", "Blat_Mat",
                     "kind", "CROSS_SOURCE_SQL",
                     "inputs", inputs,
@@ -1205,36 +1204,36 @@ class FileDatasourceIntegrationTest {
             assertEquals(201, createMat.statusCode(), createMat.body());
 
             TableMetadata matSchema = JsonSupport.MAPPER.readValue(
-                    sendGet(http, baseUrl + "/api/v1/views/Blat_Mat/schema").body(),
+                    sendGet(http, baseUrl + "/datasheets/default/api/v1/views/Blat_Mat/schema").body(),
                     TableMetadata.class);
             assertEquals(List.of("Transaction ID"), matSchema.primaryKeyColumns());
 
             // List, sort, filter, and refresh materialized view via JdbcDataService
             QueryResult matRows = JsonSupport.MAPPER.readValue(
-                    sendGet(http, baseUrl + "/api/v1/views/Blat_Mat/rows?sortBy=Order%20Count&sortDir=DESC&filter=9&filterColumn=Order%20Count").body(),
+                    sendGet(http, baseUrl + "/datasheets/default/api/v1/views/Blat_Mat/rows?sortBy=Order%20Count&sortDir=DESC&filter=9&filterColumn=Order%20Count").body(),
                     QueryResult.class);
             assertEquals(1, matRows.rowCount());
             assertEquals("TX-101", matRows.getRows().getFirst().get("Transaction ID"));
 
             // Insert, update, and delete on materialized editable view with spaced PK & columns
-            HttpResponse<String> insResp = sendJson(http, "POST", baseUrl + "/api/v1/views/Blat_Mat/rows", Map.of(
+            HttpResponse<String> insResp = sendJson(http, "POST", baseUrl + "/datasheets/default/api/v1/views/Blat_Mat/rows", Map.of(
                     "Transaction ID", "TX-102",
                     "Order Count", 15,
                     "Unit Price ($)", 3.5));
             assertEquals(201, insResp.statusCode(), insResp.body());
 
-            HttpResponse<String> updResp = sendJson(http, "PATCH", baseUrl + "/api/v1/views/Blat_Mat/rows/TX-102", Map.of(
+            HttpResponse<String> updResp = sendJson(http, "PATCH", baseUrl + "/datasheets/default/api/v1/views/Blat_Mat/rows/TX-102", Map.of(
                     "Order Count", 18));
             assertEquals(200, updResp.statusCode(), updResp.body());
 
-            HttpResponse<String> delResp = sendDelete(http, baseUrl + "/api/v1/views/Blat_Mat/rows/TX-102");
+            HttpResponse<String> delResp = sendDelete(http, baseUrl + "/datasheets/default/api/v1/views/Blat_Mat/rows/TX-102");
             assertEquals(200, delResp.statusCode(), delResp.body());
 
-            HttpResponse<String> refreshMat = sendJson(http, "POST", baseUrl + "/api/v1/views/Blat_Mat/refresh", Map.of());
+            HttpResponse<String> refreshMat = sendJson(http, "POST", baseUrl + "/datasheets/default/api/v1/views/Blat_Mat/refresh", Map.of());
             assertEquals(200, refreshMat.statusCode(), refreshMat.body());
 
             // 4. Query across views using /api/v1/views/query
-            HttpResponse<String> queryViewsResp = sendJson(http, "POST", baseUrl + "/api/v1/views/query", Map.of(
+            HttpResponse<String> queryViewsResp = sendJson(http, "POST", baseUrl + "/datasheets/default/api/v1/views/query", Map.of(
                     "sql", "SELECT \"Transaction ID\", \"Order Count\" FROM \"Blat\" WHERE \"Order Count\" > 5"));
             assertEquals(200, queryViewsResp.statusCode(), queryViewsResp.body());
             QueryResult queryResult = JsonSupport.MAPPER.readValue(queryViewsResp.body(), QueryResult.class);

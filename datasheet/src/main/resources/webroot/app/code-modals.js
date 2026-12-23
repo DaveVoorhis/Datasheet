@@ -4,7 +4,7 @@ import { readStorage, writeStorage } from "./storage.js";
 import { els } from "./dom.js";
 import { state } from "./state.js";
 import { formatApiErrorMessage, getActiveDatasourceId, isTextCellModalOpen, showBanner } from "./utils.js";
-import { apiJson } from "./api.js";
+import { apiJson, dsUrl } from "./api.js";
 import { getProcessedRows, isEditableView, updateGridStats } from "./grid-model.js";
 import { applyStringValueToCellInput, closeLookupDropdown } from "./grid-lookups.js";
 import { syncTrailingBlankRowDom, updateCommitButton } from "./grid-mutations.js";
@@ -261,7 +261,7 @@ export async function openOpenApiModal() {
         return;
     }
     await openCodeBufferInWorkbench({
-        title: "OpenAPI 3.1.0 Specification (/api/v1/endpoints/openapi.json)",
+        title: `OpenAPI 3.1.0 Specification (${dsUrl("/api/v1/endpoints/openapi.json")})`,
         content: JSON.stringify(res.data, null, 2),
         language: "json",
         readOnly: true

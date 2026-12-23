@@ -1454,6 +1454,12 @@ def make_handler(state: WorkerState):
                         continue
                     loaded.update(_discover_plugins_from_file(p, f"artifact_{safe_key}"))
                 state.artifact_plugins[artifact_key] = loaded
+                py_rev_idx = artifact_key.find(":python:r")
+                if artifact_key.startswith("workspace:") and py_rev_idx > len("workspace:"):
+                    prefix = artifact_key[: py_rev_idx + len(":python:r")]
+                    for existing_key in list(state.artifact_plugins.keys()):
+                        if existing_key != artifact_key and existing_key.startswith(prefix):
+                            state.artifact_plugins.pop(existing_key, None)
                 self._send_json(
                     200,
                     {

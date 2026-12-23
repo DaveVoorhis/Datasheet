@@ -2,6 +2,7 @@ import { actions as appActions } from "./actions.js";
 import { controllers } from "./controllers.js";
 import { closeWorkspacePanel, els } from "./dom.js";
 import { isSimpleServerFilterExpr } from "./filter-utils.js";
+import { getCurrentDatasheetId } from "./api.js";
 import { recordLastDisplayedView } from "./last-view.js";
 import { state } from "./state.js";
 import {
@@ -494,7 +495,7 @@ export function resetViewGridState() {
 
 export function fullViewStateKey(view = state.activeView) {
     if (!view) return null;
-    const wsId = state.cellInfo?.activeDatasheet?.id || "default";
+    const wsId = getCurrentDatasheetId();
     return `${wsId}::${view.kind}:${view.id}:${view.table}`;
 }
 
@@ -657,9 +658,10 @@ export function updateActiveSubtitle() {
         els.gridSubtitle.appendChild(span);
     };
 
+    const dsPrefix = `ds://${state.cellInfo.cellId}/datasheets/${encodeURIComponent(getCurrentDatasheetId())}`;
     if (kind === "sql") {
         const exposed = findExposedForDatasource(id, table).find(r => r.enabled);
-        const directUri = `ds://${state.cellInfo.cellId}/${id}/${table}`;
+        const directUri = `${dsPrefix}/${id}/${table}`;
         els.gridSubtitle.appendChild(createSubtitleUriChip(exposed ? `${exposed.resourceUri}/${table}` : directUri));
         appendText(`· ${countText}`);
         const ds = (state.cellInfo?.datasources || []).find(d => d.id === id);
@@ -671,7 +673,7 @@ export function updateActiveSubtitle() {
         }
     } else if (kind === "derived") {
         const exposed = findExposedForDatasource("views", id).find(r => r.enabled);
-        const directUri = `ds://${state.cellInfo.cellId}/views/${id}`;
+        const directUri = `${dsPrefix}/views/${id}`;
         els.gridSubtitle.appendChild(createSubtitleUriChip(exposed ? `${exposed.resourceUri}/${id}` : directUri));
         appendText(`· ${countText}`);
         const modeBadge = document.createElement("span");
@@ -683,7 +685,7 @@ export function updateActiveSubtitle() {
         rwBadge.textContent = meta?.readOnly ? "Read-Only" : "Editable";
         els.gridSubtitle.appendChild(rwBadge);
     } else if (kind === "update") {
-        const directUri = `ds://${state.cellInfo.cellId}/updates/${id}`;
+        const directUri = `${dsPrefix}/updates/${id}`;
         els.gridSubtitle.appendChild(createSubtitleUriChip(directUri));
         const op = String(meta?.operation || "INSERT").toUpperCase();
         const opBadge = document.createElement("span");
@@ -693,11 +695,11 @@ export function updateActiveSubtitle() {
         appendText(`${meta?.sourceDatasourceId || ""}/${meta?.sourceTableName || ""} → ${meta?.targetDatasourceId || ""}/${meta?.targetTableName || ""}`);
     } else if (kind === "rest") {
         const exposed = findExposedForDatasource(`rest:${id}`, meta.name).find(r => r.enabled);
-        const directUri = `ds://${state.cellInfo.cellId}/rest:${id}/${meta.name}`;
+        const directUri = `${dsPrefix}/rest:${id}/${meta.name}`;
         els.gridSubtitle.appendChild(createSubtitleUriChip(exposed ? `${exposed.resourceUri}/${meta.name}` : directUri));
         appendText(`· ${countText} (${meta.updateMethod || "PATCH"})`);
     } else if (kind === "rest-ops") {
-        const directUri = `ds://${state.cellInfo.cellId}/rest:${id}/Operations`;
+        const directUri = `${dsPrefix}/rest:${id}/Operations`;
         els.gridSubtitle.appendChild(createSubtitleUriChip(directUri));
         appendText(`· ${meta?.baseUrl || ""} · ${state.rows.length} callable operation(s) (${meta?.authType || "NONE"})`);
     } else if (kind === "ds") {
@@ -713,7 +715,7 @@ export function updateActiveSubtitle() {
         }
     } else if (kind === "prog") {
         const exposed = findExposedForDatasource(`prog:${id}`, table).find(r => r.enabled);
-        const directUri = `ds://${state.cellInfo.cellId}/prog:${id}/${table}`;
+        const directUri = `${dsPrefix}/prog:${id}/${table}`;
         els.gridSubtitle.appendChild(createSubtitleUriChip(exposed ? `${exposed.resourceUri}/${table}` : directUri));
         appendText(`· ${meta?.pluginName || "Plugin"} (${meta?.runtime || "jvm-inprocess"}) · ${countText}`);
         const rwBadge = document.createElement("span");
@@ -722,7 +724,7 @@ export function updateActiveSubtitle() {
         els.gridSubtitle.appendChild(rwBadge);
     } else if (kind === "file") {
         const exposed = findExposedForDatasource(`file:${id}`, table).find(r => r.enabled);
-        const directUri = `ds://${state.cellInfo.cellId}/file:${id}/${table}`;
+        const directUri = `${dsPrefix}/file:${id}/${table}`;
         els.gridSubtitle.appendChild(createSubtitleUriChip(exposed ? `${exposed.resourceUri}/${table}` : directUri));
         const fileCountText = isTxtEditorActive()
             ? (() => {
@@ -737,12 +739,12 @@ export function updateActiveSubtitle() {
         els.gridSubtitle.appendChild(rwBadge);
     } else if (kind === "endpoints") {
         const exposed = findExposedForDatasource("cell:system", "Endpoints").find(r => r.enabled);
-        const directUri = `ds://${state.cellInfo.cellId}/cell:system/Endpoints`;
+        const directUri = `${dsPrefix}/cell:system/Endpoints`;
         els.gridSubtitle.appendChild(createSubtitleUriChip(exposed ? `${exposed.resourceUri}/Endpoints` : directUri));
         appendText(`· ${countText} (hosted REST routes)`);
     } else if (kind === "system") {
         const exposed = findExposedForDatasource("cell:system", table).find(r => r.enabled);
-        const directUri = `ds://${state.cellInfo.cellId}/cell:system/${table}`;
+        const directUri = `${dsPrefix}/cell:system/${table}`;
         els.gridSubtitle.appendChild(createSubtitleUriChip(exposed ? `${exposed.resourceUri}/${table}` : directUri));
         appendText(`· ${countText}`);
         if (meta?.readOnly) {
@@ -758,11 +760,11 @@ export function updateActiveSubtitle() {
         }
     } else if (kind === "git") {
         const exposed = findExposedForDatasource(`git:${id}`, table).find(r => r.enabled);
-        const directUri = `ds://${state.cellInfo.cellId}/git:${id}/${table}`;
+        const directUri = `${dsPrefix}/git:${id}/${table}`;
         els.gridSubtitle.appendChild(createSubtitleUriChip(exposed ? `${exposed.resourceUri}/${table}` : directUri));
         appendText(`· Git-as-a-Database · ${state.rows.length} rows`);
     } else if (kind === "form") {
-        const directUri = `ds://${state.cellInfo.cellId}/forms/${id}`;
+        const directUri = `${dsPrefix}/forms/${id}`;
         els.gridSubtitle.appendChild(createSubtitleUriChip(directUri));
         const rCount = (meta?.rows || []).length;
         const cCount = (meta?.columns || []).length;
@@ -801,7 +803,7 @@ export function updateActiveSubtitle() {
             els.gridSubtitle.appendChild(cbBadge);
         }
     } else if (kind === "form-ds") {
-        const directUri = `ds://${state.cellInfo.cellId}/${id}/${table}`;
+        const directUri = `${dsPrefix}/${id}/${table}`;
         els.gridSubtitle.appendChild(createSubtitleUriChip(directUri));
         appendText(`· Form Definition Datasource · ${countText}`);
         if (meta?.readOnly) {
@@ -811,7 +813,7 @@ export function updateActiveSubtitle() {
             els.gridSubtitle.appendChild(ro);
         }
     } else if (kind === "app") {
-        const directUri = meta?.uri || `ds://${state.cellInfo.cellId}/apps/${id}`;
+        const directUri = meta?.uri || `${dsPrefix}/apps/${id}`;
         els.gridSubtitle.appendChild(createSubtitleUriChip(directUri));
         appendText(`· Standalone/Deployable Form-Only Application · Home: ${meta?.homeFormId || "-"}`);
         if (meta?.readOnly) {
@@ -821,7 +823,7 @@ export function updateActiveSubtitle() {
             els.gridSubtitle.appendChild(ro);
         }
     } else if (kind === "app-ds") {
-        const directUri = `ds://${state.cellInfo.cellId}/${id}/${table}`;
+        const directUri = `${dsPrefix}/${id}/${table}`;
         els.gridSubtitle.appendChild(createSubtitleUriChip(directUri));
         appendText(`· Application Definition Datasource · ${countText}`);
         if (meta?.readOnly) {
@@ -831,12 +833,12 @@ export function updateActiveSubtitle() {
             els.gridSubtitle.appendChild(ro);
         }
     } else if (kind === "report") {
-        const directUri = meta?.uri || `ds://${state.cellInfo.cellId}/reports/${id}`;
+        const directUri = meta?.uri || `${dsPrefix}/reports/${id}`;
         els.gridSubtitle.appendChild(createSubtitleUriChip(directUri));
         const srcText = meta?.datasourceId ? `${meta.datasourceId}.${meta.tableName}` : "Custom/Unbound";
         appendText(`· Summary Report · Source: ${srcText} · Charts: ${(meta?.charts || []).length}`);
     } else if (kind === "report-ds") {
-        const directUri = `ds://${state.cellInfo.cellId}/${id}/${table}`;
+        const directUri = `${dsPrefix}/${id}/${table}`;
         els.gridSubtitle.appendChild(createSubtitleUriChip(directUri));
         appendText(`· Report Definition Datasource · ${countText}`);
         if (meta?.readOnly) {
@@ -847,7 +849,7 @@ export function updateActiveSubtitle() {
         }
     } else if (kind === "exposed") {
         const res = meta || {};
-        const uri = res.resourceUri || `ds://${state.cellInfo.cellId}/resources/${id}`;
+        const uri = res.resourceUri || `${dsPrefix}/resources/${id}`;
         els.gridSubtitle.appendChild(createSubtitleUriChip(uri));
         appendText(`· ${res.datasourceId || ""} · ${res.sourceKind || "SQL"} · ${res.readOnly ? "RO" : "RW"}`);
         const statusBadge = document.createElement("span");
@@ -855,7 +857,7 @@ export function updateActiveSubtitle() {
         statusBadge.textContent = res.enabled ? "Active" : "Disabled";
         els.gridSubtitle.appendChild(statusBadge);
     } else if (kind === "erd") {
-        const directUri = `ds://${state.cellInfo.cellId}/${id}/erd`;
+        const directUri = `${dsPrefix}/${id}/erd`;
         els.gridSubtitle.appendChild(createSubtitleUriChip(directUri));
         const ds = (state.cellInfo?.datasources || []).find(d => d.id === id);
         const product = ds?.databaseProduct || meta?.databaseProduct || "SQL";
@@ -868,7 +870,7 @@ export function updateActiveSubtitle() {
         }
     } else if (kind === "hook") {
         const hook = meta || {};
-        const uri = `ds://${state.cellInfo.cellId}/logic/${id}`;
+        const uri = `${dsPrefix}/logic/${id}`;
         els.gridSubtitle.appendChild(createSubtitleUriChip(uri));
         const target = `${hook.datasourceId || ""}.${hook.tableName || ""}${hook.columnName ? "." + hook.columnName : ""}`;
         appendText(`· ${target}`);

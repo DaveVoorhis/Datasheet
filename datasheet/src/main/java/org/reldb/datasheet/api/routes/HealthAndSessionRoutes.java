@@ -28,6 +28,8 @@ public class HealthAndSessionRoutes implements RouteModule {
         router.get("/api/v1/startup-events").handler(this::handleStartupEventsReady);
         router.get("/api/v1/version").handler(this::handleVersion);
         router.head("/api/v1/version").handler(this::handleHeartbeat);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/version").handler(this::handleVersion);
+        router.head(RouterSupport.DS_PREFIX + "/api/v1/version").handler(this::handleHeartbeat);
         router.get("/api/v1/heartbeat").handler(this::handleHeartbeat);
         router.head("/api/v1/heartbeat").handler(this::handleHeartbeat);
         router.post("/api/v1/frontend/open").handler(this::handleFrontendOpen);

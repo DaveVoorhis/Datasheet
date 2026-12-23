@@ -180,7 +180,7 @@ class IamRbacIntegrationTest {
                     Map.of("jsonrpc", "2.0", "id", 1, "method", "tools/list")).statusCode());
 
             // 2. Admin sets up second table (AuditLog) and granular RBAC policies on Cell A
-            assertEquals(201, request(http, "POST", baseA + "/api/v1/datasources/inventory/tables", adminToken,
+            assertEquals(201, request(http, "POST", baseA + "/datasheets/default/api/v1/datasources/inventory/tables", adminToken,
                     Map.of("tableName", "AuditLog", "primaryKey", "id",
                             "columns", List.of(Map.of("name", "note", "type", "TEXT")))).statusCode());
 
@@ -219,47 +219,47 @@ class IamRbacIntegrationTest {
                     "effect", "ALLOW")).statusCode());
 
             // 3. Verify Cell A table filtering + read/insert allowed vs delete/AuditLog denied (403)
-            HttpResponse<String> editorTables = request(http, "GET", baseA + "/api/v1/datasources/inventory/tables", editorToken, null);
+            HttpResponse<String> editorTables = request(http, "GET", baseA + "/datasheets/default/api/v1/datasources/inventory/tables", editorToken, null);
             assertEquals(200, editorTables.statusCode());
             assertTrue(editorTables.body().contains("Inventory"));
             assertFalse(editorTables.body().contains("AuditLog"));
 
-            assertEquals(200, request(http, "GET", baseA + "/api/v1/datasources/inventory/tables/Inventory/rows", editorToken, null).statusCode());
-            assertEquals(403, request(http, "GET", baseA + "/api/v1/datasources/inventory/tables/AuditLog/rows", editorToken, null).statusCode());
-            HttpResponse<String> editorInsert = request(http, "POST", baseA + "/api/v1/datasources/inventory/tables/Inventory/rows", editorToken,
+            assertEquals(200, request(http, "GET", baseA + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows", editorToken, null).statusCode());
+            assertEquals(403, request(http, "GET", baseA + "/datasheets/default/api/v1/datasources/inventory/tables/AuditLog/rows", editorToken, null).statusCode());
+            HttpResponse<String> editorInsert = request(http, "POST", baseA + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows", editorToken,
                     Map.of("sku", "SKU-IAM-1", "name", "IAM Sensor", "category", "Security", "price", 90, "stock", 12, "status", "Active"));
             assertEquals(201, editorInsert.statusCode(), editorInsert.body());
-            assertEquals(403, request(http, "DELETE", baseA + "/api/v1/datasources/inventory/tables/Inventory/rows/1", editorToken, null).statusCode());
+            assertEquals(403, request(http, "DELETE", baseA + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows/1", editorToken, null).statusCode());
 
             // 4. Hosted endpoints & plugin invocation permissions
-            assertEquals(200, request(http, "GET", baseA + "/endpoints/quotes/SKU-1001", editorToken, null).statusCode());
-            assertEquals(403, request(http, "GET", baseA + "/endpoints/quotes/SKU-1001", readerToken, null).statusCode());
-            assertEquals(200, request(http, "POST", baseA + "/api/v1/logic/invoke/PriceGuardPlugin", editorToken,
+            assertEquals(200, request(http, "GET", baseA + "/datasheets/default/endpoints/quotes/SKU-1001", editorToken, null).statusCode());
+            assertEquals(403, request(http, "GET", baseA + "/datasheets/default/endpoints/quotes/SKU-1001", readerToken, null).statusCode());
+            assertEquals(200, request(http, "POST", baseA + "/datasheets/default/api/v1/logic/invoke/PriceGuardPlugin", editorToken,
                     Map.of("datasourceId", "inventory", "tableName", "Inventory", "columnName", "price",
                             "eventType", "INSERT", "newValue", 50)).statusCode());
-            assertEquals(403, request(http, "POST", baseA + "/api/v1/logic/invoke/PriceGuardPlugin", readerToken,
+            assertEquals(403, request(http, "POST", baseA + "/datasheets/default/api/v1/logic/invoke/PriceGuardPlugin", readerToken,
                     Map.of("datasourceId", "inventory", "tableName", "Inventory", "columnName", "price",
                             "eventType", "INSERT", "newValue", 50)).statusCode());
 
             // 5. Shared ds:// Cell A <-> Cell B with Caller JWT forwarding
-            assertEquals(201, request(http, "POST", baseA + "/api/v1/resources", adminToken, Map.of(
+            assertEquals(201, request(http, "POST", baseA + "/datasheets/default/api/v1/resources", adminToken, Map.of(
                     "datasourceId", "inventory",
                     "resourceName", "shared-inv",
                     "includedTables", List.of("Inventory"),
                     "readOnly", false,
                     "allowQuery", true,
                     "enabled", true)).statusCode());
-            assertEquals(201, request(http, "POST", baseB + "/api/v1/peers", adminToken,
+            assertEquals(201, request(http, "POST", baseB + "/datasheets/default/api/v1/peers", adminToken,
                     Map.of("cellId", "cell-iam-a", "baseUrl", baseA)).statusCode());
-            assertEquals(201, request(http, "POST", baseB + "/api/v1/ds", adminToken,
-                    Map.of("id", "shared-inv", "resourceUri", "ds://cell-iam-a/resources/shared-inv")).statusCode());
+            assertEquals(201, request(http, "POST", baseB + "/datasheets/default/api/v1/ds", adminToken,
+                    Map.of("id", "shared-inv", "resourceUri", "ds://cell-iam-a/datasheets/default/resources/shared-inv")).statusCode());
 
             // Carol (reader) reads shared ds:// via Cell B -> succeeds (JWT forwarded to Cell A)
-            HttpResponse<String> dsRead = request(http, "GET", baseB + "/api/v1/ds/shared-inv/tables/Inventory/rows", readerToken, null);
+            HttpResponse<String> dsRead = request(http, "GET", baseB + "/datasheets/default/api/v1/ds/shared-inv/tables/Inventory/rows", readerToken, null);
             assertEquals(200, dsRead.statusCode(), dsRead.body());
 
             // Carol tries inserting into shared ds:// -> 403 Forbidden (enforced on Cell B & Cell A)
-            HttpResponse<String> dsInsertDenied = request(http, "POST", baseB + "/api/v1/ds/shared-inv/tables/Inventory/rows", readerToken,
+            HttpResponse<String> dsInsertDenied = request(http, "POST", baseB + "/datasheets/default/api/v1/ds/shared-inv/tables/Inventory/rows", readerToken,
                     Map.of("sku", "SKU-BAD", "name", "Blocked", "category", "Hardware", "price", 10, "stock", 1, "status", "Active"));
             assertEquals(403, dsInsertDenied.statusCode(), dsInsertDenied.body());
 

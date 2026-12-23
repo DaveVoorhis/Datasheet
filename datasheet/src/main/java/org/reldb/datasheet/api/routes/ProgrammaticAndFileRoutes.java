@@ -24,6 +24,7 @@ import org.reldb.datasheet.api.HttpEtagSupport;
 import org.reldb.datasheet.api.JsonSupport;
 import org.reldb.datasheet.api.PreconditionFailedException;
 import org.reldb.datasheet.api.RouterSupport;
+import org.reldb.datasheet.store.DatasheetRuntime;
 
 /**
  * Route module for ProgrammaticAndFile.
@@ -35,61 +36,61 @@ public class ProgrammaticAndFileRoutes implements RouteModule {
 
     @Override
     public void register(Router router) {
-        router.get("/api/v1/programmatic").blockingHandler(s.blocking(this::handleListProgrammaticDatasources), false);
-        router.post("/api/v1/programmatic").blockingHandler(s.blocking(this::handleRegisterProgrammaticDatasource), false);
-        router.get("/api/v1/programmatic/:id/config").blockingHandler(s.blocking(this::handleGetProgrammaticConfig), false);
-        router.patch("/api/v1/programmatic/:id").blockingHandler(s.blocking(this::handleUpdateProgrammaticDatasource), false);
-        router.put("/api/v1/programmatic/:id").blockingHandler(s.blocking(this::handleUpdateProgrammaticDatasource), false);
-        router.delete("/api/v1/programmatic/:id").blockingHandler(s.blocking(this::handleUnregisterProgrammaticDatasource), false);
-        router.get("/api/v1/programmatic/:id/tables").blockingHandler(s.blocking(this::handleListProgrammaticTables), false);
-        router.get("/api/v1/programmatic/:id/tables/:table/schema").blockingHandler(s.blocking(this::handleProgrammaticSchema), false);
-        router.get("/api/v1/programmatic/:id/tables/:table/rows").blockingHandler(s.blocking(this::handleListProgrammaticRows), false);
-        router.post("/api/v1/programmatic/:id/tables/:table/rows").blockingHandler(s.blocking(this::handleInsertProgrammaticRow), false);
-        router.patch("/api/v1/programmatic/:id/tables/:table/rows/:pk").blockingHandler(s.blocking(this::handleUpdateProgrammaticRow), false);
-        router.put("/api/v1/programmatic/:id/tables/:table/rows/:pk").blockingHandler(s.blocking(this::handleUpdateProgrammaticRow), false);
-        router.delete("/api/v1/programmatic/:id/tables/:table/rows/:pk").blockingHandler(s.blocking(this::handleDeleteProgrammaticRow), false);
-        router.post("/api/v1/programmatic/:id/query").blockingHandler(s.blocking(this::handleQueryProgrammatic), false);
-        router.get("/api/v1/files").blockingHandler(s.blocking(this::handleListFileDatasources), false);
-        router.get("/api/v1/files/browse").blockingHandler(s.blocking(this::handleBrowseFiles), false);
-        router.get("/api/v1/files/probe").blockingHandler(s.blocking(this::handleProbeFile), false);
-        router.post("/api/v1/files/probe").blockingHandler(s.blocking(this::handleProbeFile), false);
-        router.post("/api/v1/files").blockingHandler(s.blocking(this::handleRegisterFileDatasource), false);
-        router.get("/api/v1/files/:id/config").blockingHandler(s.blocking(this::handleGetFileConfig), false);
-        router.patch("/api/v1/files/:id").blockingHandler(s.blocking(this::handleUpdateFileDatasource), false);
-        router.put("/api/v1/files/:id").blockingHandler(s.blocking(this::handleUpdateFileDatasource), false);
-        router.delete("/api/v1/files/:id").blockingHandler(s.blocking(this::handleUnregisterFileDatasource), false);
-        router.get("/api/v1/files/:id/tables").blockingHandler(s.blocking(this::handleListFileTables), false);
-        router.get("/api/v1/files/:id/text").blockingHandler(s.blocking(this::handleGetFileText), false);
-        router.put("/api/v1/files/:id/text").blockingHandler(s.blocking(this::handlePutFileText), false);
-        router.get("/api/v1/files/:id/tables/:table/schema").blockingHandler(s.blocking(this::handleFileSchema), false);
-        router.post("/api/v1/files/:id/tables/:table/columns").blockingHandler(s.blocking(this::handleAddFileColumn), false);
-        router.get("/api/v1/files/:id/tables/:table/rows").blockingHandler(s.blocking(this::handleListFileRows), false);
-        router.post("/api/v1/files/:id/tables/:table/rows").blockingHandler(s.blocking(this::handleInsertFileRow), false);
-        router.patch("/api/v1/files/:id/tables/:table/rows/:pk").blockingHandler(s.blocking(this::handleUpdateFileRow), false);
-        router.put("/api/v1/files/:id/tables/:table/rows/:pk").blockingHandler(s.blocking(this::handleUpdateFileRow), false);
-        router.delete("/api/v1/files/:id/tables/:table/rows/:pk").blockingHandler(s.blocking(this::handleDeleteFileRow), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/programmatic").blockingHandler(s.blockingDs(this::handleListProgrammaticDatasources), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/programmatic").blockingHandler(s.blockingDs(this::handleRegisterProgrammaticDatasource), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/programmatic/:id/config").blockingHandler(s.blockingDs(this::handleGetProgrammaticConfig), false);
+        router.patch(RouterSupport.DS_PREFIX + "/api/v1/programmatic/:id").blockingHandler(s.blockingDs(this::handleUpdateProgrammaticDatasource), false);
+        router.put(RouterSupport.DS_PREFIX + "/api/v1/programmatic/:id").blockingHandler(s.blockingDs(this::handleUpdateProgrammaticDatasource), false);
+        router.delete(RouterSupport.DS_PREFIX + "/api/v1/programmatic/:id").blockingHandler(s.blockingDs(this::handleUnregisterProgrammaticDatasource), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/programmatic/:id/tables").blockingHandler(s.blockingDs(this::handleListProgrammaticTables), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/programmatic/:id/tables/:table/schema").blockingHandler(s.blockingDs(this::handleProgrammaticSchema), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/programmatic/:id/tables/:table/rows").blockingHandler(s.blockingDs(this::handleListProgrammaticRows), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/programmatic/:id/tables/:table/rows").blockingHandler(s.blockingDs(this::handleInsertProgrammaticRow), false);
+        router.patch(RouterSupport.DS_PREFIX + "/api/v1/programmatic/:id/tables/:table/rows/:pk").blockingHandler(s.blockingDs(this::handleUpdateProgrammaticRow), false);
+        router.put(RouterSupport.DS_PREFIX + "/api/v1/programmatic/:id/tables/:table/rows/:pk").blockingHandler(s.blockingDs(this::handleUpdateProgrammaticRow), false);
+        router.delete(RouterSupport.DS_PREFIX + "/api/v1/programmatic/:id/tables/:table/rows/:pk").blockingHandler(s.blockingDs(this::handleDeleteProgrammaticRow), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/programmatic/:id/query").blockingHandler(s.blockingDs(this::handleQueryProgrammatic), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/files").blockingHandler(s.blockingDs(this::handleListFileDatasources), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/files/browse").blockingHandler(s.blockingDs(this::handleBrowseFiles), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/files/probe").blockingHandler(s.blockingDs(this::handleProbeFile), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/files/probe").blockingHandler(s.blockingDs(this::handleProbeFile), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/files").blockingHandler(s.blockingDs(this::handleRegisterFileDatasource), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/files/:id/config").blockingHandler(s.blockingDs(this::handleGetFileConfig), false);
+        router.patch(RouterSupport.DS_PREFIX + "/api/v1/files/:id").blockingHandler(s.blockingDs(this::handleUpdateFileDatasource), false);
+        router.put(RouterSupport.DS_PREFIX + "/api/v1/files/:id").blockingHandler(s.blockingDs(this::handleUpdateFileDatasource), false);
+        router.delete(RouterSupport.DS_PREFIX + "/api/v1/files/:id").blockingHandler(s.blockingDs(this::handleUnregisterFileDatasource), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/files/:id/tables").blockingHandler(s.blockingDs(this::handleListFileTables), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/files/:id/text").blockingHandler(s.blockingDs(this::handleGetFileText), false);
+        router.put(RouterSupport.DS_PREFIX + "/api/v1/files/:id/text").blockingHandler(s.blockingDs(this::handlePutFileText), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/files/:id/tables/:table/schema").blockingHandler(s.blockingDs(this::handleFileSchema), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/files/:id/tables/:table/columns").blockingHandler(s.blockingDs(this::handleAddFileColumn), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/files/:id/tables/:table/rows").blockingHandler(s.blockingDs(this::handleListFileRows), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/files/:id/tables/:table/rows").blockingHandler(s.blockingDs(this::handleInsertFileRow), false);
+        router.patch(RouterSupport.DS_PREFIX + "/api/v1/files/:id/tables/:table/rows/:pk").blockingHandler(s.blockingDs(this::handleUpdateFileRow), false);
+        router.put(RouterSupport.DS_PREFIX + "/api/v1/files/:id/tables/:table/rows/:pk").blockingHandler(s.blockingDs(this::handleUpdateFileRow), false);
+        router.delete(RouterSupport.DS_PREFIX + "/api/v1/files/:id/tables/:table/rows/:pk").blockingHandler(s.blockingDs(this::handleDeleteFileRow), false);
     }
 
 
-    private void handleListProgrammaticDatasources(RoutingContext ctx) {
-        List<Map<String, Object>> filtered = s.buildProgrammaticSummaries().stream()
+    private void handleListProgrammaticDatasources(RoutingContext ctx, DatasheetRuntime rt) {
+        List<Map<String, Object>> filtered = s.buildProgrammaticSummaries(rt).stream()
                 .filter(ds -> s.canReadDatasource(String.valueOf(ds.get("datasourceId"))))
                 .toList();
         JsonSupport.sendJson(ctx, 200, Map.of("programmaticDatasources", filtered));
     }
 
-    private void handleRegisterProgrammaticDatasource(RoutingContext ctx) {
+    private void handleRegisterProgrammaticDatasource(RoutingContext ctx, DatasheetRuntime rt) {
         try {
             s.iamService.requireDatasourcePermission("prog:*", IamAction.ALTER);
-            if (s.programmaticCatalog == null || s.programmaticDataService == null) {
+            if (rt.getProgrammaticCatalog() == null || rt.getProgrammaticDataService() == null) {
                 JsonSupport.sendError(ctx, 500, "Programmatic datasources are unavailable");
                 return;
             }
             ProgrammaticDatasourceConfig cfg = JsonSupport.readBody(ctx, ProgrammaticDatasourceConfig.class);
-            s.programmaticCatalog.register(cfg);
-            s.programmaticDataService.invalidateCache(cfg.id());
-            s.datasheetManager.clearRenameRecord("PROGRAMMATIC", cfg.id());
-            s.datasheetManager.persistActive();
+            rt.getProgrammaticCatalog().register(cfg);
+            rt.getProgrammaticDataService().invalidateCache(cfg.id());
+            rt.clearRenameRecord("PROGRAMMATIC", cfg.id());
+            rt.persist();
 
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("status", "registered");
@@ -99,9 +100,9 @@ public class ProgrammaticAndFileRoutes implements RouteModule {
             out.put("runtime", cfg.runtime());
             out.put("configuredReadOnly", cfg.readOnly());
             try {
-                out.put("tables", s.programmaticDataService.listTables(cfg.id()));
-                out.put("readOnly", s.programmaticDataService.isReadOnly(cfg.id()));
-                out.put("supportsQuery", s.programmaticDataService.supportsQuery(cfg.id()));
+                out.put("tables", rt.getProgrammaticDataService().listTables(cfg.id()));
+                out.put("readOnly", rt.getProgrammaticDataService().isReadOnly(cfg.id()));
+                out.put("supportsQuery", rt.getProgrammaticDataService().supportsQuery(cfg.id()));
             } catch (Exception e) {
                 out.put("tables", List.of());
                 out.put("probeError", e.getMessage());
@@ -116,24 +117,24 @@ public class ProgrammaticAndFileRoutes implements RouteModule {
         }
     }
 
-    private void handleGetProgrammaticConfig(RoutingContext ctx) {
+    private void handleGetProgrammaticConfig(RoutingContext ctx, DatasheetRuntime rt) {
         String id = ctx.pathParam("id");
         try {
             s.iamService.requireDatasourcePermission("prog:" + ProgrammaticDatasourceCatalog.normalizeId(id), IamAction.ALTER);
-            ProgrammaticDatasourceConfig cfg = s.programmaticCatalog.get(id);
+            ProgrammaticDatasourceConfig cfg = rt.getProgrammaticCatalog().get(id);
             JsonSupport.sendJson(ctx, 200, cfg);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
-            s.sendMissingOrRenamedError(ctx, "PROGRAMMATIC", id, 404, e.getMessage());
+            s.sendMissingOrRenamedError(ctx, rt, "PROGRAMMATIC", id, 404, e.getMessage());
         }
     }
 
-    private void handleUpdateProgrammaticDatasource(RoutingContext ctx) {
+    private void handleUpdateProgrammaticDatasource(RoutingContext ctx, DatasheetRuntime rt) {
         String id = ctx.pathParam("id");
         try {
             s.iamService.requireDatasourcePermission("prog:" + ProgrammaticDatasourceCatalog.normalizeId(id), IamAction.ALTER);
-            ProgrammaticDatasourceConfig existing = s.programmaticCatalog.get(id);
+            ProgrammaticDatasourceConfig existing = rt.getProgrammaticCatalog().get(id);
             JsonNode body = JsonSupport.readBodyTree(ctx);
 
             String pluginName = RouterSupport.textOrNull(body, "pluginName") != null
@@ -162,16 +163,16 @@ public class ProgrammaticAndFileRoutes implements RouteModule {
             ProgrammaticDatasourceConfig updated = new ProgrammaticDatasourceConfig(
                     existing.id(), pluginName, runtime, gitRepo, gitCommitHash,
                     readOnly, supportsQuery, description, cfgMap);
-            s.programmaticCatalog.register(updated);
-            s.programmaticDataService.invalidateCache(updated.id());
+            rt.getProgrammaticCatalog().register(updated);
+            rt.getProgrammaticDataService().invalidateCache(updated.id());
 
             String newId = RouterSupport.firstText(body, "newId", "newName");
             if (newId != null && !ProgrammaticDatasourceCatalog.normalizeId(newId).equals(updated.id())) {
-                Map<String, Object> renameRes = s.datasheetManager.renameDatasource("PROGRAMMATIC", updated.id(), newId);
-                s.publishDatasourceRenamedEvent(renameRes);
-                updated = s.programmaticCatalog.get(String.valueOf(renameRes.get("bareNewId")));
+                Map<String, Object> renameRes = rt.renameDatasource("PROGRAMMATIC", updated.id(), newId);
+                s.publishDatasourceRenamedEvent(rt, renameRes);
+                updated = rt.getProgrammaticCatalog().get(String.valueOf(renameRes.get("bareNewId")));
             }
-            s.datasheetManager.persistActive();
+            rt.persist();
 
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("status", "updated");
@@ -180,105 +181,105 @@ public class ProgrammaticAndFileRoutes implements RouteModule {
             out.put("pluginName", updated.pluginName());
             out.put("runtime", updated.runtime());
             out.put("configuredReadOnly", updated.readOnly());
-            out.put("readOnly", s.programmaticDataService.isReadOnly(updated.id()));
-            out.put("supportsQuery", s.programmaticDataService.supportsQuery(updated.id()));
+            out.put("readOnly", rt.getProgrammaticDataService().isReadOnly(updated.id()));
+            out.put("supportsQuery", rt.getProgrammaticDataService().supportsQuery(updated.id()));
             out.put("description", updated.description());
             out.put("config", updated.config());
             JsonSupport.sendJson(ctx, 200, out);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
-            s.sendMissingOrRenamedError(ctx, "PROGRAMMATIC", id, 404, e.getMessage());
+            s.sendMissingOrRenamedError(ctx, rt, "PROGRAMMATIC", id, 404, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 400, e.getMessage());
         }
     }
 
-    private void handleUnregisterProgrammaticDatasource(RoutingContext ctx) {
+    private void handleUnregisterProgrammaticDatasource(RoutingContext ctx, DatasheetRuntime rt) {
         String id = ctx.pathParam("id");
         String fullId = "prog:" + ProgrammaticDatasourceCatalog.normalizeId(id);
         try {
             s.iamService.requireDatasourcePermission(fullId, IamAction.DELETE);
-            if (!s.programmaticCatalog.unregister(id)) {
-                s.sendMissingOrRenamedError(ctx, "PROGRAMMATIC", id, 404, "Programmatic datasource not found: " + id);
+            if (!rt.getProgrammaticCatalog().unregister(id)) {
+                s.sendMissingOrRenamedError(ctx, rt, "PROGRAMMATIC", id, 404, "Programmatic datasource not found: " + id);
                 return;
             }
-            s.iamService.cleanupDeletedResourcePermissions(s.datasheetManager.getActiveId(), IamResourceType.DATASOURCE, fullId);
-            s.programmaticDataService.invalidateCache(id);
-            s.datasheetManager.persistActive();
+            s.iamService.cleanupDeletedResourcePermissions(rt.getId(), IamResourceType.DATASOURCE, fullId);
+            rt.getProgrammaticDataService().invalidateCache(id);
+            rt.persist();
             JsonSupport.sendJson(ctx, 200, Map.of("status", "unregistered", "id", ProgrammaticDatasourceCatalog.normalizeId(id)));
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         }
     }
 
-    private void handleListProgrammaticTables(RoutingContext ctx) {
+    private void handleListProgrammaticTables(RoutingContext ctx, DatasheetRuntime rt) {
         String id = ctx.pathParam("id");
         String normDs = "prog:" + ProgrammaticDatasourceCatalog.normalizeId(id);
         try {
-            List<String> tables = s.filterReadableTables(normDs, s.programmaticDataService.listTables(id));
+            List<String> tables = s.filterReadableTables(normDs, rt.getProgrammaticDataService().listTables(id));
             JsonSupport.sendJson(ctx, 200, Map.of(
                     "datasourceId", normDs,
                     "tables", tables,
-                    "readOnly", s.programmaticDataService.isReadOnly(id),
-                    "supportsQuery", s.programmaticDataService.supportsQuery(id)));
+                    "readOnly", rt.getProgrammaticDataService().isReadOnly(id),
+                    "supportsQuery", rt.getProgrammaticDataService().supportsQuery(id)));
         } catch (IllegalArgumentException e) {
-            s.sendMissingOrRenamedError(ctx, "PROGRAMMATIC", id, 404, e.getMessage());
+            s.sendMissingOrRenamedError(ctx, rt, "PROGRAMMATIC", id, 404, e.getMessage());
         } catch (Exception e) {
             RouterSupport.sendResourceException(ctx, e, 502);
         }
     }
 
-    private void handleProgrammaticSchema(RoutingContext ctx) {
+    private void handleProgrammaticSchema(RoutingContext ctx, DatasheetRuntime rt) {
         String id = ctx.pathParam("id");
         String table = ctx.pathParam("table");
         String normDs = "prog:" + ProgrammaticDatasourceCatalog.normalizeId(id);
         try {
             s.iamService.requireTablePermission(normDs, table, "read");
-            TableMetadata meta = s.enrichSchema(s.programmaticDataService.inspectTable(id, table));
+            TableMetadata meta = s.enrichSchema(rt, rt.getProgrammaticDataService().inspectTable(id, table));
             JsonSupport.sendJsonWithEtag(ctx, 200, meta, "no-cache");
         } catch (IllegalArgumentException e) {
-            s.sendMissingOrRenamedError(ctx, "PROGRAMMATIC", id, 404, e.getMessage());
+            s.sendMissingOrRenamedError(ctx, rt, "PROGRAMMATIC", id, 404, e.getMessage());
         } catch (Exception e) {
             RouterSupport.sendResourceException(ctx, e, 502);
         }
     }
 
-    private void handleListProgrammaticRows(RoutingContext ctx) {
+    private void handleListProgrammaticRows(RoutingContext ctx, DatasheetRuntime rt) {
         String id = ctx.pathParam("id");
         String table = ctx.pathParam("table");
         String normDs = "prog:" + ProgrammaticDatasourceCatalog.normalizeId(id);
         RouterSupport.RowPageQuery q = RouterSupport.RowPageQuery.from(ctx);
         try {
             s.iamService.requireTablePermission(normDs, table, "read");
-            QueryResult result = s.programmaticDataService.listRows(
+            QueryResult result = rt.getProgrammaticDataService().listRows(
                     id, table, RouterSupport.collectQueryParams(ctx), q.limit(), q.offset(),
                     q.cursor(), q.sortBy(), q.sortDir(), q.filter(), q.filterColumn(), q.includeTotal());
             JsonSupport.sendJson(ctx, 200, RouterSupport.withRowEtags(result));
         } catch (IllegalArgumentException e) {
-            s.sendMissingOrRenamedError(ctx, "PROGRAMMATIC", id, 404, e.getMessage());
+            s.sendMissingOrRenamedError(ctx, rt, "PROGRAMMATIC", id, 404, e.getMessage());
         } catch (Exception e) {
             RouterSupport.sendResourceException(ctx, e, 502);
         }
     }
 
-    private void handleInsertProgrammaticRow(RoutingContext ctx) {
+    private void handleInsertProgrammaticRow(RoutingContext ctx, DatasheetRuntime rt) {
         String dsId = "prog:" + ProgrammaticDatasourceCatalog.normalizeId(ctx.pathParam("id"));
-        s.executeGuardedInsert(ctx, dsId, ctx.pathParam("table"));
+        s.executeGuardedInsert(ctx, rt, dsId, ctx.pathParam("table"));
     }
 
-    private void handleUpdateProgrammaticRow(RoutingContext ctx) {
+    private void handleUpdateProgrammaticRow(RoutingContext ctx, DatasheetRuntime rt) {
         String dsId = "prog:" + ProgrammaticDatasourceCatalog.normalizeId(ctx.pathParam("id"));
         String override = HttpMethod.PUT.equals(ctx.request().method()) ? "PUT" : null;
-        s.executeGuardedUpdate(ctx, dsId, ctx.pathParam("table"), ctx.pathParam("pk"), override);
+        s.executeGuardedUpdate(ctx, rt, dsId, ctx.pathParam("table"), ctx.pathParam("pk"), override);
     }
 
-    private void handleDeleteProgrammaticRow(RoutingContext ctx) {
+    private void handleDeleteProgrammaticRow(RoutingContext ctx, DatasheetRuntime rt) {
         String dsId = "prog:" + ProgrammaticDatasourceCatalog.normalizeId(ctx.pathParam("id"));
-        s.executeGuardedDelete(ctx, dsId, ctx.pathParam("table"), ctx.pathParam("pk"));
+        s.executeGuardedDelete(ctx, rt, dsId, ctx.pathParam("table"), ctx.pathParam("pk"));
     }
 
-    private void handleQueryProgrammatic(RoutingContext ctx) {
+    private void handleQueryProgrammatic(RoutingContext ctx, DatasheetRuntime rt) {
         String id = ctx.pathParam("id");
         String normDs = "prog:" + ProgrammaticDatasourceCatalog.normalizeId(id);
         try {
@@ -289,31 +290,31 @@ public class ProgrammaticAndFileRoutes implements RouteModule {
                 sql = "";
             }
             List<Object> params = RouterSupport.safeParamsList(body);
-            QueryResult result = s.programmaticDataService.executeQuery(id, sql, params.toArray());
+            QueryResult result = rt.getProgrammaticDataService().executeQuery(id, sql, params.toArray());
             JsonSupport.sendJson(ctx, 200, result);
         } catch (IllegalArgumentException e) {
-            s.sendMissingOrRenamedError(ctx, "PROGRAMMATIC", id, 404, e.getMessage());
+            s.sendMissingOrRenamedError(ctx, rt, "PROGRAMMATIC", id, 404, e.getMessage());
         } catch (Exception e) {
             RouterSupport.sendResourceException(ctx, e, 502);
         }
     }
 
-    private void handleListFileDatasources(RoutingContext ctx) {
-        List<Map<String, Object>> filtered = s.buildFileSummaries().stream()
+    private void handleListFileDatasources(RoutingContext ctx, DatasheetRuntime rt) {
+        List<Map<String, Object>> filtered = s.buildFileSummaries(rt).stream()
                 .filter(ds -> s.canReadDatasource(String.valueOf(ds.get("datasourceId"))))
                 .toList();
         JsonSupport.sendJson(ctx, 200, Map.of("fileDatasources", filtered));
     }
 
-    private void handleBrowseFiles(RoutingContext ctx) {
+    private void handleBrowseFiles(RoutingContext ctx, DatasheetRuntime rt) {
         try {
             s.iamService.requireAdmin();
-            if (s.fileDataService == null) {
+            if (rt.getFileDataService() == null) {
                 JsonSupport.sendError(ctx, 500, "File datasources are unavailable");
                 return;
             }
             String dir = ctx.request().getParam("dir");
-            JsonSupport.sendJson(ctx, 200, s.fileDataService.browseDirectory(dir));
+            JsonSupport.sendJson(ctx, 200, rt.getFileDataService().browseDirectory(dir));
         } catch (IllegalArgumentException e) {
             JsonSupport.sendError(ctx, 400, e.getMessage());
         } catch (Exception e) {
@@ -321,10 +322,10 @@ public class ProgrammaticAndFileRoutes implements RouteModule {
         }
     }
 
-    private void handleProbeFile(RoutingContext ctx) {
+    private void handleProbeFile(RoutingContext ctx, DatasheetRuntime rt) {
         try {
             s.iamService.requireAdmin();
-            if (s.fileDataService == null) {
+            if (rt.getFileDataService() == null) {
                 JsonSupport.sendError(ctx, 500, "File datasources are unavailable");
                 return;
             }
@@ -345,7 +346,7 @@ public class ProgrammaticAndFileRoutes implements RouteModule {
             FileDatasourceFormat format = rawFormat == null || rawFormat.isBlank()
                     ? FileDatasourceFormat.AUTO
                     : FileDatasourceFormat.valueOf(rawFormat.trim().toUpperCase(java.util.Locale.ROOT));
-            JsonSupport.sendJson(ctx, 200, s.fileDataService.probeFile(filePath, format, contentBase64, uploadedName));
+            JsonSupport.sendJson(ctx, 200, rt.getFileDataService().probeFile(filePath, format, contentBase64, uploadedName));
         } catch (IllegalArgumentException e) {
             JsonSupport.sendError(ctx, 400, e.getMessage());
         } catch (Exception e) {
@@ -353,10 +354,10 @@ public class ProgrammaticAndFileRoutes implements RouteModule {
         }
     }
 
-    private void handleRegisterFileDatasource(RoutingContext ctx) {
+    private void handleRegisterFileDatasource(RoutingContext ctx, DatasheetRuntime rt) {
         try {
             s.iamService.requireDatasourcePermission("file:*", IamAction.ALTER);
-            if (s.fileCatalog == null || s.fileDataService == null) {
+            if (rt.getFileCatalog() == null || rt.getFileDataService() == null) {
                 JsonSupport.sendError(ctx, 500, "File datasources are unavailable");
                 return;
             }
@@ -377,7 +378,7 @@ public class ProgrammaticAndFileRoutes implements RouteModule {
                     default -> ".csv";
                 };
                 String targetName = uploadedName != null ? uploadedName : (filePath != null ? filePath : (id + fallbackExt));
-                filePath = s.fileDataService.saveUploadedFile(targetName, contentBase64);
+                filePath = rt.getFileDataService().saveUploadedFile(targetName, contentBase64);
             }
             boolean readOnly = body.path("readOnly").asBoolean(false);
             Boolean hasHeader = body.has("hasHeader") && !body.get("hasHeader").isNull()
@@ -426,29 +427,29 @@ public class ProgrammaticAndFileRoutes implements RouteModule {
                     id, filePath, format, readOnly, hasHeader, delimiter, charset, primaryKeyColumn,
                     tableName, sheetName, startRow, startColumn, sheetOffsets, txtMode, description);
             if (createIfMissing) {
-                s.fileDataService.createFileIfMissing(baseCfg, initialColumns, sheetName);
+                rt.getFileDataService().createFileIfMissing(baseCfg, initialColumns, sheetName);
             }
 
-            FileDatasourceFormat resolvedFmt = s.fileCatalog.resolveFormat(baseCfg);
+            FileDatasourceFormat resolvedFmt = rt.getFileCatalog().resolveFormat(baseCfg);
             if (splitSheets && resolvedFmt.isExcel()) {
-                List<String> sheets = s.fileDataService.listWorkbookSheets(s.fileCatalog.resolveFilePath(baseCfg));
+                List<String> sheets = rt.getFileDataService().listWorkbookSheets(rt.getFileCatalog().resolveFilePath(baseCfg));
                 if (sheets.size() > 1) {
-                    List<FileDatasourceConfig> toRegister = s.fileCatalog.buildSplitSheetConfigs(baseCfg, sheets);
+                    List<FileDatasourceConfig> toRegister = rt.getFileCatalog().buildSplitSheetConfigs(baseCfg, sheets);
                     List<Map<String, Object>> registered = new ArrayList<>(toRegister.size());
                     try {
                         for (FileDatasourceConfig tabCfg : toRegister) {
-                            s.fileCatalog.register(tabCfg);
-                            List<String> tabTables = s.fileDataService.listTables(tabCfg.id());
-                            s.datasheetManager.clearRenameRecord("FILE", tabCfg.id());
-                            registered.add(buildRegisteredFileResponse(tabCfg, resolvedFmt, tabTables));
+                            rt.getFileCatalog().register(tabCfg);
+                            List<String> tabTables = rt.getFileDataService().listTables(tabCfg.id());
+                            rt.clearRenameRecord("FILE", tabCfg.id());
+                            registered.add(buildRegisteredFileResponse(rt, tabCfg, resolvedFmt, tabTables));
                         }
                     } catch (Exception e) {
                         for (FileDatasourceConfig tabCfg : toRegister) {
-                            s.fileCatalog.unregister(tabCfg.id());
+                            rt.getFileCatalog().unregister(tabCfg.id());
                         }
                         throw e;
                     }
-                    s.datasheetManager.persistActive();
+                    rt.persist();
                     Map<String, Object> splitOut = new LinkedHashMap<>(registered.getFirst());
                     splitOut.put("splitSheets", true);
                     splitOut.put("fileDatasources", registered);
@@ -457,18 +458,18 @@ public class ProgrammaticAndFileRoutes implements RouteModule {
                 }
             }
 
-            s.fileCatalog.register(baseCfg);
+            rt.getFileCatalog().register(baseCfg);
             List<String> tables;
             try {
-                tables = s.fileDataService.listTables(baseCfg.id());
+                tables = rt.getFileDataService().listTables(baseCfg.id());
             } catch (Exception e) {
-                s.fileCatalog.unregister(baseCfg.id());
+                rt.getFileCatalog().unregister(baseCfg.id());
                 throw e;
             }
-            s.datasheetManager.clearRenameRecord("FILE", baseCfg.id());
-            s.datasheetManager.persistActive();
+            rt.clearRenameRecord("FILE", baseCfg.id());
+            rt.persist();
 
-            JsonSupport.sendJson(ctx, 201, buildRegisteredFileResponse(baseCfg, resolvedFmt, tables));
+            JsonSupport.sendJson(ctx, 201, buildRegisteredFileResponse(rt, baseCfg, resolvedFmt, tables));
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (Exception e) {
@@ -477,6 +478,7 @@ public class ProgrammaticAndFileRoutes implements RouteModule {
     }
 
     private Map<String, Object> buildRegisteredFileResponse(
+            DatasheetRuntime rt,
             FileDatasourceConfig cfg,
             FileDatasourceFormat resolvedFmt,
             List<String> tables) {
@@ -485,10 +487,10 @@ public class ProgrammaticAndFileRoutes implements RouteModule {
         out.put("id", cfg.id());
         out.put("datasourceId", cfg.fullDatasourceId());
         out.put("filePath", cfg.filePath());
-        out.put("resolvedPath", s.fileCatalog.resolveFilePath(cfg).toString());
+        out.put("resolvedPath", rt.getFileCatalog().resolveFilePath(cfg).toString());
         out.put("format", resolvedFmt.name());
         out.put("configuredReadOnly", cfg.readOnly());
-        out.put("readOnly", s.fileDataService.isReadOnly(cfg.id()));
+        out.put("readOnly", rt.getFileDataService().isReadOnly(cfg.id()));
         out.put("supportsQuery", false);
         out.put("hasHeader", cfg.effectiveHasHeader());
         out.put("delimiter", cfg.delimiter() == null ? "," : cfg.delimiter());
@@ -505,24 +507,24 @@ public class ProgrammaticAndFileRoutes implements RouteModule {
         return out;
     }
 
-    private void handleGetFileConfig(RoutingContext ctx) {
+    private void handleGetFileConfig(RoutingContext ctx, DatasheetRuntime rt) {
         String id = ctx.pathParam("id");
         try {
             s.iamService.requireDatasourcePermission("file:" + FileDatasourceCatalog.normalizeId(id), IamAction.ALTER);
-            FileDatasourceConfig cfg = s.fileCatalog.get(id);
+            FileDatasourceConfig cfg = rt.getFileCatalog().get(id);
             JsonSupport.sendJson(ctx, 200, cfg);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
-            s.sendMissingOrRenamedError(ctx, "FILE", id, 404, e.getMessage());
+            s.sendMissingOrRenamedError(ctx, rt, "FILE", id, 404, e.getMessage());
         }
     }
 
-    private void handleUpdateFileDatasource(RoutingContext ctx) {
+    private void handleUpdateFileDatasource(RoutingContext ctx, DatasheetRuntime rt) {
         String id = ctx.pathParam("id");
         try {
             s.iamService.requireDatasourcePermission("file:" + FileDatasourceCatalog.normalizeId(id), IamAction.ALTER);
-            FileDatasourceConfig existing = s.fileCatalog.get(id);
+            FileDatasourceConfig existing = rt.getFileCatalog().get(id);
             JsonNode body = JsonSupport.readBodyTree(ctx);
 
             String filePath = RouterSupport.textOrNull(body, "filePath") != null ? RouterSupport.textOrNull(body, "filePath") : existing.filePath();
@@ -530,7 +532,7 @@ public class ProgrammaticAndFileRoutes implements RouteModule {
             String uploadedName = RouterSupport.textOrNull(body, "fileName");
             if (contentBase64 != null) {
                 String targetName = uploadedName != null ? uploadedName : filePath;
-                filePath = s.fileDataService.saveUploadedFile(targetName, contentBase64);
+                filePath = rt.getFileDataService().saveUploadedFile(targetName, contentBase64);
             }
             String rawFormat = RouterSupport.textOrNull(body, "format");
             FileDatasourceFormat format = rawFormat != null
@@ -567,25 +569,25 @@ public class ProgrammaticAndFileRoutes implements RouteModule {
                     existing.id(), filePath, format, readOnly, hasHeader, delimiter,
                     charset, primaryKeyColumn, tableName, sheetName, startRow, startColumn, sheetOffsets,
                     txtMode, description);
-            s.fileCatalog.register(updated);
+            rt.getFileCatalog().register(updated);
 
             String newId = RouterSupport.firstText(body, "newId", "newName");
             if (newId != null && !FileDatasourceCatalog.normalizeId(newId).equals(updated.id())) {
-                Map<String, Object> renameRes = s.datasheetManager.renameDatasource("FILE", updated.id(), newId);
-                s.publishDatasourceRenamedEvent(renameRes);
-                updated = s.fileCatalog.get(String.valueOf(renameRes.get("bareNewId")));
+                Map<String, Object> renameRes = rt.renameDatasource("FILE", updated.id(), newId);
+                s.publishDatasourceRenamedEvent(rt, renameRes);
+                updated = rt.getFileCatalog().get(String.valueOf(renameRes.get("bareNewId")));
             }
-            s.datasheetManager.persistActive();
+            rt.persist();
 
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("status", "updated");
             out.put("id", updated.id());
             out.put("datasourceId", updated.fullDatasourceId());
             out.put("filePath", updated.filePath());
-            out.put("resolvedPath", s.fileCatalog.resolveFilePath(updated).toString());
-            out.put("format", s.fileCatalog.resolveFormat(updated).name());
+            out.put("resolvedPath", rt.getFileCatalog().resolveFilePath(updated).toString());
+            out.put("format", rt.getFileCatalog().resolveFormat(updated).name());
             out.put("configuredReadOnly", updated.readOnly());
-            out.put("readOnly", s.fileDataService.isReadOnly(updated.id()));
+            out.put("readOnly", rt.getFileDataService().isReadOnly(updated.id()));
             out.put("supportsQuery", false);
             out.put("hasHeader", updated.effectiveHasHeader());
             out.put("delimiter", updated.delimiter() == null ? "," : updated.delimiter());
@@ -598,42 +600,42 @@ public class ProgrammaticAndFileRoutes implements RouteModule {
             out.put("sheetOffsets", updated.sheetOffsets());
             out.put("txtMode", updated.effectiveTxtMode());
             out.put("description", updated.description());
-            out.put("tables", s.fileDataService.listTables(updated.id()));
+            out.put("tables", rt.getFileDataService().listTables(updated.id()));
             JsonSupport.sendJson(ctx, 200, out);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
-            s.sendMissingOrRenamedError(ctx, "FILE", id, s.fileCatalog != null && s.fileCatalog.contains(id) ? 400 : 404, e.getMessage());
+            s.sendMissingOrRenamedError(ctx, rt, "FILE", id, rt.getFileCatalog() != null && rt.getFileCatalog().contains(id) ? 400 : 404, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 400, e.getMessage());
         }
     }
 
-    private void handleUnregisterFileDatasource(RoutingContext ctx) {
+    private void handleUnregisterFileDatasource(RoutingContext ctx, DatasheetRuntime rt) {
         String id = ctx.pathParam("id");
         String fullId = "file:" + FileDatasourceCatalog.normalizeId(id);
         try {
             s.iamService.requireDatasourcePermission(fullId, IamAction.DELETE);
-            if (s.fileCatalog == null || !s.fileCatalog.unregister(id)) {
-                s.sendMissingOrRenamedError(ctx, "FILE", id, 404, "File datasource not found: " + id);
+            if (rt.getFileCatalog() == null || !rt.getFileCatalog().unregister(id)) {
+                s.sendMissingOrRenamedError(ctx, rt, "FILE", id, 404, "File datasource not found: " + id);
                 return;
             }
-            s.iamService.cleanupDeletedResourcePermissions(s.datasheetManager.getActiveId(), IamResourceType.DATASOURCE, fullId);
-            s.datasheetManager.persistActive();
+            s.iamService.cleanupDeletedResourcePermissions(rt.getId(), IamResourceType.DATASOURCE, fullId);
+            rt.persist();
             JsonSupport.sendJson(ctx, 200, Map.of("status", "unregistered", "id", FileDatasourceCatalog.normalizeId(id)));
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         }
     }
 
-    private void handleGetFileText(RoutingContext ctx) {
+    private void handleGetFileText(RoutingContext ctx, DatasheetRuntime rt) {
         String id = ctx.pathParam("id");
         String normDs = "file:" + FileDatasourceCatalog.normalizeId(id);
         try {
-            List<String> tables = s.fileDataService.listTables(id);
+            List<String> tables = rt.getFileDataService().listTables(id);
             String table = tables.isEmpty() ? id : tables.getFirst();
             s.iamService.requireTablePermission(normDs, table, "read");
-            Map<String, Object> data = s.fileDataService.readRawText(id);
+            Map<String, Object> data = rt.getFileDataService().readRawText(id);
             String etag = HttpEtagSupport.strongEtagFromBytes(
                     String.valueOf(data.getOrDefault("content", "")).getBytes(java.nio.charset.StandardCharsets.UTF_8));
             if (HttpEtagSupport.sendNotModifiedIfMatches(ctx, etag, "no-cache")) {
@@ -644,17 +646,17 @@ public class ProgrammaticAndFileRoutes implements RouteModule {
                     .putHeader("Cache-Control", "no-cache");
             JsonSupport.sendJson(ctx, 200, data);
         } catch (IllegalArgumentException e) {
-            s.sendMissingOrRenamedError(ctx, "FILE", id, s.fileCatalog != null && s.fileCatalog.contains(id) ? 400 : 404, e.getMessage());
+            s.sendMissingOrRenamedError(ctx, rt, "FILE", id, rt.getFileCatalog() != null && rt.getFileCatalog().contains(id) ? 400 : 404, e.getMessage());
         } catch (Exception e) {
             RouterSupport.sendResourceException(ctx, e, 500);
         }
     }
 
-    private void handlePutFileText(RoutingContext ctx) {
+    private void handlePutFileText(RoutingContext ctx, DatasheetRuntime rt) {
         String id = ctx.pathParam("id");
         String normDs = "file:" + FileDatasourceCatalog.normalizeId(id);
         try {
-            List<String> tables = s.fileDataService.listTables(id);
+            List<String> tables = rt.getFileDataService().listTables(id);
             String table = tables.isEmpty() ? id : tables.getFirst();
             s.iamService.requireTablePermission(normDs, table, "update");
             JsonNode body = JsonSupport.readBodyTree(ctx);
@@ -662,8 +664,8 @@ public class ProgrammaticAndFileRoutes implements RouteModule {
                     ? body.get("content").asText()
                     : "";
             List<String> ifMatchHeaders = ctx.request().headers().getAll("If-Match");
-            Map<String, Object> result = s.fileDataService.writeRawTextWithPrecondition(id, content, ifMatchHeaders);
-            s.eventBus.publish("ROW_UPDATED", normDs, table);
+            Map<String, Object> result = rt.getFileDataService().writeRawTextWithPrecondition(id, content, ifMatchHeaders);
+            s.eventBus.publishForDatasheet(rt.getId(), "ROW_UPDATED", normDs, table);
             Object newEtag = result.get("etag");
             if (newEtag != null) {
                 ctx.response().putHeader("ETag", String.valueOf(newEtag));
@@ -676,47 +678,47 @@ public class ProgrammaticAndFileRoutes implements RouteModule {
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
-            s.sendMissingOrRenamedError(ctx, "FILE", id, s.fileCatalog != null && s.fileCatalog.contains(id) ? 400 : 404, e.getMessage());
+            s.sendMissingOrRenamedError(ctx, rt, "FILE", id, rt.getFileCatalog() != null && rt.getFileCatalog().contains(id) ? 400 : 404, e.getMessage());
         } catch (Exception e) {
             RouterSupport.sendResourceException(ctx, e, 500);
         }
     }
 
-    private void handleListFileTables(RoutingContext ctx) {
+    private void handleListFileTables(RoutingContext ctx, DatasheetRuntime rt) {
         String id = ctx.pathParam("id");
         String normDs = "file:" + FileDatasourceCatalog.normalizeId(id);
         try {
-            FileDatasourceConfig cfg = s.fileCatalog.get(id);
-            List<String> tables = s.filterReadableTables(normDs, s.fileDataService.listTables(id));
+            FileDatasourceConfig cfg = rt.getFileCatalog().get(id);
+            List<String> tables = s.filterReadableTables(normDs, rt.getFileDataService().listTables(id));
             JsonSupport.sendJson(ctx, 200, Map.of(
                     "datasourceId", normDs,
-                    "format", s.fileCatalog.resolveFormat(cfg).name(),
+                    "format", rt.getFileCatalog().resolveFormat(cfg).name(),
                     "tables", tables,
-                    "readOnly", s.fileDataService.isReadOnly(id),
+                    "readOnly", rt.getFileDataService().isReadOnly(id),
                     "supportsQuery", false));
         } catch (IllegalArgumentException e) {
-            s.sendMissingOrRenamedError(ctx, "FILE", id, 404, e.getMessage());
+            s.sendMissingOrRenamedError(ctx, rt, "FILE", id, 404, e.getMessage());
         } catch (Exception e) {
             RouterSupport.sendResourceException(ctx, e, 500);
         }
     }
 
-    private void handleFileSchema(RoutingContext ctx) {
+    private void handleFileSchema(RoutingContext ctx, DatasheetRuntime rt) {
         String id = ctx.pathParam("id");
         String table = ctx.pathParam("table");
         String normDs = "file:" + FileDatasourceCatalog.normalizeId(id);
         try {
             s.iamService.requireTablePermission(normDs, table, "read");
-            TableMetadata meta = s.enrichSchema(s.fileDataService.inspectTable(id, table));
+            TableMetadata meta = s.enrichSchema(rt, rt.getFileDataService().inspectTable(id, table));
             JsonSupport.sendJsonWithEtag(ctx, 200, meta, "no-cache");
         } catch (IllegalArgumentException e) {
-            s.sendMissingOrRenamedError(ctx, "FILE", id, 404, e.getMessage());
+            s.sendMissingOrRenamedError(ctx, rt, "FILE", id, 404, e.getMessage());
         } catch (Exception e) {
             RouterSupport.sendResourceException(ctx, e, 500);
         }
     }
 
-    private void handleAddFileColumn(RoutingContext ctx) {
+    private void handleAddFileColumn(RoutingContext ctx, DatasheetRuntime rt) {
         String id = ctx.pathParam("id");
         String table = ctx.pathParam("table");
         String normDs = "file:" + FileDatasourceCatalog.normalizeId(id);
@@ -727,27 +729,27 @@ public class ProgrammaticAndFileRoutes implements RouteModule {
             String defaultValue = body.has("defaultValue") && !body.get("defaultValue").isNull()
                     ? body.get("defaultValue").asText()
                     : null;
-            TableMetadata updated = s.enrichSchema(s.fileDataService.addColumn(id, table, name, defaultValue));
-            s.datasheetManager.persistActive();
-            s.eventBus.publish("SCHEMA_ALTERED", normDs, updated.tableName());
+            TableMetadata updated = s.enrichSchema(rt, rt.getFileDataService().addColumn(id, table, name, defaultValue));
+            rt.persist();
+            s.eventBus.publishForDatasheet(rt.getId(), "SCHEMA_ALTERED", normDs, updated.tableName());
             JsonSupport.sendJson(ctx, 201, updated);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
-            s.sendMissingOrRenamedError(ctx, "FILE", id, s.fileCatalog != null && s.fileCatalog.contains(id) ? 400 : 404, e.getMessage());
+            s.sendMissingOrRenamedError(ctx, rt, "FILE", id, rt.getFileCatalog() != null && rt.getFileCatalog().contains(id) ? 400 : 404, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, e.getMessage());
         }
     }
 
-    private void handleListFileRows(RoutingContext ctx) {
+    private void handleListFileRows(RoutingContext ctx, DatasheetRuntime rt) {
         String id = ctx.pathParam("id");
         String table = ctx.pathParam("table");
         String normDs = "file:" + FileDatasourceCatalog.normalizeId(id);
         RouterSupport.RowPageQuery q = RouterSupport.RowPageQuery.from(ctx);
         try {
             s.iamService.requireTablePermission(normDs, table, "read");
-            FileDataService.FileRowPage page = s.fileDataService.listRowsWithKeys(
+            FileDataService.FileRowPage page = rt.getFileDataService().listRowsWithKeys(
                     id, table, q.limit(), q.offset(), q.cursor(),
                     q.sortBy(), q.sortDir(), q.filter(), q.filterColumn(), q.includeTotal());
             Map<String, Object> payload = new LinkedHashMap<>();
@@ -762,25 +764,25 @@ public class ProgrammaticAndFileRoutes implements RouteModule {
             payload.put("rowEtags", HttpEtagSupport.strongRowEtags(page.result().getRows()));
             JsonSupport.sendJson(ctx, 200, payload);
         } catch (IllegalArgumentException e) {
-            s.sendMissingOrRenamedError(ctx, "FILE", id, 404, e.getMessage());
+            s.sendMissingOrRenamedError(ctx, rt, "FILE", id, 404, e.getMessage());
         } catch (Exception e) {
             RouterSupport.sendResourceException(ctx, e, 500);
         }
     }
 
-    private void handleInsertFileRow(RoutingContext ctx) {
+    private void handleInsertFileRow(RoutingContext ctx, DatasheetRuntime rt) {
         String dsId = "file:" + FileDatasourceCatalog.normalizeId(ctx.pathParam("id"));
-        s.executeGuardedInsert(ctx, dsId, ctx.pathParam("table"));
+        s.executeGuardedInsert(ctx, rt, dsId, ctx.pathParam("table"));
     }
 
-    private void handleUpdateFileRow(RoutingContext ctx) {
+    private void handleUpdateFileRow(RoutingContext ctx, DatasheetRuntime rt) {
         String dsId = "file:" + FileDatasourceCatalog.normalizeId(ctx.pathParam("id"));
         String override = HttpMethod.PUT.equals(ctx.request().method()) ? "PUT" : null;
-        s.executeGuardedUpdate(ctx, dsId, ctx.pathParam("table"), ctx.pathParam("pk"), override);
+        s.executeGuardedUpdate(ctx, rt, dsId, ctx.pathParam("table"), ctx.pathParam("pk"), override);
     }
 
-    private void handleDeleteFileRow(RoutingContext ctx) {
+    private void handleDeleteFileRow(RoutingContext ctx, DatasheetRuntime rt) {
         String dsId = "file:" + FileDatasourceCatalog.normalizeId(ctx.pathParam("id"));
-        s.executeGuardedDelete(ctx, dsId, ctx.pathParam("table"), ctx.pathParam("pk"));
+        s.executeGuardedDelete(ctx, rt, dsId, ctx.pathParam("table"), ctx.pathParam("pk"));
     }
 }

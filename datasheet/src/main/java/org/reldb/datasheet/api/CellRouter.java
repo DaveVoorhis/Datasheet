@@ -2,73 +2,13 @@ package org.reldb.datasheet.api;
 
 import io.vertx.core.Handler;
 import io.vertx.core.Vertx;
+import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpMethod;
 import io.vertx.ext.web.Router;
 import io.vertx.ext.web.RoutingContext;
 import io.vertx.ext.web.handler.BodyHandler;
 import io.vertx.ext.web.handler.StaticHandler;
 import lombok.extern.slf4j.Slf4j;
-import org.reldb.datasheet.server.FrontendSessionTracker;
-import org.reldb.datasheet.app.ApplicationCatalog;
-import org.reldb.datasheet.app.ApplicationDefinition;
-import org.reldb.datasheet.app.ApplicationPackageService;
-import org.reldb.datasheet.app.ApplicationService;
-import org.reldb.datasheet.backup.DatasheetBackupService;
-import org.reldb.datasheet.catalog.DatasourceCatalog;
-import org.reldb.datasheet.catalog.JdbcDataService;
-import org.reldb.datasheet.catalog.SchemaIntrospector;
-import org.reldb.datasheet.catalog.SqlSessionManager;
-import org.reldb.datasheet.code.CodeWorkspaceManager;
-import org.reldb.datasheet.config.CellConfig;
-import org.reldb.datasheet.debug.CodeDebugService;
-import org.reldb.datasheet.store.DatasheetManager;
-import org.reldb.datasheet.derived.DerivedDataService;
-import org.reldb.datasheet.derived.DerivedDatasourceCatalog;
-import org.reldb.datasheet.endpoint.EndpointDispatcher;
-import org.reldb.datasheet.endpoint.EndpointRegistry;
-import org.reldb.datasheet.endpoint.GitEndpointManifestLoader;
-import org.reldb.datasheet.erd.ErdExportService;
-import org.reldb.datasheet.erd.ErdService;
-import org.reldb.datasheet.execution.GitArtifactService;
-import org.reldb.datasheet.execution.GuardedMutationService;
-import org.reldb.datasheet.execution.HookRegistry;
-import org.reldb.datasheet.execution.LogicExecutor;
-import org.reldb.datasheet.execution.WorkerPoolRegistry;
-import org.reldb.datasheet.file.FileDataService;
-import org.reldb.datasheet.file.FileDatasourceCatalog;
-import org.reldb.datasheet.form.FormCatalog;
-import org.reldb.datasheet.form.FormCodeBehindService;
-import org.reldb.datasheet.form.FormService;
-import org.reldb.datasheet.form.FormViewWriteService;
-import org.reldb.datasheet.form.SubformQueryService;
-import org.reldb.datasheet.git.GitRepositoryManager;
-import org.reldb.datasheet.iam.IamService;
-import org.reldb.datasheet.lookup.LookupRegistry;
-import org.reldb.datasheet.lookup.LookupService;
-import org.reldb.datasheet.mcp.McpHttpTransport;
-import org.reldb.datasheet.mcp.McpServerService;
-import org.reldb.datasheet.migration.LiquibaseMigrationService;
-import org.reldb.datasheet.migrator.DatabaseMigratorService;
-import org.reldb.datasheet.peer.CellRegistry;
-import org.reldb.datasheet.peer.PeerCellClient;
-import org.reldb.datasheet.programmatic.ProgrammaticDataService;
-import org.reldb.datasheet.programmatic.ProgrammaticDatasourceCatalog;
-import org.reldb.datasheet.provider.DataProviderRegistry;
-import org.reldb.datasheet.report.ReportCatalog;
-import org.reldb.datasheet.report.ReportCodeBehindService;
-import org.reldb.datasheet.report.ReportExportService;
-import org.reldb.datasheet.report.ReportService;
-import org.reldb.datasheet.resource.ExposedResourceService;
-import org.reldb.datasheet.resource.ExternalDsCatalog;
-import org.reldb.datasheet.resource.ExternalDsDataService;
-import org.reldb.datasheet.rest.RestDataService;
-import org.reldb.datasheet.rest.RestDatasourceCatalog;
-import org.reldb.datasheet.stream.GridEventBus;
-import org.reldb.datasheet.stream.RowEditingRegistry;
-import org.reldb.datasheet.tx.TransactionCoordinator;
-import org.reldb.datasheet.type.DatasheetTypeService;
-import org.reldb.datasheet.update.UpdateCatalog;
-import org.reldb.datasheet.update.UpdateService;
 import org.reldb.datasheet.api.routes.ApplicationAndPwaRoutes;
 import org.reldb.datasheet.api.routes.AuthRoutes;
 import org.reldb.datasheet.api.routes.CellInfoAndDatasheetRoutes;
@@ -92,10 +32,25 @@ import org.reldb.datasheet.api.routes.StreamingRoutes;
 import org.reldb.datasheet.api.routes.SystemAndEndpointRoutes;
 import org.reldb.datasheet.api.routes.UpdateRoutes;
 import org.reldb.datasheet.api.routes.ViewRoutes;
+import org.reldb.datasheet.app.ApplicationDefinition;
+import org.reldb.datasheet.backup.DatasheetBackupService;
+import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.execution.WorkerPoolRegistry;
+import org.reldb.datasheet.iam.IamService;
+import org.reldb.datasheet.mcp.McpHttpTransport;
+import org.reldb.datasheet.mcp.McpServerService;
+import org.reldb.datasheet.server.FrontendSessionTracker;
+import org.reldb.datasheet.store.DatasheetManager;
+import org.reldb.datasheet.stream.GridEventBus;
+import org.reldb.datasheet.stream.RowEditingRegistry;
+import org.reldb.datasheet.tx.TransactionCoordinator;
+
+import java.nio.charset.StandardCharsets;
 
 /**
  * Central REST Router facade for the Cell Engine ("Cell API").
- * Delegates route groups to cohesive modules under {@code api.routes} sharing {@link RouterSupport}.
+ * Cell-level routes live at root ({@code /api/v1/...}); all datasheet-scoped routes
+ * live exclusively under {@code /datasheets/:dsId/...}.
  */
 @Slf4j
 public class CellRouter implements AutoCloseable {
@@ -104,73 +59,27 @@ public class CellRouter implements AutoCloseable {
 
     public CellRouter(
             CellConfig config,
-            DatasourceCatalog catalog,
-            RestDatasourceCatalog restCatalog,
-            ExternalDsCatalog externalDsCatalog,
-            DerivedDatasourceCatalog derivedCatalog,
-            SchemaIntrospector introspector,
-            JdbcDataService dataService,
-            RestDataService restDataService,
-            ExternalDsDataService externalDsDataService,
-            DerivedDataService derivedDataService,
-            ExposedResourceService exposedResourceService,
-            DataProviderRegistry providerRegistry,
-            GitRepositoryManager gitManager,
-            HookRegistry hookRegistry,
-            LogicExecutor logicExecutor,
-            GuardedMutationService mutationService,
-            EndpointRegistry endpointRegistry,
-            EndpointDispatcher endpointDispatcher,
-            GitEndpointManifestLoader manifestLoader,
-            CellRegistry cellRegistry,
-            PeerCellClient peerClient,
-            TransactionCoordinator txCoordinator,
             DatasheetManager datasheetManager,
+            DatasheetBackupService datasheetBackupService,
             McpServerService mcpService,
             GridEventBus eventBus,
+            RowEditingRegistry rowEditingRegistry,
             IamService iamService,
-            GitArtifactService artifactService,
-            WorkerPoolRegistry workerPool) {
+            WorkerPoolRegistry workerPool,
+            TransactionCoordinator txCoordinator,
+            FrontendSessionTracker frontendTracker) {
         this.support = new RouterSupport(
-                config, catalog, restCatalog, externalDsCatalog, derivedCatalog, introspector,
-                dataService, restDataService, externalDsDataService, derivedDataService, exposedResourceService,
-                providerRegistry, gitManager, hookRegistry, logicExecutor, mutationService,
-                endpointRegistry, endpointDispatcher, manifestLoader,
-                cellRegistry, peerClient, txCoordinator, datasheetManager, mcpService,
-                eventBus, iamService, artifactService, workerPool);
+                config,
+                datasheetManager,
+                datasheetBackupService,
+                mcpService,
+                eventBus,
+                rowEditingRegistry,
+                iamService,
+                workerPool,
+                txCoordinator,
+                frontendTracker);
     }
-
-    public void setMigrationService(LiquibaseMigrationService v) { support.migrationService = v; }
-    public void setLookupRegistry(LookupRegistry v) { support.lookupRegistry = v; }
-    public void setLookupService(LookupService v) { support.lookupService = v; }
-    public void setProgrammaticCatalog(ProgrammaticDatasourceCatalog v) { support.programmaticCatalog = v; }
-    public void setProgrammaticDataService(ProgrammaticDataService v) { support.programmaticDataService = v; }
-    public void setFileCatalog(FileDatasourceCatalog v) { support.fileCatalog = v; }
-    public void setFileDataService(FileDataService v) { support.fileDataService = v; }
-    public void setFormCatalog(FormCatalog v) { support.formCatalog = v; }
-    public void setFormService(FormService v) { support.formService = v; }
-    public void setApplicationCatalog(ApplicationCatalog v) { support.applicationCatalog = v; }
-    public void setApplicationService(ApplicationService v) { support.applicationService = v; }
-    public void setApplicationPackageService(ApplicationPackageService v) { support.applicationPackageService = v; }
-    public void setDatasheetBackupService(DatasheetBackupService v) { support.datasheetBackupService = v; }
-    public void setReportCatalog(ReportCatalog v) { support.reportCatalog = v; }
-    public void setReportService(ReportService v) { support.reportService = v; }
-    public void setReportExportService(ReportExportService v) { support.reportExportService = v; }
-    public void setReportCodeBehindService(ReportCodeBehindService v) { support.reportCodeBehindService = v; }
-    public void setErdService(ErdService v) { support.erdService = v; }
-    public void setErdExportService(ErdExportService v) { support.erdExportService = v; }
-    public void setDatabaseMigratorService(DatabaseMigratorService v) { support.databaseMigratorService = v; }
-    public void setFormCodeBehindService(FormCodeBehindService v) { support.formCodeBehindService = v; }
-    public void setFormViewWriteService(FormViewWriteService v) { support.formViewWriteService = v; }
-    public void setSubformQueryService(SubformQueryService v) { support.subformQueryService = v; }
-    public void setTypeService(DatasheetTypeService v) { support.typeService = v; }
-    public void setSqlSessionManager(SqlSessionManager v) { support.sqlSessionManager = v; }
-    public void setFrontendTracker(FrontendSessionTracker v) { support.frontendTracker = v; }
-    public void setRowEditingRegistry(RowEditingRegistry v) { support.rowEditingRegistry = v; }
-    public void setCodeWorkspaceManager(CodeWorkspaceManager v) { support.codeWorkspaceManager = v; }
-    public void setCodeDebugService(CodeDebugService v) { support.codeDebugService = v; }
-    public void setUpdateCatalog(UpdateCatalog v) { support.updateCatalog = v; }
-    public void setUpdateService(UpdateService v) { support.updateService = v; }
 
     public Router build(Vertx vertx) {
         Router router = Router.router(vertx);
@@ -179,7 +88,8 @@ public class CellRouter implements AutoCloseable {
         router.route().handler(RouterSupport::addSecurityHeaders);
         Handler<RoutingContext> bodyHandler = BodyHandler.create().setBodyLimit(64L * 1024L * 1024L);
         router.route().handler(ctx -> {
-            if (DatasheetBackupRoutes.isStreamingBinaryBackupUpload(ctx)) {
+            if (DatasheetBackupRoutes.isStreamingBinaryBackupUpload(ctx)
+                    || "websocket".equalsIgnoreCase(ctx.request().getHeader("Upgrade"))) {
                 ctx.request().pause();
                 ctx.next();
             } else {
@@ -191,23 +101,26 @@ public class CellRouter implements AutoCloseable {
         new HealthAndSessionRoutes(support).register(router);
         new AuthRoutes(support).register(router);
 
-        // 2. Offline IAM Authentication Middleware for /api/* and /endpoints*
+        // 2. Offline IAM Authentication Middleware for Cell API and datasheet-scoped APIs/endpoints
         Handler<RoutingContext> authPreHandler = support::authenticateRequest;
         router.route("/api/*").handler(authPreHandler);
-        router.route("/endpoints").handler(authPreHandler);
-        router.route("/endpoints/*").handler(authPreHandler);
+        router.route(RouterSupport.DS_PREFIX + "/api/*").handler(authPreHandler);
+        router.route(RouterSupport.DS_PREFIX + "/endpoints").handler(authPreHandler);
+        router.route(RouterSupport.DS_PREFIX + "/endpoints/*").handler(authPreHandler);
+        router.route(RouterSupport.DS_PREFIX + "/stream/*").handler(authPreHandler);
+        router.route(RouterSupport.DS_PREFIX + "/ws/*").handler(authPreHandler);
 
         // 3. Standalone Bundled Application Guard
         ApplicationAndPwaRoutes appRoutes = new ApplicationAndPwaRoutes(support);
         if (support.config.standaloneAppId() != null) {
             router.route("/api/*").handler(appRoutes::enforceStandaloneMode);
-            router.route("/endpoints").handler(appRoutes::enforceStandaloneMode);
-            router.route("/endpoints/*").handler(appRoutes::enforceStandaloneMode);
+            router.route(RouterSupport.DS_PREFIX).handler(appRoutes::enforceStandaloneMode);
+            router.route(RouterSupport.DS_PREFIX + "/*").handler(appRoutes::enforceStandaloneMode);
             router.route("/mcp").handler(appRoutes::enforceStandaloneMode);
             router.route("/mcp/*").handler(appRoutes::enforceStandaloneMode);
         }
 
-        // 4. Authenticated API Route Modules
+        // 4. Route Modules (Cell-level at root; datasheet-scoped exclusively under /datasheets/:dsId/...)
         new IamRoutes(support).register(router);
         new StreamingRoutes(support).register(router);
         new DatasheetBackupRoutes(support).register(router);
@@ -230,7 +143,7 @@ public class CellRouter implements AutoCloseable {
         new CodeDebugRoutes(support).register(router);
         new PeerAndTransactionRoutes(support).register(router);
 
-        // 5. Model Context Protocol (MCP) Server Surface
+        // 5. Model Context Protocol (MCP) Server Surface (Cell-level & fixed-datasheet)
         McpHttpTransport mcpHttp = new McpHttpTransport(support.mcpService);
         mcpHttp.setIamService(support.iamService);
         mcpHttp.setAllowedOrigins(support.config.corsOrigins());
@@ -240,6 +153,12 @@ public class CellRouter implements AutoCloseable {
         router.delete("/mcp").handler(mcpHttp::handleDeleteSession);
         router.get("/mcp/sse").handler(mcpHttp::handleLegacySse);
         router.post("/mcp/messages").blockingHandler(mcpHttp::handleLegacyMessages, false);
+
+        router.post(RouterSupport.DS_PREFIX + "/mcp").blockingHandler(mcpHttp::handlePost, false);
+        router.get(RouterSupport.DS_PREFIX + "/mcp").handler(mcpHttp::handleGetSse);
+        router.delete(RouterSupport.DS_PREFIX + "/mcp").handler(mcpHttp::handleDeleteSession);
+        router.get(RouterSupport.DS_PREFIX + "/mcp/sse").handler(mcpHttp::handleLegacySse);
+        router.post(RouterSupport.DS_PREFIX + "/mcp/messages").blockingHandler(mcpHttp::handleLegacyMessages, false);
 
         // 6. Dynamic Grid UI & Form-Only Application Player
         Handler<RoutingContext> pageLoadNotifier = ctx -> {
@@ -255,10 +174,13 @@ public class CellRouter implements AutoCloseable {
         router.get("/app.html").handler(pageLoadNotifier);
         router.get("/forms/:formId").handler(pageLoadNotifier);
         router.get("/reports/:reportId").handler(pageLoadNotifier);
-        router.get("/apps/:appId").handler(pageLoadNotifier);
-        router.get("/apps/:appId/").handler(pageLoadNotifier);
-        router.get("/apps/:appId/forms/:formId").handler(pageLoadNotifier);
-        router.get("/apps/:appId/reports/:reportId").handler(pageLoadNotifier);
+        router.get(RouterSupport.DS_PREFIX).handler(pageLoadNotifier);
+        router.get(RouterSupport.DS_PREFIX + "/").handler(pageLoadNotifier);
+        router.get(RouterSupport.DS_PREFIX + "/index.html").handler(pageLoadNotifier);
+        router.get(RouterSupport.DS_PREFIX + "/apps/:appId").handler(pageLoadNotifier);
+        router.get(RouterSupport.DS_PREFIX + "/apps/:appId/").handler(pageLoadNotifier);
+        router.get(RouterSupport.DS_PREFIX + "/apps/:appId/forms/:formId").handler(pageLoadNotifier);
+        router.get(RouterSupport.DS_PREFIX + "/apps/:appId/reports/:reportId").handler(pageLoadNotifier);
 
         if (support.config.standaloneAppId() != null) {
             Handler<RoutingContext> serveStandaloneShell = appRoutes::serveAppPlayerHtml;
@@ -277,23 +199,29 @@ public class CellRouter implements AutoCloseable {
                     JsonSupport.sendError(ctx, 404, "Application not found in standalone mode: " + requested);
                 }
             };
-            router.get("/").handler(serveStandaloneShell);
-            router.get("/index.html").handler(serveStandaloneShell);
-            router.get("/app.html").handler(serveStandaloneShell);
-            router.get("/forms/:formId").handler(serveStandaloneSpaSubroute);
-            router.get("/reports/:reportId").handler(serveStandaloneSpaSubroute);
-            router.get("/apps/:appId").handler(serveMatchingStandaloneApp);
-            router.get("/apps/:appId/").handler(serveMatchingStandaloneApp);
-            router.get("/apps/:appId/forms/:formId").handler(serveMatchingStandaloneApp);
-            router.get("/apps/:appId/reports/:reportId").handler(serveMatchingStandaloneApp);
+            router.get("/").blockingHandler(serveStandaloneShell, false);
+            router.get("/index.html").blockingHandler(serveStandaloneShell, false);
+            router.get("/app.html").blockingHandler(serveStandaloneShell, false);
+            router.get("/forms/:formId").blockingHandler(serveStandaloneSpaSubroute, false);
+            router.get("/reports/:reportId").blockingHandler(serveStandaloneSpaSubroute, false);
+            router.get(RouterSupport.DS_PREFIX + "/apps/:appId").blockingHandler(serveMatchingStandaloneApp, false);
+            router.get(RouterSupport.DS_PREFIX + "/apps/:appId/").blockingHandler(serveMatchingStandaloneApp, false);
+            router.get(RouterSupport.DS_PREFIX + "/apps/:appId/forms/:formId").blockingHandler(serveMatchingStandaloneApp, false);
+            router.get(RouterSupport.DS_PREFIX + "/apps/:appId/reports/:reportId").blockingHandler(serveMatchingStandaloneApp, false);
         } else {
+            Handler<RoutingContext> serveWorkbenchShell = this::serveIndexHtml;
+            router.get(RouterSupport.DS_PREFIX).blockingHandler(serveWorkbenchShell, false);
+            router.get(RouterSupport.DS_PREFIX + "/").blockingHandler(serveWorkbenchShell, false);
+            router.get(RouterSupport.DS_PREFIX + "/index.html").blockingHandler(serveWorkbenchShell, false);
+
             Handler<RoutingContext> serveAppShell = appRoutes::serveAppPlayerHtml;
-            router.get("/app.html").handler(serveAppShell);
-            router.get("/apps/:appId").handler(serveAppShell);
-            router.get("/apps/:appId/").handler(serveAppShell);
-            router.get("/apps/:appId/forms/:formId").handler(serveAppShell);
-            router.get("/apps/:appId/reports/:reportId").handler(serveAppShell);
+            router.get("/app.html").blockingHandler(serveAppShell, false);
+            router.get(RouterSupport.DS_PREFIX + "/apps/:appId").blockingHandler(serveAppShell, false);
+            router.get(RouterSupport.DS_PREFIX + "/apps/:appId/").blockingHandler(serveAppShell, false);
+            router.get(RouterSupport.DS_PREFIX + "/apps/:appId/forms/:formId").blockingHandler(serveAppShell, false);
+            router.get(RouterSupport.DS_PREFIX + "/apps/:appId/reports/:reportId").blockingHandler(serveAppShell, false);
         }
+
         router.route("/*").handler(this::handleStaticAssetEtag);
         router.route("/*").handler(StaticHandler.create("webroot").setCachingEnabled(false));
 
@@ -304,6 +232,23 @@ public class CellRouter implements AutoCloseable {
         });
 
         return router;
+    }
+
+    private void serveIndexHtml(RoutingContext ctx) {
+        try {
+            String html = support.loadIndexHtml();
+            if (html == null) {
+                JsonSupport.sendError(ctx, 404, "Web resource not found: webroot/index.html");
+                return;
+            }
+            ctx.response()
+                    .setStatusCode(200)
+                    .putHeader("Content-Type", "text/html; charset=utf-8")
+                    .putHeader("Cache-Control", "no-cache, no-store, must-revalidate")
+                    .end(Buffer.buffer(html.getBytes(StandardCharsets.UTF_8)));
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, "Failed serving web resource: " + e.getMessage());
+        }
     }
 
     private void handleStaticAssetEtag(RoutingContext ctx) {

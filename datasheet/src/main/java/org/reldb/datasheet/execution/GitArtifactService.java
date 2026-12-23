@@ -57,6 +57,7 @@ public class GitArtifactService {
     }
 
     private final Path artifactsRoot;
+    private final String datasheetId;
     private final GitRepositoryManager gitManager;
     private final Map<String, BuiltArtifact> cache = new ConcurrentHashMap<>();
     private final Map<String, Object> buildLocks = new ConcurrentHashMap<>();
@@ -64,7 +65,14 @@ public class GitArtifactService {
     private volatile boolean allowInProcessDiscovery = true;
 
     public GitArtifactService(Path dataDir, GitRepositoryManager gitManager) {
-        this.artifactsRoot = dataDir.toAbsolutePath().normalize().resolve("artifacts");
+        this(dataDir, "default", gitManager);
+    }
+
+    public GitArtifactService(Path dataDir, String datasheetId, GitRepositoryManager gitManager) {
+        this.datasheetId = (datasheetId == null || datasheetId.isBlank()) ? "default" : datasheetId.trim();
+        this.artifactsRoot = dataDir.toAbsolutePath().normalize()
+                .resolve("artifacts")
+                .resolve(sanitize(this.datasheetId));
         this.gitManager = gitManager;
     }
 
@@ -83,7 +91,7 @@ public class GitArtifactService {
                 .orElseThrow(() -> new IllegalArgumentException(
                         "Cannot resolve commit/ref '" + refOrCommitHash + "' in repo '" + repo + "'"));
         String runtimeKind = normalizeRuntimeKind(runtime);
-        String cacheKey = repo + "@" + commitHash + ":" + runtimeKind;
+        String cacheKey = datasheetId + ":" + repo + "@" + commitHash + ":" + runtimeKind;
 
         Object lock = buildLocks.computeIfAbsent(cacheKey, _ -> new Object());
         synchronized (lock) {
@@ -131,7 +139,7 @@ public class GitArtifactService {
     }
 
     private synchronized BuiltArtifact buildJvmArtifact(String repo, String commitHash) throws IOException {
-        String artifactKey = repo + "@" + commitHash;
+        String artifactKey = sanitize(datasheetId) + ":" + repo + "@" + commitHash;
         Path commitDir = artifactsRoot.resolve(sanitize(repo)).resolve(commitHash).resolve("jvm");
         Files.createDirectories(commitDir);
 
@@ -268,7 +276,7 @@ public class GitArtifactService {
             String commitHash,
             String runtimeKind,
             String... extensions) throws IOException {
-        String artifactKey = repo + "@" + commitHash;
+        String artifactKey = sanitize(datasheetId) + ":" + repo + "@" + commitHash;
         Path targetDir = artifactsRoot.resolve(sanitize(repo)).resolve(commitHash).resolve(runtimeKind);
         Files.createDirectories(targetDir);
 

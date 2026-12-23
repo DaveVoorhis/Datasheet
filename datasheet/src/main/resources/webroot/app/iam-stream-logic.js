@@ -5,7 +5,7 @@ import { writeStorage } from "./storage.js";
 import { closeWorkspacePanel, els, openWorkspacePanel } from "./dom.js";
 import { connectionState, heartbeatState, state } from "./state.js";
 import { confirmDestructiveAction, escapeHtml, formatApiErrorMessage, getActiveDatasourceId, showBanner } from "./utils.js";
-import { apiJson } from "./api.js";
+import { apiJson, dsUrl } from "./api.js";
 import {
     clearPendingWsPong,
     clearWsCloseProbeTimer,
@@ -344,7 +344,7 @@ export function connectSseFallback() {
     const params = new URLSearchParams();
     if (state.authToken) params.set("token", state.authToken);
     params.set("clientId", getFrontendClientId());
-    const es = new EventSource(`/api/v1/stream/events?${params.toString()}`);
+    const es = new EventSource(dsUrl(`/stream/events?${params.toString()}`));
     state.sseConn = es;
     es.onopen = () => {
         state.streamTransport = "sse";
@@ -420,7 +420,7 @@ export function connectLiveStream() {
     const params = new URLSearchParams();
     if (state.authToken) params.set("token", state.authToken);
     params.set("clientId", getFrontendClientId());
-    const wsUrl = `${proto}//${window.location.host}/api/v1/ws/grid?${params.toString()}`;
+    const wsUrl = `${proto}//${window.location.host}${dsUrl(`/ws/grid?${params.toString()}`)}`;
     let openedOnce = false;
     try {
         const ws = new WebSocket(wsUrl);

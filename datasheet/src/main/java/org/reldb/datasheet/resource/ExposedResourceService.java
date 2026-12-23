@@ -38,6 +38,8 @@ public class ExposedResourceService {
     private final DataProviderRegistry providerRegistry;
     private final Map<String, ExposedDatasourceResource> resources = new ConcurrentHashMap<>();
     @Setter
+    private volatile String datasheetId = "default";
+    @Setter
     private volatile IamService iamService;
     @Setter
     private volatile DatasheetTypeService typeService;
@@ -78,7 +80,7 @@ public class ExposedResourceService {
                 existing != null ? existing.createdAt() : null);
         resources.put(storedName, resource);
         log.info("Exposed datasource '{}' ({}) as {}",
-                resource.datasourceId(), resource.sourceKind(), resource.uriForCell(cellId));
+                resource.datasourceId(), resource.sourceKind(), resource.uriForCell(cellId, datasheetId));
         return resource;
     }
 
@@ -377,7 +379,8 @@ public class ExposedResourceService {
         GridDataProvider provider = resolveQuietly(res.datasourceId());
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("resourceName", res.resourceName());
-        map.put("resourceUri", res.uriForCell(cellId));
+        map.put("resourceUri", res.uriForCell(cellId, datasheetId));
+        map.put("datasheetId", datasheetId);
         map.put("datasourceId", res.datasourceId());
         map.put("sourceKind", res.sourceKind());
         map.put("description", res.description());

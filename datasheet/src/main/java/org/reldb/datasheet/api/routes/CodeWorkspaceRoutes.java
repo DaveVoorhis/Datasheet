@@ -11,6 +11,7 @@ import org.reldb.datasheet.api.PreconditionFailedException;
 import org.reldb.datasheet.api.RouterSupport;
 import org.reldb.datasheet.code.CodeConflictException;
 import org.reldb.datasheet.iam.IamPrincipal;
+import org.reldb.datasheet.store.DatasheetRuntime;
 
 import java.net.InetAddress;
 import java.net.URLDecoder;
@@ -20,8 +21,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * REST route module for the unified {@code code/} workspace: status, settings, conflict-safe file CRUD,
- * build/reload, component scaffolding, Git status/commit, and loopback-only Open-in-IDE launching.
+ * REST route module for a datasheet's unified {@code code/} workspace.
  */
 @RequiredArgsConstructor
 public class CodeWorkspaceRoutes implements RouteModule {
@@ -30,26 +30,19 @@ public class CodeWorkspaceRoutes implements RouteModule {
 
     @Override
     public void register(Router router) {
-        router.get("/api/v1/code/workspace").blockingHandler(s.blocking(this::handleGetWorkspace), false);
-        router.put("/api/v1/code/workspace/settings").blockingHandler(s.blocking(this::handleUpdateSettings), false);
-        router.get("/api/v1/code/files").blockingHandler(s.blocking(this::handleListFiles), false);
-        router.get("/api/v1/code/search").blockingHandler(s.blocking(this::handleSearchFiles), false);
-        router.get("/api/v1/code/files/*").blockingHandler(s.blocking(this::handleReadFile), false);
-        router.put("/api/v1/code/files/*").blockingHandler(s.blocking(this::handleWriteFile), false);
-        router.delete("/api/v1/code/files/*").blockingHandler(s.blocking(this::handleDeleteFile), false);
-        router.post("/api/v1/code/build").blockingHandler(s.blocking(this::handleBuild), false);
-        router.post("/api/v1/code/scaffold").blockingHandler(s.blocking(this::handleScaffold), false);
-        router.get("/api/v1/code/git/status").blockingHandler(s.blocking(this::handleGitStatus), false);
-        router.post("/api/v1/code/git/commit").blockingHandler(s.blocking(this::handleGitCommit), false);
-        router.post("/api/v1/code/open-ide").blockingHandler(s.blocking(this::handleOpenIde), false);
-    }
-
-    private boolean isManagerUnavailable(RoutingContext ctx) {
-        if (s.codeWorkspaceManager == null) {
-            JsonSupport.sendError(ctx, 503, "CodeWorkspaceManager unavailable");
-            return true;
-        }
-        return false;
+        String p = RouterSupport.DS_PREFIX;
+        router.get(p + "/api/v1/code/workspace").blockingHandler(s.blockingDs(this::handleGetWorkspace), false);
+        router.put(p + "/api/v1/code/workspace/settings").blockingHandler(s.blockingDs(this::handleUpdateSettings), false);
+        router.get(p + "/api/v1/code/files").blockingHandler(s.blockingDs(this::handleListFiles), false);
+        router.get(p + "/api/v1/code/search").blockingHandler(s.blockingDs(this::handleSearchFiles), false);
+        router.get(p + "/api/v1/code/files/*").blockingHandler(s.blockingDs(this::handleReadFile), false);
+        router.put(p + "/api/v1/code/files/*").blockingHandler(s.blockingDs(this::handleWriteFile), false);
+        router.delete(p + "/api/v1/code/files/*").blockingHandler(s.blockingDs(this::handleDeleteFile), false);
+        router.post(p + "/api/v1/code/build").blockingHandler(s.blockingDs(this::handleBuild), false);
+        router.post(p + "/api/v1/code/scaffold").blockingHandler(s.blockingDs(this::handleScaffold), false);
+        router.get(p + "/api/v1/code/git/status").blockingHandler(s.blockingDs(this::handleGitStatus), false);
+        router.post(p + "/api/v1/code/git/commit").blockingHandler(s.blockingDs(this::handleGitCommit), false);
+        router.post(p + "/api/v1/code/open-ide").blockingHandler(s.blockingDs(this::handleOpenIde), false);
     }
 
     private static JsonNode readBodyObject(RoutingContext ctx) throws Exception {
@@ -64,13 +57,11 @@ public class CodeWorkspaceRoutes implements RouteModule {
         return !s.iamService.isAuthEnabled() || s.iamService.isAdmin(principal);
     }
 
-    private void handleGetWorkspace(RoutingContext ctx) {
-        if (isManagerUnavailable(ctx)) return;
-        JsonSupport.sendJsonWithEtag(ctx, 200, s.codeWorkspaceManager.getWorkspaceSummary(isAdmin()), "no-cache", "Authorization");
+    private void handleGetWorkspace(RoutingContext ctx, DatasheetRuntime rt) {
+        JsonSupport.sendJsonWithEtag(ctx, 200, rt.getCodeWorkspaceManager().getWorkspaceSummary(isAdmin()), "no-cache", "Authorization");
     }
 
-    private void handleUpdateSettings(RoutingContext ctx) {
-        if (isManagerUnavailable(ctx)) return;
+    private void handleUpdateSettings(RoutingContext ctx, DatasheetRuntime rt) {
         try {
             s.iamService.requireAdmin();
             JsonNode body = readBodyObject(ctx);
@@ -79,9 +70,8 @@ public class CodeWorkspaceRoutes implements RouteModule {
                 return;
             }
             String nextCodeDir = body.get("codeDir").isNull() ? null : body.get("codeDir").asText("");
-            String activeId = s.datasheetManager.getActiveId();
-            s.datasheetManager.updateMetadata(activeId, null, null, nextCodeDir, true);
-            JsonSupport.sendJson(ctx, 200, s.codeWorkspaceManager.getWorkspaceSummary(true));
+            rt.updateMetadata(null, null, nextCodeDir, true);
+            JsonSupport.sendJson(ctx, 200, rt.getCodeWorkspaceManager().getWorkspaceSummary(true));
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
@@ -91,19 +81,17 @@ public class CodeWorkspaceRoutes implements RouteModule {
         }
     }
 
-    private void handleListFiles(RoutingContext ctx) {
-        if (isManagerUnavailable(ctx)) return;
+    private void handleListFiles(RoutingContext ctx, DatasheetRuntime rt) {
         try {
             JsonSupport.sendJsonWithEtag(ctx, 200, Map.of(
-                    "files", s.codeWorkspaceManager.listFiles(),
-                    "workspace", s.codeWorkspaceManager.getWorkspaceSummary(isAdmin())), "no-cache", "Authorization");
+                    "files", rt.getCodeWorkspaceManager().listFiles(),
+                    "workspace", rt.getCodeWorkspaceManager().getWorkspaceSummary(isAdmin())), "no-cache", "Authorization");
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, e.getMessage());
         }
     }
 
-    private void handleSearchFiles(RoutingContext ctx) {
-        if (isManagerUnavailable(ctx)) return;
+    private void handleSearchFiles(RoutingContext ctx, DatasheetRuntime rt) {
         String q = ctx.queryParams().get("q");
         boolean caseSensitive = "true".equalsIgnoreCase(ctx.queryParams().get("caseSensitive"));
         boolean regex = "true".equalsIgnoreCase(ctx.queryParams().get("regex"));
@@ -119,7 +107,7 @@ public class CodeWorkspaceRoutes implements RouteModule {
             }
         }
         try {
-            JsonSupport.sendJson(ctx, 200, s.codeWorkspaceManager.searchFiles(q, caseSensitive, regex, lang, limit));
+            JsonSupport.sendJson(ctx, 200, rt.getCodeWorkspaceManager().searchFiles(q, caseSensitive, regex, lang, limit));
         } catch (IllegalArgumentException e) {
             JsonSupport.sendError(ctx, 400, e.getMessage());
         } catch (Exception e) {
@@ -127,11 +115,10 @@ public class CodeWorkspaceRoutes implements RouteModule {
         }
     }
 
-    private void handleReadFile(RoutingContext ctx) {
-        if (isManagerUnavailable(ctx)) return;
+    private void handleReadFile(RoutingContext ctx, DatasheetRuntime rt) {
         String relPath = decodeWildcard(ctx);
         try {
-            Map<String, Object> file = s.codeWorkspaceManager.readFile(relPath);
+            Map<String, Object> file = rt.getCodeWorkspaceManager().readFile(relPath);
             String etag = HttpEtagSupport.strongEtagForSha256(String.valueOf(file.get("sha256")));
             if (HttpEtagSupport.sendNotModifiedIfMatches(ctx, etag, "no-cache")) {
                 return;
@@ -151,8 +138,7 @@ public class CodeWorkspaceRoutes implements RouteModule {
         }
     }
 
-    private void handleWriteFile(RoutingContext ctx) {
-        if (isManagerUnavailable(ctx)) return;
+    private void handleWriteFile(RoutingContext ctx, DatasheetRuntime rt) {
         String relPath = decodeWildcard(ctx);
         try {
             s.iamService.requireAdmin();
@@ -163,7 +149,7 @@ public class CodeWorkspaceRoutes implements RouteModule {
             String expectedSha = RouterSupport.textOrNull(body, "expectedSha256");
             List<String> ifMatchHeaders = ctx.request().headers().getAll("If-Match");
             boolean autoBuild = !body.has("autoBuild") || body.path("autoBuild").asBoolean(true);
-            Map<String, Object> result = s.codeWorkspaceManager.writeFileWithPrecondition(
+            Map<String, Object> result = rt.getCodeWorkspaceManager().writeFileWithPrecondition(
                     relPath, content, expectedSha, ifMatchHeaders, autoBuild);
             String newEtag = HttpEtagSupport.strongEtagForSha256(String.valueOf(result.get("sha256")));
             if (newEtag != null) {
@@ -195,13 +181,12 @@ public class CodeWorkspaceRoutes implements RouteModule {
         }
     }
 
-    private void handleDeleteFile(RoutingContext ctx) {
-        if (isManagerUnavailable(ctx)) return;
+    private void handleDeleteFile(RoutingContext ctx, DatasheetRuntime rt) {
         String relPath = decodeWildcard(ctx);
         try {
             s.iamService.requireAdmin();
             List<String> ifMatchHeaders = ctx.request().headers().getAll("If-Match");
-            JsonSupport.sendJson(ctx, 200, s.codeWorkspaceManager.deleteFileWithPrecondition(relPath, ifMatchHeaders));
+            JsonSupport.sendJson(ctx, 200, rt.getCodeWorkspaceManager().deleteFileWithPrecondition(relPath, ifMatchHeaders));
         } catch (PreconditionFailedException e) {
             HttpEtagSupport.sendPreconditionFailed(
                     ctx, e.getStatusCode(), e.getCurrentEtag(), e.getMessage(), e.getDetails());
@@ -215,14 +200,13 @@ public class CodeWorkspaceRoutes implements RouteModule {
         }
     }
 
-    private void handleBuild(RoutingContext ctx) {
-        if (isManagerUnavailable(ctx)) return;
+    private void handleBuild(RoutingContext ctx, DatasheetRuntime rt) {
         try {
             s.iamService.requireAdmin();
             JsonNode body = readBodyObject(ctx);
             String language = RouterSupport.textOrNull(body, "language");
             boolean useMaven = body.path("useMaven").asBoolean(false);
-            JsonSupport.sendJson(ctx, 200, s.codeWorkspaceManager.build(language, useMaven));
+            JsonSupport.sendJson(ctx, 200, rt.getCodeWorkspaceManager().build(language, useMaven));
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
@@ -232,8 +216,7 @@ public class CodeWorkspaceRoutes implements RouteModule {
         }
     }
 
-    private void handleScaffold(RoutingContext ctx) {
-        if (isManagerUnavailable(ctx)) return;
+    private void handleScaffold(RoutingContext ctx, DatasheetRuntime rt) {
         try {
             s.iamService.requireAdmin();
             JsonNode body = readBodyObject(ctx);
@@ -246,9 +229,9 @@ public class CodeWorkspaceRoutes implements RouteModule {
             Map<String, Object> target = (body.has("target") && body.get("target").isObject())
                     ? JsonSupport.MAPPER.convertValue(body.get("target"), new TypeReference<>() {})
                     : Map.of();
-            Map<String, Object> result = s.codeWorkspaceManager.scaffoldComponent(kind, language, pluginName, target, filePath, withTest, bind);
+            Map<String, Object> result = rt.getCodeWorkspaceManager().scaffoldComponent(kind, language, pluginName, target, filePath, withTest, bind);
             if (Boolean.TRUE.equals(result.get("bound"))) {
-                s.datasheetManager.persistActive();
+                rt.persist();
             }
             JsonSupport.sendJson(ctx, 201, result);
         } catch (SecurityException e) {
@@ -260,13 +243,11 @@ public class CodeWorkspaceRoutes implements RouteModule {
         }
     }
 
-    private void handleGitStatus(RoutingContext ctx) {
-        if (isManagerUnavailable(ctx)) return;
-        JsonSupport.sendJson(ctx, 200, s.codeWorkspaceManager.gitStatus());
+    private void handleGitStatus(RoutingContext ctx, DatasheetRuntime rt) {
+        JsonSupport.sendJson(ctx, 200, rt.getCodeWorkspaceManager().gitStatus());
     }
 
-    private void handleGitCommit(RoutingContext ctx) {
-        if (isManagerUnavailable(ctx)) return;
+    private void handleGitCommit(RoutingContext ctx, DatasheetRuntime rt) {
         try {
             s.iamService.requireAdmin();
             JsonNode body = readBodyObject(ctx);
@@ -276,7 +257,7 @@ public class CodeWorkspaceRoutes implements RouteModule {
             List<String> paths = (body.has("paths") && body.get("paths").isArray())
                     ? JsonSupport.MAPPER.convertValue(body.get("paths"), new TypeReference<>() {})
                     : List.of();
-            JsonSupport.sendJson(ctx, 200, s.codeWorkspaceManager.gitCommit(message, paths, author, email));
+            JsonSupport.sendJson(ctx, 200, rt.getCodeWorkspaceManager().gitCommit(message, paths, author, email));
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
@@ -286,8 +267,7 @@ public class CodeWorkspaceRoutes implements RouteModule {
         }
     }
 
-    private void handleOpenIde(RoutingContext ctx) {
-        if (isManagerUnavailable(ctx)) return;
+    private void handleOpenIde(RoutingContext ctx, DatasheetRuntime rt) {
         try {
             s.iamService.requireAdmin();
             if (!isLoopbackRequest(ctx)) {
@@ -301,8 +281,8 @@ public class CodeWorkspaceRoutes implements RouteModule {
                     ? body.get("line").asInt()
                     : null;
             String customCommand = RouterSupport.textOrNull(body, "customCommand");
-            Map<String, Object> result = s.codeWorkspaceManager.getIdeLauncher().open(
-                    s.codeWorkspaceManager.getActiveCodeDir(), target, filePath, line, customCommand);
+            Map<String, Object> result = rt.getCodeWorkspaceManager().getIdeLauncher().open(
+                    rt.getCodeWorkspaceManager().getActiveCodeDir(), target, filePath, line, customCommand);
             JsonSupport.sendJson(ctx, 200, result);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());

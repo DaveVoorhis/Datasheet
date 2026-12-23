@@ -9,6 +9,7 @@ import lombok.RequiredArgsConstructor;
 import org.reldb.datasheet.api.HttpEtagSupport;
 import org.reldb.datasheet.api.JsonSupport;
 import org.reldb.datasheet.api.RouterSupport;
+import org.reldb.datasheet.store.DatasheetRuntime;
 import org.reldb.datasheet.erd.ErdExportService;
 import org.reldb.datasheet.erd.ErdMode;
 import org.reldb.datasheet.erd.ErdModel;
@@ -27,31 +28,31 @@ public class ErdRoutes implements RouteModule {
 
     @Override
     public void register(Router router) {
-        router.get("/api/v1/datasources/:id/erd").blockingHandler(s.blocking(this::handleGetErd), false);
-        router.get("/api/v1/datasources/:id/erd/export").blockingHandler(s.blocking(this::handleExportErd), false);
-        router.post("/api/v1/datasources/:id/erd/export").blockingHandler(s.blocking(this::handleExportErd), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/datasources/:id/erd").blockingHandler(s.blockingDs(this::handleGetErd), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/datasources/:id/erd/export").blockingHandler(s.blockingDs(this::handleExportErd), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/datasources/:id/erd/export").blockingHandler(s.blockingDs(this::handleExportErd), false);
     }
 
-    private void handleGetErd(RoutingContext ctx) {
-        if (s.erdService == null) {
+    private void handleGetErd(RoutingContext ctx, DatasheetRuntime rt) {
+        if (rt.getErdService() == null) {
             JsonSupport.sendError(ctx, 503, "ErdService unavailable");
             return;
         }
         String id = ctx.pathParam("id");
         try {
-            ErdModel model = s.erdService.buildErd(id);
+            ErdModel model = rt.getErdService().buildErd(id);
             JsonSupport.sendJsonWithEtag(ctx, 200, model, "no-cache", "Authorization");
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
-            s.sendMissingOrRenamedError(ctx, "SQL", id, 404, e.getMessage());
+            s.sendMissingOrRenamedError(ctx, rt, "SQL", id, 404, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, e.getMessage());
         }
     }
 
-    private void handleExportErd(RoutingContext ctx) {
-        if (s.erdExportService == null) {
+    private void handleExportErd(RoutingContext ctx, DatasheetRuntime rt) {
+        if (rt.getErdExportService() == null) {
             JsonSupport.sendError(ctx, 503, "ErdExportService unavailable");
             return;
         }
@@ -66,7 +67,7 @@ public class ErdRoutes implements RouteModule {
             boolean download = parseDownloadFlag(ctx, body);
             Map<String, ErdModel.Point> customPositions = parseCustomPositions(body);
 
-            ErdExportService.RenderedErd rendered = s.erdExportService.export(
+            ErdExportService.RenderedErd rendered = rt.getErdExportService().export(
                     id, format, mode, darkTheme, customPositions);
 
             String disposition = download ? "attachment" : "inline";
@@ -90,8 +91,8 @@ public class ErdRoutes implements RouteModule {
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
-            if (!s.catalog.exists(id)) {
-                s.sendMissingOrRenamedError(ctx, "SQL", id, 404, e.getMessage());
+            if (!rt.getCatalog().exists(id)) {
+                s.sendMissingOrRenamedError(ctx, rt, "SQL", id, 404, e.getMessage());
             } else {
                 JsonSupport.sendError(ctx, 400, e.getMessage());
             }

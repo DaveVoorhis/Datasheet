@@ -92,14 +92,14 @@ class SchemaFkMigrationLookupTest {
 
             // Register writable H2 datasource alongside a fresh SQLite datasource
             Path sqlitePath = tempDir.resolve("fk-sqlite.db");
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/datasources", Map.of(
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/datasources", Map.of(
                     "id", "fk-sqlite",
                     "jdbcUrl", "jdbc:sqlite:" + sqlitePath,
                     "driverClassName", "org.sqlite.JDBC",
                     "readOnly", false)).statusCode());
 
             Path h2Path = tempDir.resolve("fk-h2");
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/datasources", Map.of(
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/datasources", Map.of(
                     "id", "fk-h2",
                     "jdbcUrl", "jdbc:h2:file:" + h2Path + ";MODE=PostgreSQL",
                     "username", "sa",
@@ -109,7 +109,7 @@ class SchemaFkMigrationLookupTest {
 
             for (String dsId : List.of("fk-sqlite", "fk-h2")) {
                 // 1. Parent table with single PK
-                HttpResponse<String> custRes = postJson(http, baseUrl + "/api/v1/datasources/" + dsId + "/tables", Map.of(
+                HttpResponse<String> custRes = postJson(http, baseUrl + "/datasheets/default/api/v1/datasources/" + dsId + "/tables", Map.of(
                         "tableName", "customers",
                         "columns", List.of(
                                 Map.of("name", "id", "datasheetType", "INTEGER", "primaryKey", true, "autoIncrement", true, "nullable", false),
@@ -118,7 +118,7 @@ class SchemaFkMigrationLookupTest {
                 assertEquals(201, custRes.statusCode(), custRes.body());
 
                 // 2. Parent table with composite PK (tenant_id, dept_code)
-                HttpResponse<String> deptRes = postJson(http, baseUrl + "/api/v1/datasources/" + dsId + "/tables", Map.of(
+                HttpResponse<String> deptRes = postJson(http, baseUrl + "/datasheets/default/api/v1/datasources/" + dsId + "/tables", Map.of(
                         "tableName", "departments",
                         "columns", List.of(
                                 Map.of("name", "tenant_id", "datasheetType", "INTEGER", "primaryKey", true, "nullable", false),
@@ -128,7 +128,7 @@ class SchemaFkMigrationLookupTest {
                 assertEquals(201, deptRes.statusCode(), deptRes.body());
 
                 // 3. Child table with single FK (CASCADE) AND composite FK (CASCADE/CASCADE)
-                HttpResponse<String> ordersRes = postJson(http, baseUrl + "/api/v1/datasources/" + dsId + "/tables", Map.of(
+                HttpResponse<String> ordersRes = postJson(http, baseUrl + "/datasheets/default/api/v1/datasources/" + dsId + "/tables", Map.of(
                         "tableName", "orders",
                         "columns", List.of(
                                 Map.of("name", "id", "datasheetType", "INTEGER", "primaryKey", true, "autoIncrement", true, "nullable", false),
@@ -167,7 +167,7 @@ class SchemaFkMigrationLookupTest {
 
                 // 4. Add nullable column with SET NULL FK via ADD COLUMN endpoint
                 HttpResponse<String> addColFk = postJson(http,
-                        baseUrl + "/api/v1/datasources/" + dsId + "/tables/orders/columns",
+                        baseUrl + "/datasheets/default/api/v1/datasources/" + dsId + "/tables/orders/columns",
                         Map.of(
                                 "name", "secondary_customer_id",
                                 "datasheetType", "INTEGER",
@@ -184,46 +184,46 @@ class SchemaFkMigrationLookupTest {
                 assertEquals(3, afterAddCol.foreignKeys().size());
 
                 // 5. Insert parent & child rows, then test CASCADE delete & FK lookup resolution
-                assertEquals(201, postJson(http, baseUrl + "/api/v1/datasources/" + dsId + "/tables/customers/rows",
+                assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/datasources/" + dsId + "/tables/customers/rows",
                         Map.of("name", "Acme Corp")).statusCode());
-                assertEquals(201, postJson(http, baseUrl + "/api/v1/datasources/" + dsId + "/tables/customers/rows",
+                assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/datasources/" + dsId + "/tables/customers/rows",
                         Map.of("name", "Beta Inc")).statusCode());
-                assertEquals(201, postJson(http, baseUrl + "/api/v1/datasources/" + dsId + "/tables/departments/rows",
+                assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/datasources/" + dsId + "/tables/departments/rows",
                         Map.of("tenant_id", 10, "dept_code", "ENG", "dept_name", "Engineering")).statusCode());
-                assertEquals(201, postJson(http, baseUrl + "/api/v1/datasources/" + dsId + "/tables/departments/rows",
+                assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/datasources/" + dsId + "/tables/departments/rows",
                         Map.of("tenant_id", 10, "dept_code", "FIN", "dept_name", "Finance")).statusCode());
 
-                assertEquals(201, postJson(http, baseUrl + "/api/v1/datasources/" + dsId + "/tables/orders/rows",
+                assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/datasources/" + dsId + "/tables/orders/rows",
                         Map.of("customer_id", 1, "tenant_id", 10, "dept_code", "ENG", "total", 250.0, "secondary_customer_id", 2)).statusCode());
 
                 // Invalid FK row must be rejected by database constraint
                 HttpResponse<String> badFkInsert = postJson(http,
-                        baseUrl + "/api/v1/datasources/" + dsId + "/tables/orders/rows",
+                        baseUrl + "/datasheets/default/api/v1/datasources/" + dsId + "/tables/orders/rows",
                         Map.of("customer_id", 999, "tenant_id", 10, "dept_code", "ENG", "total", 10.0));
                 assertTrue(badFkInsert.statusCode() >= 400, "Invalid FK insert should fail: " + badFkInsert.body());
 
                 // Deleting customer 2 should SET NULL secondary_customer_id
-                assertEquals(200, delete(http, baseUrl + "/api/v1/datasources/" + dsId + "/tables/customers/rows/2").statusCode());
-                HttpResponse<String> ordersAfterSetNull = get(http, baseUrl + "/api/v1/datasources/" + dsId + "/tables/orders/rows");
+                assertEquals(200, delete(http, baseUrl + "/datasheets/default/api/v1/datasources/" + dsId + "/tables/customers/rows/2").statusCode());
+                HttpResponse<String> ordersAfterSetNull = get(http, baseUrl + "/datasheets/default/api/v1/datasources/" + dsId + "/tables/orders/rows");
                 assertEquals(200, ordersAfterSetNull.statusCode());
                 JsonNode rowsJson = JsonSupport.MAPPER.readTree(ordersAfterSetNull.body()).get("rows");
                 assertEquals(1, rowsJson.size());
                 assertTrue(rowsJson.get(0).get("secondary_customer_id").isNull());
 
                 // Deleting customer 1 should CASCADE delete order 1
-                assertEquals(200, delete(http, baseUrl + "/api/v1/datasources/" + dsId + "/tables/customers/rows/1").statusCode());
-                HttpResponse<String> ordersAfterCascade = get(http, baseUrl + "/api/v1/datasources/" + dsId + "/tables/orders/rows");
+                assertEquals(200, delete(http, baseUrl + "/datasheets/default/api/v1/datasources/" + dsId + "/tables/customers/rows/1").statusCode());
+                HttpResponse<String> ordersAfterCascade = get(http, baseUrl + "/datasheets/default/api/v1/datasources/" + dsId + "/tables/orders/rows");
                 assertEquals(0, JsonSupport.MAPPER.readTree(ordersAfterCascade.body()).get("rows").size());
 
                 // 6. Drop and re-add explicit composite FK via FK endpoints
                 HttpResponse<String> dropFk = delete(http,
-                        baseUrl + "/api/v1/datasources/" + dsId + "/tables/orders/foreign-keys/fk_orders_dept_comp");
+                        baseUrl + "/datasheets/default/api/v1/datasources/" + dsId + "/tables/orders/foreign-keys/fk_orders_dept_comp");
                 assertEquals(200, dropFk.statusCode(), dropFk.body());
                 TableMetadata afterDropFk = JsonSupport.MAPPER.readValue(dropFk.body(), TableMetadata.class);
                 assertEquals(2, afterDropFk.foreignKeys().size());
 
                 HttpResponse<String> reAddFk = postJson(http,
-                        baseUrl + "/api/v1/datasources/" + dsId + "/tables/orders/foreign-keys",
+                        baseUrl + "/datasheets/default/api/v1/datasources/" + dsId + "/tables/orders/foreign-keys",
                         Map.of(
                                 "name", "fk_orders_dept_restrict",
                                 "columns", List.of("tenant_id", "dept_code"),
@@ -238,7 +238,7 @@ class SchemaFkMigrationLookupTest {
                                 && "RESTRICT".equalsIgnoreCase(fk.onDelete())));
 
                 // Verify Liquibase system tables are hidden from listTables
-                HttpResponse<String> tablesRes = get(http, baseUrl + "/api/v1/datasources/" + dsId + "/tables");
+                HttpResponse<String> tablesRes = get(http, baseUrl + "/datasheets/default/api/v1/datasources/" + dsId + "/tables");
                 assertEquals(200, tablesRes.statusCode());
                 String tablesBody = tablesRes.body().toUpperCase();
                 assertFalse(tablesBody.contains("DATABASECHANGELOG"));
@@ -257,19 +257,19 @@ class SchemaFkMigrationLookupTest {
             // Two databases: dev-db (source of migrations) & prod-db (pre-existing target database)
             Path devDb = tempDir.resolve("dev.db");
             Path prodDb = tempDir.resolve("prod.db");
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/datasources", Map.of(
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/datasources", Map.of(
                     "id", "dev-db",
                     "jdbcUrl", "jdbc:sqlite:" + devDb,
                     "driverClassName", "org.sqlite.JDBC",
                     "readOnly", false)).statusCode());
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/datasources", Map.of(
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/datasources", Map.of(
                     "id", "prod-db",
                     "jdbcUrl", "jdbc:sqlite:" + prodDb,
                     "driverClassName", "org.sqlite.JDBC",
                     "readOnly", false)).statusCode());
 
             // 1. Create baseline table on dev-db and add 'notes' column
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/datasources/dev-db/tables", Map.of(
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/datasources/dev-db/tables", Map.of(
                     "tableName", "accounts",
                     "columns", List.of(
                             Map.of("name", "id", "datasheetType", "INTEGER", "primaryKey", true, "autoIncrement", true, "nullable", false),
@@ -279,26 +279,26 @@ class SchemaFkMigrationLookupTest {
 
             // Deploy initial baseline to prod-db and insert a pre-existing production row
             HttpResponse<String> initialDeploy = postJson(http,
-                    baseUrl + "/api/v1/datasources/dev-db/migrations/deploy",
+                    baseUrl + "/datasheets/default/api/v1/datasources/dev-db/migrations/deploy",
                     Map.of("targetDatasourceId", "prod-db", "pruneReversions", false, "force", false));
             assertEquals(200, initialDeploy.statusCode(), initialDeploy.body());
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/datasources/prod-db/tables/accounts/rows",
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/datasources/prod-db/tables/accounts/rows",
                     Map.of("owner", "Prod Customer", "notes", "Important production note")).statusCode());
 
             // Insert local dev rows into dev-db
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/datasources/dev-db/tables/accounts/rows",
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/datasources/dev-db/tables/accounts/rows",
                     Map.of("owner", "Alice", "notes", "Keep me safe")).statusCode());
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/datasources/dev-db/tables/accounts/rows",
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/datasources/dev-db/tables/accounts/rows",
                     Map.of("owner", "Bob", "notes", "Archived value")).statusCode());
 
             // 2. Drop column 'notes' on dev-db (implicitly tracked by Liquibase & archived)
-            HttpResponse<String> dropNotes = delete(http, baseUrl + "/api/v1/datasources/dev-db/tables/accounts/columns/notes");
+            HttpResponse<String> dropNotes = delete(http, baseUrl + "/datasheets/default/api/v1/datasources/dev-db/tables/accounts/columns/notes");
             assertEquals(200, dropNotes.statusCode(), dropNotes.body());
             TableMetadata afterDrop = JsonSupport.MAPPER.readValue(dropNotes.body(), TableMetadata.class);
             assertTrue(afterDrop.findColumn("notes").isEmpty());
 
             // Find the DROP_COLUMN changeSet ID in migration history
-            HttpResponse<String> migListRes = get(http, baseUrl + "/api/v1/datasources/dev-db/migrations");
+            HttpResponse<String> migListRes = get(http, baseUrl + "/datasheets/default/api/v1/datasources/dev-db/migrations");
             assertEquals(200, migListRes.statusCode(), migListRes.body());
             JsonNode migJson = JsonSupport.MAPPER.readTree(migListRes.body());
             assertTrue(migJson.get("databaseChangelog").size() >= 2);
@@ -313,23 +313,23 @@ class SchemaFkMigrationLookupTest {
 
             // 3. Revert the DROP_COLUMN locally -> column AND archived row values are restored!
             HttpResponse<String> revertRes = postJson(http,
-                    baseUrl + "/api/v1/datasources/dev-db/migrations/" + dropChangeSetId + "/revert",
+                    baseUrl + "/datasheets/default/api/v1/datasources/dev-db/migrations/" + dropChangeSetId + "/revert",
                     Map.of());
             assertEquals(200, revertRes.statusCode(), revertRes.body());
             JsonNode revertJson = JsonSupport.MAPPER.readTree(revertRes.body());
             assertEquals(2, revertJson.get("restoredRowCount").asInt());
 
             HttpResponse<String> devRowsAfterRevert = get(http,
-                    baseUrl + "/api/v1/datasources/dev-db/tables/accounts/rows?sortBy=id&sortDir=ASC");
+                    baseUrl + "/datasheets/default/api/v1/datasources/dev-db/tables/accounts/rows?sortBy=id&sortDir=ASC");
             JsonNode devRows = JsonSupport.MAPPER.readTree(devRowsAfterRevert.body()).get("rows");
             assertEquals("Keep me safe", devRows.get(0).get("notes").asText());
             assertEquals("Archived value", devRows.get(1).get("notes").asText());
 
             // 4. Add a valid new column after the reversion pair, and inspect Audit
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/datasources/dev-db/tables/accounts/columns",
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/datasources/dev-db/tables/accounts/columns",
                     Map.of("name", "tier", "datasheetType", "STRING", "nullable", false, "defaultValue", "gold")).statusCode());
 
-            HttpResponse<String> auditRes = get(http, baseUrl + "/api/v1/datasources/dev-db/migrations/audit");
+            HttpResponse<String> auditRes = get(http, baseUrl + "/datasheets/default/api/v1/datasources/dev-db/migrations/audit");
             assertEquals(200, auditRes.statusCode(), auditRes.body());
             JsonNode audit = JsonSupport.MAPPER.readTree(auditRes.body());
             assertFalse(audit.get("safeToDeploy").asBoolean());
@@ -338,13 +338,13 @@ class SchemaFkMigrationLookupTest {
 
             // 5. Attempting raw unpruned deploy to prod-db must be BLOCKED with 409 Conflict!
             HttpResponse<String> blockedDeploy = postJson(http,
-                    baseUrl + "/api/v1/datasources/dev-db/migrations/deploy",
+                    baseUrl + "/datasheets/default/api/v1/datasources/dev-db/migrations/deploy",
                     Map.of("targetDatasourceId", "prod-db", "pruneReversions", false, "force", false));
             assertEquals(409, blockedDeploy.statusCode(), blockedDeploy.body());
 
             // 6. Prune cancelled reversions -> audit turns clean & PostgreSQL export omits the cancelled drop+re-add pair
             HttpResponse<String> pruneRes = postJson(http,
-                    baseUrl + "/api/v1/datasources/dev-db/migrations/prune-reversions",
+                    baseUrl + "/datasheets/default/api/v1/datasources/dev-db/migrations/prune-reversions",
                     Map.of());
             assertEquals(200, pruneRes.statusCode(), pruneRes.body());
             JsonNode pruneJson = JsonSupport.MAPPER.readTree(pruneRes.body());
@@ -352,7 +352,7 @@ class SchemaFkMigrationLookupTest {
             assertTrue(pruneJson.get("audit").get("safeToDeploy").asBoolean());
 
             HttpResponse<String> pgExport = get(http,
-                    baseUrl + "/api/v1/datasources/dev-db/migrations/export?targetDbms=postgresql&pruneReversions=true");
+                    baseUrl + "/datasheets/default/api/v1/datasources/dev-db/migrations/export?targetDbms=postgresql&pruneReversions=true");
             assertEquals(200, pgExport.statusCode(), pgExport.body());
             String pgXml = JsonSupport.MAPPER.readTree(pgExport.body()).get("changelogXml").asText();
             assertFalse(pgXml.contains("<dropColumn"), "Exported clean XML must not contain pruned dropColumn");
@@ -360,11 +360,11 @@ class SchemaFkMigrationLookupTest {
 
             // 7. Deploy cleaned changelog to prod-db -> adds 'tier' without touching prod-db's pre-existing 'notes' data!
             HttpResponse<String> cleanDeploy = postJson(http,
-                    baseUrl + "/api/v1/datasources/dev-db/migrations/deploy",
+                    baseUrl + "/datasheets/default/api/v1/datasources/dev-db/migrations/deploy",
                     Map.of("targetDatasourceId", "prod-db", "pruneReversions", false, "force", false));
             assertEquals(200, cleanDeploy.statusCode(), cleanDeploy.body());
 
-            HttpResponse<String> prodRowsRes = get(http, baseUrl + "/api/v1/datasources/prod-db/tables/accounts/rows");
+            HttpResponse<String> prodRowsRes = get(http, baseUrl + "/datasheets/default/api/v1/datasources/prod-db/tables/accounts/rows");
             assertEquals(200, prodRowsRes.statusCode());
             JsonNode prodRows = JsonSupport.MAPPER.readTree(prodRowsRes.body()).get("rows");
             assertEquals(1, prodRows.size());
@@ -382,19 +382,19 @@ class SchemaFkMigrationLookupTest {
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
 
             // 1. Create parent & child table with composite FK on inventory
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/datasources/inventory/tables", Map.of(
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/datasources/inventory/tables", Map.of(
                     "tableName", "warehouses",
                     "columns", List.of(
                             Map.of("name", "region", "datasheetType", "STRING", "primaryKey", true, "nullable", false),
                             Map.of("name", "code", "datasheetType", "STRING", "primaryKey", true, "nullable", false),
                             Map.of("name", "city", "datasheetType", "STRING", "nullable", false)
                     ))).statusCode());
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/datasources/inventory/tables/warehouses/rows",
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/datasources/inventory/tables/warehouses/rows",
                     Map.of("region", "US", "code", "WEST-1", "city", "Seattle")).statusCode());
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/datasources/inventory/tables/warehouses/rows",
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/datasources/inventory/tables/warehouses/rows",
                     Map.of("region", "EU", "code", "CENT-1", "city", "Berlin")).statusCode());
 
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/datasources/inventory/tables", Map.of(
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/datasources/inventory/tables", Map.of(
                     "tableName", "shipments",
                     "columns", List.of(
                             Map.of("name", "id", "datasheetType", "INTEGER", "primaryKey", true, "autoIncrement", true, "nullable", false),
@@ -416,14 +416,14 @@ class SchemaFkMigrationLookupTest {
                     ))).statusCode());
 
             // 2. Check automatic composite FK lookup metadata and resolveOptions values map
-            HttpResponse<String> schemaRes = get(http, baseUrl + "/api/v1/datasources/inventory/tables/shipments/schema");
+            HttpResponse<String> schemaRes = get(http, baseUrl + "/datasheets/default/api/v1/datasources/inventory/tables/shipments/schema");
             assertEquals(200, schemaRes.statusCode());
             TableMetadata schema = JsonSupport.MAPPER.readValue(schemaRes.body(), TableMetadata.class);
             assertTrue(schema.findLookupForColumn("wh_code").isPresent());
             assertTrue(schema.findLookupForColumn("wh_code").get().automatic());
             assertEquals("warehouses", schema.findLookupForColumn("wh_code").get().targetTable());
 
-            HttpResponse<String> fkOptsRes = postJson(http, baseUrl + "/api/v1/lookups/options", Map.of(
+            HttpResponse<String> fkOptsRes = postJson(http, baseUrl + "/datasheets/default/api/v1/lookups/options", Map.of(
                     "datasourceId", "inventory",
                     "tableName", "shipments",
                     "columnName", "wh_code",
@@ -436,7 +436,7 @@ class SchemaFkMigrationLookupTest {
             assertEquals("WEST-1", fkOpts.get(0).get("values").get("wh_code").asText());
 
             // 3. Manual STATIC lookup on shipments.priority
-            assertEquals(200, putJson(http, baseUrl + "/api/v1/lookups", Map.of(
+            assertEquals(200, putJson(http, baseUrl + "/datasheets/default/api/v1/lookups", Map.of(
                     "datasourceId", "inventory",
                     "tableName", "shipments",
                     "columnName", "priority",
@@ -445,7 +445,7 @@ class SchemaFkMigrationLookupTest {
                             Map.of("value", "HIGH", "label", "High Priority"),
                             Map.of("value", "LOW", "label", "Low Priority")
                     ))).statusCode());
-            HttpResponse<String> staticOpts = postJson(http, baseUrl + "/api/v1/lookups/options", Map.of(
+            HttpResponse<String> staticOpts = postJson(http, baseUrl + "/datasheets/default/api/v1/lookups/options", Map.of(
                     "datasourceId", "inventory",
                     "tableName", "shipments",
                     "columnName", "priority",
@@ -453,7 +453,7 @@ class SchemaFkMigrationLookupTest {
             assertEquals(1, JsonSupport.MAPPER.readTree(staticOpts.body()).get("options").size());
 
             // 4. Manual TABLE lookup on shipments.item_sku -> Inventory
-            assertEquals(200, putJson(http, baseUrl + "/api/v1/lookups", Map.of(
+            assertEquals(200, putJson(http, baseUrl + "/datasheets/default/api/v1/lookups", Map.of(
                     "datasourceId", "inventory",
                     "tableName", "shipments",
                     "columnName", "item_sku",
@@ -462,20 +462,20 @@ class SchemaFkMigrationLookupTest {
                     "targetTable", "Inventory",
                     "valueColumn", "sku",
                     "displayColumns", List.of("name"))).statusCode());
-            HttpResponse<String> tableOpts = postJson(http, baseUrl + "/api/v1/lookups/options", Map.of(
+            HttpResponse<String> tableOpts = postJson(http, baseUrl + "/datasheets/default/api/v1/lookups/options", Map.of(
                     "datasourceId", "inventory",
                     "tableName", "shipments",
                     "columnName", "item_sku"));
             assertTrue(JsonSupport.MAPPER.readTree(tableOpts.body()).get("options").size() >= 4);
 
             // 5. Manual CODE lookup via built-in InventoryQuotePlugin on Inventory.status
-            assertEquals(200, putJson(http, baseUrl + "/api/v1/lookups", Map.of(
+            assertEquals(200, putJson(http, baseUrl + "/datasheets/default/api/v1/lookups", Map.of(
                     "datasourceId", "inventory",
                     "tableName", "Inventory",
                     "columnName", "status",
                     "sourceType", "CODE",
                     "pluginName", "InventoryQuotePlugin")).statusCode());
-            HttpResponse<String> invStatusOpts = postJson(http, baseUrl + "/api/v1/lookups/options", Map.of(
+            HttpResponse<String> invStatusOpts = postJson(http, baseUrl + "/datasheets/default/api/v1/lookups/options", Map.of(
                     "datasourceId", "inventory",
                     "tableName", "Inventory",
                     "columnName", "status"));
@@ -485,15 +485,15 @@ class SchemaFkMigrationLookupTest {
 
             // 6. Manual CODE lookup via dynamically compiled Git Java plugin with rowContext!
             HttpResponse<String> commitPlugin = putJson(http,
-                    baseUrl + "/api/v1/logic/repos/code/files/plugins/RegionTierLookupPlugin.java",
+                    baseUrl + "/datasheets/default/api/v1/logic/repos/code/files/plugins/RegionTierLookupPlugin.java",
                     Map.of("content", GIT_LOOKUP_PLUGIN_SOURCE, "message", "Add RegionTierLookupPlugin"));
             assertEquals(200, commitPlugin.statusCode(), commitPlugin.body());
             String commitHash = JsonSupport.MAPPER.readTree(commitPlugin.body()).get("commitHash").asText();
 
-            assertEquals(200, postJson(http, baseUrl + "/api/v1/logic/artifacts/build",
+            assertEquals(200, postJson(http, baseUrl + "/datasheets/default/api/v1/logic/artifacts/build",
                     Map.of("gitRepo", "code", "commitHash", commitHash, "runtime", "jvm-inprocess")).statusCode());
 
-            assertEquals(200, putJson(http, baseUrl + "/api/v1/lookups", Map.of(
+            assertEquals(200, putJson(http, baseUrl + "/datasheets/default/api/v1/lookups", Map.of(
                     "datasourceId", "inventory",
                     "tableName", "shipments",
                     "columnName", "service_tier",
@@ -503,7 +503,7 @@ class SchemaFkMigrationLookupTest {
                     "gitRepo", "code",
                     "gitCommitHash", commitHash)).statusCode());
 
-            HttpResponse<String> codeOpts = postJson(http, baseUrl + "/api/v1/lookups/options", Map.of(
+            HttpResponse<String> codeOpts = postJson(http, baseUrl + "/datasheets/default/api/v1/lookups/options", Map.of(
                     "datasourceId", "inventory",
                     "tableName", "shipments",
                     "columnName", "service_tier",
@@ -520,12 +520,11 @@ class SchemaFkMigrationLookupTest {
             assertNotNull(manifestLookups);
             assertEquals(4, manifestLookups.size());
 
-            // Create and switch to blank workspace -> lookups isolated; switch back -> lookups restored
+            // Create blank workspace 'clean-ws' -> lookups isolated from 'default'
             assertEquals(201, postJson(http, baseUrl + "/api/v1/datasheets", Map.of(
-                    "id", "clean-ws", "name", "Clean", "cloneActive", false, "activate", true)).statusCode());
-            assertEquals(0, JsonSupport.MAPPER.readTree(get(http, baseUrl + "/api/v1/lookups").body()).get("lookups").size());
-            assertEquals(200, postJson(http, baseUrl + "/api/v1/datasheets/default/activate", Map.of()).statusCode());
-            assertEquals(4, JsonSupport.MAPPER.readTree(get(http, baseUrl + "/api/v1/lookups").body()).get("lookups").size());
+                    "id", "clean-ws", "name", "Clean")).statusCode());
+            assertEquals(0, JsonSupport.MAPPER.readTree(get(http, baseUrl + "/datasheets/clean-ws/api/v1/lookups").body()).get("lookups").size());
+            assertEquals(4, JsonSupport.MAPPER.readTree(get(http, baseUrl + "/datasheets/default/api/v1/lookups").body()).get("lookups").size());
         }
     }
 
@@ -634,7 +633,7 @@ class SchemaFkMigrationLookupTest {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
 
-            HttpResponse<String> typeRes = postJson(http, baseUrl + "/api/v1/types", Map.of(
+            HttpResponse<String> typeRes = postJson(http, baseUrl + "/datasheets/default/api/v1/types", Map.of(
                     "name", "AVATAR_BLOB",
                     "baseType", "BINARY",
                     "defaultSqlType", "BLOB",
@@ -651,14 +650,14 @@ class SchemaFkMigrationLookupTest {
 
             Path h2PgPath = tempDir.resolve("h2-pg");
             Path h2DefaultPath = tempDir.resolve("h2-default");
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/datasources", Map.of(
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/datasources", Map.of(
                     "id", "h2-pg",
                     "jdbcUrl", "jdbc:h2:file:" + h2PgPath.toAbsolutePath() + ";MODE=PostgreSQL",
                     "username", "sa",
                     "password", "",
                     "driverClassName", "org.h2.Driver",
                     "readOnly", false)).statusCode());
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/datasources", Map.of(
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/datasources", Map.of(
                     "id", "h2-default",
                     "jdbcUrl", "jdbc:h2:file:" + h2DefaultPath.toAbsolutePath(),
                     "username", "sa",
@@ -668,7 +667,7 @@ class SchemaFkMigrationLookupTest {
 
             // Liquibase + REST path on both H2 MODE=PostgreSQL and H2 default mode
             for (String dsId : List.of("h2-pg", "h2-default")) {
-                HttpResponse<String> createRes = postJson(http, baseUrl + "/api/v1/datasources/" + dsId + "/tables", Map.of(
+                HttpResponse<String> createRes = postJson(http, baseUrl + "/datasheets/default/api/v1/datasources/" + dsId + "/tables", Map.of(
                         "tableName", "media",
                         "columns", List.of(
                                 Map.of("name", "id", "datasheetType", "INTEGER", "primaryKey", true, "autoIncrement", true, "nullable", false),
@@ -682,7 +681,7 @@ class SchemaFkMigrationLookupTest {
                 assertEquals(DatasheetType.BINARY, created.findColumn("builtin_bin").orElseThrow().datasheetType());
                 assertEquals(DatasheetType.BINARY, created.findColumn("custom_bin").orElseThrow().datasheetType());
 
-                HttpResponse<String> addRawRes = postJson(http, baseUrl + "/api/v1/datasources/" + dsId + "/tables/media/columns", Map.of(
+                HttpResponse<String> addRawRes = postJson(http, baseUrl + "/datasheets/default/api/v1/datasources/" + dsId + "/tables/media/columns", Map.of(
                         "name", "extra_bin",
                         "datasheetType", "BINARY",
                         "nullable", true));
@@ -690,7 +689,7 @@ class SchemaFkMigrationLookupTest {
                 TableMetadata afterRaw = JsonSupport.MAPPER.readValue(addRawRes.body(), TableMetadata.class);
                 assertEquals(DatasheetType.BINARY, afterRaw.findColumn("extra_bin").orElseThrow().datasheetType());
 
-                HttpResponse<String> addCustomRes = postJson(http, baseUrl + "/api/v1/datasources/" + dsId + "/tables/media/columns", Map.of(
+                HttpResponse<String> addCustomRes = postJson(http, baseUrl + "/datasheets/default/api/v1/datasources/" + dsId + "/tables/media/columns", Map.of(
                         "name", "extra_custom_bin",
                         "datasheetType", "BINARY",
                         "customType", "AVATAR_BLOB",
@@ -702,7 +701,7 @@ class SchemaFkMigrationLookupTest {
 
             // Verify exported Liquibase XML for H2 uses BINARY LARGE OBJECT instead of BLOB
             HttpResponse<String> exportRes = get(http,
-                    baseUrl + "/api/v1/datasources/h2-pg/migrations/export?targetDbms=h2&pruneReversions=true");
+                    baseUrl + "/datasheets/default/api/v1/datasources/h2-pg/migrations/export?targetDbms=h2&pruneReversions=true");
             assertEquals(200, exportRes.statusCode(), exportRes.body());
             String h2Xml = JsonSupport.MAPPER.readTree(exportRes.body()).path("changelogXml").asText();
             assertTrue(h2Xml.contains("type=\"BINARY LARGE OBJECT\""), h2Xml);

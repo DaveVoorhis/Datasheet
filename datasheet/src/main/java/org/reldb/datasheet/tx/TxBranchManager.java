@@ -1,8 +1,8 @@
 package org.reldb.datasheet.tx;
 
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.reldb.datasheet.catalog.DatasourceCatalog;
+import org.reldb.datasheet.store.DatasheetContext;
 
 import javax.sql.XAConnection;
 import javax.transaction.xa.XAException;
@@ -14,12 +14,15 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * Manages per-transaction JDBC ({@code setAutoCommit(false)}) and {@link XAResource}
@@ -27,7 +30,6 @@ import java.util.concurrent.ConcurrentHashMap;
  * prepare / commit / rollback semantics.
  */
 @Slf4j
-@RequiredArgsConstructor
 public class TxBranchManager implements AutoCloseable {
 
     static final int FORMAT_ID = 0x44535458; // "DSTX"
@@ -41,7 +43,9 @@ public class TxBranchManager implements AutoCloseable {
     }
 
     private static final class Branch {
+        final String datasheetId;
         final String datasourceId;
+        final String branchKey;
         final Connection connection;
         final XAConnection xaConnection;
         final XAResource xaResource;
@@ -52,13 +56,16 @@ public class TxBranchManager implements AutoCloseable {
         boolean xaReadOnly;
 
         Branch(
+                String datasheetId,
                 String datasourceId,
                 Connection connection,
                 XAConnection xaConnection,
                 XAResource xaResource,
                 Xid xid,
                 boolean writePerformed) {
+            this.datasheetId = datasheetId;
             this.datasourceId = datasourceId;
+            this.branchKey = datasheetId + ":" + datasourceId;
             this.connection = connection;
             this.xaConnection = xaConnection;
             this.xaResource = xaResource;
@@ -109,18 +116,42 @@ public class TxBranchManager implements AutoCloseable {
                 && Arrays.equals(a.getBranchQualifier(), b.getBranchQualifier());
     }
 
-    private final DatasourceCatalog catalog;
+    private final Function<String, DatasourceCatalog> catalogResolver;
+    private final Supplier<Collection<String>> scanDatasheetIdsSupplier;
     private final Map<String, Map<String, Branch>> activeBranches = new ConcurrentHashMap<>();
     private final Map<String, String> failedTransactions = new ConcurrentHashMap<>();
     private final Map<String, Object> txLocks = new ConcurrentHashMap<>();
+
+    public TxBranchManager(DatasourceCatalog singleCatalog) {
+        Objects.requireNonNull(singleCatalog, "catalog must not be null");
+        this.catalogResolver = _ -> singleCatalog;
+        this.scanDatasheetIdsSupplier = () -> List.of("default");
+    }
+
+    public TxBranchManager(
+            Function<String, DatasourceCatalog> catalogResolver,
+            Supplier<Collection<String>> scanDatasheetIdsSupplier) {
+        this.catalogResolver = Objects.requireNonNull(catalogResolver, "catalogResolver must not be null");
+        this.scanDatasheetIdsSupplier = scanDatasheetIdsSupplier == null ? List::of : scanDatasheetIdsSupplier;
+    }
 
     private Object lockFor(String txId) {
         return txLocks.computeIfAbsent(txId, ignored -> new Object());
     }
 
     public Connection getOrEnlist(String txId, String datasourceId, boolean forWrite) throws SQLException {
+        return getOrEnlist(txId, DatasheetContext.currentIdOrDefault("default"), datasourceId, forWrite);
+    }
+
+    public Connection getOrEnlist(String txId, String datasheetId, String datasourceId, boolean forWrite) throws SQLException {
         if (txId == null || txId.isBlank()) {
             throw new IllegalArgumentException("txId must not be blank");
+        }
+        String dsScope = (datasheetId == null || datasheetId.isBlank()) ? "default" : datasheetId.trim();
+        String branchKey = dsScope + ":" + datasourceId;
+        DatasourceCatalog catalog = catalogResolver.apply(dsScope);
+        if (catalog == null) {
+            throw new SQLException("No catalog available for datasheet '" + dsScope + "'");
         }
         synchronized (lockFor(txId)) {
             String failure = failedTransactions.get(txId);
@@ -128,7 +159,7 @@ public class TxBranchManager implements AutoCloseable {
                 throw new IllegalStateException("Transaction '" + txId + "' is marked aborted: " + failure);
             }
             Map<String, Branch> txBranches = activeBranches.computeIfAbsent(txId, ignored -> new LinkedHashMap<>());
-            Branch existing = txBranches.get(datasourceId);
+            Branch existing = txBranches.get(branchKey);
             if (existing != null) {
                 if (existing.prepared) {
                     throw new IllegalStateException(
@@ -146,18 +177,18 @@ public class TxBranchManager implements AutoCloseable {
                 try {
                     XAResource xaRes = xaConn.getXAResource();
                     Connection conn = xaConn.getConnection();
-                    Xid xid = createXid(txId, datasourceId);
+                    Xid xid = createXid(txId, branchKey);
                     xaRes.start(xid, XAResource.TMNOFLAGS);
-                    Branch branch = new Branch(datasourceId, conn, xaConn, xaRes, xid, forWrite);
-                    txBranches.put(datasourceId, branch);
-                    log.debug("Enlisted XA branch datasource='{}' on tx '{}'", datasourceId, txId);
+                    Branch branch = new Branch(dsScope, datasourceId, conn, xaConn, xaRes, xid, forWrite);
+                    txBranches.put(branchKey, branch);
+                    log.debug("Enlisted XA branch '{}' on tx '{}'", branchKey, txId);
                     return conn;
                 } catch (XAException | SQLException | RuntimeException e) {
                     try {
                         xaConn.close();
                     } catch (SQLException ignored) {
                     }
-                    throw new SQLException("Failed to enlist XA branch for datasource '" + datasourceId + "': " + e.getMessage(), e);
+                    throw new SQLException("Failed to enlist XA branch for datasource '" + branchKey + "': " + e.getMessage(), e);
                 }
             }
 
@@ -166,9 +197,9 @@ public class TxBranchManager implements AutoCloseable {
                 if (conn.getAutoCommit()) {
                     conn.setAutoCommit(false);
                 }
-                Branch branch = new Branch(datasourceId, conn, null, null, null, forWrite);
-                txBranches.put(datasourceId, branch);
-                log.debug("Enlisted JDBC local-tx branch datasource='{}' on tx '{}'", datasourceId, txId);
+                Branch branch = new Branch(dsScope, datasourceId, conn, null, null, null, forWrite);
+                txBranches.put(branchKey, branch);
+                log.debug("Enlisted JDBC local-tx branch '{}' on tx '{}'", branchKey, txId);
                 return conn;
             } catch (SQLException | RuntimeException e) {
                 try {
@@ -221,7 +252,7 @@ public class TxBranchManager implements AutoCloseable {
             List<XaBranchRecord> out = new ArrayList<>();
             for (Branch branch : branches.values()) {
                 if (branch.xaResource != null && branch.xid != null) {
-                    out.add(XaBranchRecord.from(branch.datasourceId, branch.xid, branch.xaReadOnly, branch.prepared));
+                    out.add(XaBranchRecord.from(branch.datasheetId, branch.datasourceId, branch.xid, branch.xaReadOnly, branch.prepared));
                 }
             }
             return List.copyOf(out);
@@ -238,20 +269,23 @@ public class TxBranchManager implements AutoCloseable {
             if (rec == null || rec.datasourceId() == null || rec.datasourceId().isBlank()) {
                 continue;
             }
+            String dsScope = rec.datasheetId();
             String dsId = rec.datasourceId();
+            String branchKey = rec.branchKey();
             if (rec.readOnly()) {
-                resolved.add(dsId);
+                resolved.add(branchKey);
                 continue;
             }
-            if (!catalog.exists(dsId)) {
-                failed.put(dsId, "Datasource not currently registered: " + dsId);
+            DatasourceCatalog catalog = resolveCatalogQuietly(dsScope);
+            if (catalog == null || !catalog.exists(dsId)) {
+                failed.put(branchKey, "Datasource not currently registered: " + branchKey);
                 continue;
             }
             XAConnection xaConn = null;
             try {
                 Optional<XAConnection> xaOpt = catalog.openXAConnection(dsId);
                 if (xaOpt.isEmpty()) {
-                    failed.put(dsId, "Datasource is not configured with an XADataSource: " + dsId);
+                    failed.put(branchKey, "Datasource is not configured with an XADataSource: " + branchKey);
                     continue;
                 }
                 xaConn = xaOpt.get();
@@ -261,25 +295,25 @@ public class TxBranchManager implements AutoCloseable {
                 Xid[] inDoubt = xaRes.recover(XAResource.TMSTARTRSCAN | XAResource.TMENDRSCAN);
                 Xid matched = findMatchingXid(inDoubt, targetXid);
                 if (matched == null) {
-                    log.debug("Recovered XA commit for tx '{}' on datasource '{}': Xid already resolved in RM", txId, dsId);
-                    resolved.add(dsId);
+                    log.debug("Recovered XA commit for tx '{}' on datasource '{}': Xid already resolved in RM", txId, branchKey);
+                    resolved.add(branchKey);
                     continue;
                 }
                 try {
                     xaRes.commit(matched, false);
-                    resolved.add(dsId);
+                    resolved.add(branchKey);
                 } catch (XAException e) {
                     if (e.errorCode == XAException.XAER_NOTA) {
-                        resolved.add(dsId);
+                        resolved.add(branchKey);
                     } else if (e.errorCode == XAException.XA_HEURCOM) {
-                        forgetQuietly(xaRes, matched, dsId, txId);
-                        resolved.add(dsId);
+                        forgetQuietly(xaRes, matched, branchKey, txId);
+                        resolved.add(branchKey);
                     } else {
-                        failed.put(dsId, "XA commit recovery failed (code=" + e.errorCode + "): " + e.getMessage());
+                        failed.put(branchKey, "XA commit recovery failed (code=" + e.errorCode + "): " + e.getMessage());
                     }
                 }
             } catch (Exception e) {
-                failed.put(dsId, Objects.requireNonNullElse(e.getMessage(), e.getClass().getSimpleName()));
+                failed.put(branchKey, Objects.requireNonNullElse(e.getMessage(), e.getClass().getSimpleName()));
             } finally {
                 if (xaConn != null) {
                     try {
@@ -302,20 +336,23 @@ public class TxBranchManager implements AutoCloseable {
             if (rec == null || rec.datasourceId() == null || rec.datasourceId().isBlank()) {
                 continue;
             }
+            String dsScope = rec.datasheetId();
             String dsId = rec.datasourceId();
+            String branchKey = rec.branchKey();
             if (rec.readOnly()) {
-                resolved.add(dsId);
+                resolved.add(branchKey);
                 continue;
             }
-            if (!catalog.exists(dsId)) {
-                failed.put(dsId, "Datasource not currently registered: " + dsId);
+            DatasourceCatalog catalog = resolveCatalogQuietly(dsScope);
+            if (catalog == null || !catalog.exists(dsId)) {
+                failed.put(branchKey, "Datasource not currently registered: " + branchKey);
                 continue;
             }
             XAConnection xaConn = null;
             try {
                 Optional<XAConnection> xaOpt = catalog.openXAConnection(dsId);
                 if (xaOpt.isEmpty()) {
-                    failed.put(dsId, "Datasource is not configured with an XADataSource: " + dsId);
+                    failed.put(branchKey, "Datasource is not configured with an XADataSource: " + branchKey);
                     continue;
                 }
                 xaConn = xaOpt.get();
@@ -325,25 +362,25 @@ public class TxBranchManager implements AutoCloseable {
                 Xid[] inDoubt = xaRes.recover(XAResource.TMSTARTRSCAN | XAResource.TMENDRSCAN);
                 Xid matched = findMatchingXid(inDoubt, targetXid);
                 if (matched == null) {
-                    log.debug("Recovered XA rollback for tx '{}' on datasource '{}': Xid not in-doubt in RM", txId, dsId);
-                    resolved.add(dsId);
+                    log.debug("Recovered XA rollback for tx '{}' on datasource '{}': Xid not in-doubt in RM", txId, branchKey);
+                    resolved.add(branchKey);
                     continue;
                 }
                 try {
                     xaRes.rollback(matched);
-                    resolved.add(dsId);
+                    resolved.add(branchKey);
                 } catch (XAException e) {
                     if (e.errorCode == XAException.XAER_NOTA) {
-                        resolved.add(dsId);
+                        resolved.add(branchKey);
                     } else if (e.errorCode == XAException.XA_HEURRB) {
-                        forgetQuietly(xaRes, matched, dsId, txId);
-                        resolved.add(dsId);
+                        forgetQuietly(xaRes, matched, branchKey, txId);
+                        resolved.add(branchKey);
                     } else {
-                        failed.put(dsId, "XA rollback recovery failed (code=" + e.errorCode + "): " + e.getMessage());
+                        failed.put(branchKey, "XA rollback recovery failed (code=" + e.errorCode + "): " + e.getMessage());
                     }
                 }
             } catch (Exception e) {
-                failed.put(dsId, Objects.requireNonNullElse(e.getMessage(), e.getClass().getSimpleName()));
+                failed.put(branchKey, Objects.requireNonNullElse(e.getMessage(), e.getClass().getSimpleName()));
             } finally {
                 if (xaConn != null) {
                     try {
@@ -356,40 +393,60 @@ public class TxBranchManager implements AutoCloseable {
         return new RecoveryBranchOutcome(List.copyOf(resolved), Map.copyOf(failed));
     }
 
+    private DatasourceCatalog resolveCatalogQuietly(String datasheetId) {
+        try {
+            return catalogResolver.apply(datasheetId);
+        } catch (Exception e) {
+            log.debug("Unable to resolve catalog for datasheet '{}': {}", datasheetId, e.getMessage());
+            return null;
+        }
+    }
+
     public Map<String, List<Xid>> scanInDoubtXaBranches() {
         Map<String, List<Xid>> out = new LinkedHashMap<>();
-        for (var cfg : catalog.listConfigs()) {
-            if (cfg.xaDataSourceClassName() == null || cfg.xaDataSourceClassName().isBlank()) {
+        Collection<String> dsIds = scanDatasheetIdsSupplier.get();
+        if (dsIds == null || dsIds.isEmpty()) {
+            return out;
+        }
+        for (String dsScope : dsIds) {
+            DatasourceCatalog catalog = resolveCatalogQuietly(dsScope);
+            if (catalog == null) {
                 continue;
             }
-            String dsId = cfg.id();
-            XAConnection xaConn = null;
-            try {
-                Optional<XAConnection> xaOpt = catalog.openXAConnection(dsId);
-                if (xaOpt.isEmpty()) {
+            for (var cfg : catalog.listConfigs()) {
+                if (cfg.xaDataSourceClassName() == null || cfg.xaDataSourceClassName().isBlank()) {
                     continue;
                 }
-                xaConn = xaOpt.get();
-                Xid[] inDoubt = xaConn.getXAResource().recover(XAResource.TMSTARTRSCAN | XAResource.TMENDRSCAN);
-                if (inDoubt == null || inDoubt.length == 0) {
-                    continue;
-                }
-                List<Xid> matching = new ArrayList<>();
-                for (Xid xid : inDoubt) {
-                    if (xid != null && xid.getFormatId() == FORMAT_ID) {
-                        matching.add(xid);
+                String dsId = cfg.id();
+                String branchKey = dsScope + ":" + dsId;
+                XAConnection xaConn = null;
+                try {
+                    Optional<XAConnection> xaOpt = catalog.openXAConnection(dsId);
+                    if (xaOpt.isEmpty()) {
+                        continue;
                     }
-                }
-                if (!matching.isEmpty()) {
-                    out.put(dsId, List.copyOf(matching));
-                }
-            } catch (Exception e) {
-                log.debug("Skipping in-doubt XA scan on datasource '{}': {}", dsId, e.getMessage());
-            } finally {
-                if (xaConn != null) {
-                    try {
-                        xaConn.close();
-                    } catch (SQLException ignored) {
+                    xaConn = xaOpt.get();
+                    Xid[] inDoubt = xaConn.getXAResource().recover(XAResource.TMSTARTRSCAN | XAResource.TMENDRSCAN);
+                    if (inDoubt == null || inDoubt.length == 0) {
+                        continue;
+                    }
+                    List<Xid> matching = new ArrayList<>();
+                    for (Xid xid : inDoubt) {
+                        if (xid != null && xid.getFormatId() == FORMAT_ID) {
+                            matching.add(xid);
+                        }
+                    }
+                    if (!matching.isEmpty()) {
+                        out.put(branchKey, List.copyOf(matching));
+                    }
+                } catch (Exception e) {
+                    log.debug("Skipping in-doubt XA scan on datasource '{}': {}", branchKey, e.getMessage());
+                } finally {
+                    if (xaConn != null) {
+                        try {
+                            xaConn.close();
+                        } catch (SQLException ignored) {
+                        }
                     }
                 }
             }

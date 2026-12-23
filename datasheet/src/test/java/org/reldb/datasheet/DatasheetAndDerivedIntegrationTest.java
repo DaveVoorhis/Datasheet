@@ -59,24 +59,22 @@ class DatasheetAndDerivedIntegrationTest {
             server.start();
             baseUrl = "http://127.0.0.1:" + server.getActualPort();
 
-            // Active datasheet is 'default'
+            // Default datasheet is 'default' (and lazily unloaded or loaded on first access)
             JsonNode list0 = getJson(http, baseUrl + "/api/v1/datasheets");
-            assertEquals("default", list0.path("activeDatasheetId").asText());
+            assertEquals("default", list0.path("defaultDatasheetId").asText());
             assertEquals(1, list0.path("datasheets").size());
 
-            // Create blank datasheet 'finance-q1' and switch to it
+            // Create blank datasheet 'finance-q1'
             JsonNode createdBlank = postJson(http, baseUrl + "/api/v1/datasheets", 201, Map.of(
                     "id", "finance-q1",
                     "name", "Finance Q1",
-                    "description", "Blank Q1 workspace",
-                    "cloneActive", false,
-                    "activate", true));
+                    "description", "Blank Q1 workspace"));
             assertEquals("created", createdBlank.path("status").asText());
-            assertEquals("finance-q1", createdBlank.path("activeDatasheetId").asText());
+            assertEquals("default", createdBlank.path("defaultDatasheetId").asText());
             assertEquals(0, createdBlank.path("datasheet").path("sqlDatasources").size());
 
             // Register a SQL datasource with a dummy password & create a table inside finance-q1
-            postJson(http, baseUrl + "/api/v1/datasources", 201, Map.of(
+            postJson(http, baseUrl + "/datasheets/finance-q1/api/v1/datasources", 201, Map.of(
                     "id", "ledgers",
                     "jdbcUrl", "jdbc:sqlite:" + extraDb,
                     "username", "acct",
@@ -84,7 +82,7 @@ class DatasheetAndDerivedIntegrationTest {
                     "driverClassName", "org.sqlite.JDBC",
                     "readOnly", false));
 
-            postJson(http, baseUrl + "/api/v1/datasources/ledgers/tables", 201, Map.of(
+            postJson(http, baseUrl + "/datasheets/finance-q1/api/v1/datasources/ledgers/tables", 201, Map.of(
                     "tableName", "Budgets",
                     "columns", List.of(
                             Map.of("name", "id", "datasheetType", "INTEGER", "primaryKey", true, "autoIncrement", true),
@@ -92,30 +90,29 @@ class DatasheetAndDerivedIntegrationTest {
                             Map.of("name", "amount", "datasheetType", "DECIMAL", "nullable", false)
                     )));
 
-            postJson(http, baseUrl + "/api/v1/datasources/ledgers/tables/Budgets/rows", 201, Map.of(
+            postJson(http, baseUrl + "/datasheets/finance-q1/api/v1/datasources/ledgers/tables/Budgets/rows", 201, Map.of(
                     "dept", "Engineering",
                     "amount", 125000.0));
 
             // Create a live SQL_QUERY view inside finance-q1
-            postJson(http, baseUrl + "/api/v1/views", 201, Map.of(
+            postJson(http, baseUrl + "/datasheets/finance-q1/api/v1/views", 201, Map.of(
                     "id", "big-budgets",
                     "kind", "SQL_QUERY",
                     "sourceDatasourceId", "ledgers",
                     "sql", "SELECT id, dept, amount FROM Budgets WHERE amount >= 100000",
                     "materialized", false));
 
-            // Clone finance-q1 -> finance-q2 (activate=false)
+            // Clone finance-q1 -> finance-q2
             JsonNode cloned = postJson(http, baseUrl + "/api/v1/datasheets", 201, Map.of(
                     "id", "finance-q2",
                     "name", "Finance Q2",
-                    "cloneActive", true,
-                    "activate", false));
-            assertEquals("finance-q1", cloned.path("activeDatasheetId").asText());
+                    "cloneFromId", "finance-q1"));
+            assertEquals("default", cloned.path("defaultDatasheetId").asText());
             assertEquals(1, cloned.path("datasheet").path("sqlDatasources").size());
             assertEquals(1, cloned.path("datasheet").path("derivedDatasources").size());
 
             // Register a REST datasource with authToken & sensitive default header on finance-q1 to verify secret redaction
-            postJson(http, baseUrl + "/api/v1/rest", 201, Map.of(
+            postJson(http, baseUrl + "/datasheets/finance-q1/api/v1/rest", 201, Map.of(
                     "id", "billing-api",
                     "baseUrl", "http://127.0.0.1:9",
                     "authType", "BEARER",
@@ -137,50 +134,45 @@ class DatasheetAndDerivedIntegrationTest {
             assertEquals("***", exported.path("restDatasources").get(0).path("defaultHeaders").path("Authorization").asText());
             assertEquals("visible", exported.path("restDatasources").get(0).path("defaultHeaders").path("X-Custom").asText());
 
-            // Delete active datasheet -> 400; delete inactive finance-q2 -> 200
-            HttpResponse<String> delActive = deleteRaw(http, baseUrl + "/api/v1/datasheets/finance-q1");
-            assertEquals(400, delActive.statusCode());
+            // Delete finance-q2 succeeds (200); deleting finance-q1 succeeds when another exists and promotes fallback default
+            postJson(http, baseUrl + "/api/v1/datasheets/finance-q1/set-default", 200, Map.of());
+            HttpResponse<String> delOther = deleteRaw(http, baseUrl + "/api/v1/datasheets/finance-q2");
+            assertEquals(200, delOther.statusCode());
 
-            HttpResponse<String> delInactive = deleteRaw(http, baseUrl + "/api/v1/datasheets/finance-q2");
-            assertEquals(200, delInactive.statusCode());
-
-            // Import modified manifest as finance-imported and activate, then switch back to finance-q1
+            // Import modified manifest as finance-imported
             Map<String, Object> importedManifest = JsonSupport.MAPPER.convertValue(exported, new TypeReference<>() {});
             importedManifest.put("id", "finance-imported");
             importedManifest.put("name", "Imported Workspace");
             JsonNode importedRes = postJson(http, baseUrl + "/api/v1/datasheets/import", 201, Map.of(
                     "datasheet", importedManifest,
-                    "overwrite", false,
-                    "activate", true));
-            assertEquals("finance-imported", importedRes.path("activeDatasheetId").asText());
-
-            postJson(http, baseUrl + "/api/v1/datasheets/finance-q1/activate", 200, Map.of());
+                    "overwrite", false));
+            assertEquals("finance-imported", importedRes.path("datasheet").path("id").asText());
             assertTrue(Files.exists(tempDir.resolve("datasheets/finance-q1/manifest.json")));
             assertFalse(Files.exists(tempDir.resolve("datasheets/finance-q2")));
         }
 
-        // 2. Restart CellEngineServer on the exact same dataDir -> active datasheet 'finance-q1' and its data persist!
+        // 2. Restart CellEngineServer on the exact same dataDir -> default 'finance-q1' and its data persist!
         try (CellEngineServer restarted = new CellEngineServer(new CellConfig("ds-cell", "127.0.0.1", 0, tempDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             restarted.start();
             baseUrl = "http://127.0.0.1:" + restarted.getActualPort();
 
-            JsonNode info = getJson(http, baseUrl + "/api/v1/cell/info");
-            assertEquals("finance-q1", info.path("activeDatasheet").path("id").asText());
-            assertEquals("Finance Q1 Updated", info.path("activeDatasheet").path("name").asText());
+            JsonNode info = getJson(http, baseUrl + "/datasheets/finance-q1/api/v1/info");
+            assertEquals("finance-q1", info.path("datasheet").path("id").asText());
+            assertEquals("Finance Q1 Updated", info.path("datasheet").path("name").asText());
+            assertEquals("finance-q1", info.path("defaultDatasheetId").asText());
             assertEquals(1, info.path("datasources").size());
             assertEquals("ledgers", info.path("datasources").get(0).path("id").asText());
             assertEquals(1, info.path("derivedDatasources").size());
 
-            JsonNode derivedRows = getJson(http, baseUrl + "/api/v1/views/big-budgets/rows");
+            JsonNode derivedRows = getJson(http, baseUrl + "/datasheets/finance-q1/api/v1/views/big-budgets/rows");
             assertEquals(1, derivedRows.path("rows").size());
             assertEquals("Engineering", derivedRows.path("rows").get(0).path("dept").asText());
 
-            // Switching back to 'default' brings back inventory and Inventory
-            postJson(http, baseUrl + "/api/v1/datasheets/default/activate", 200, Map.of());
-            JsonNode afterSwitch = getJson(http, baseUrl + "/api/v1/cell/info");
+            // Simultaneously querying 'default' returns inventory and Inventory without switching!
+            JsonNode defaultInfo = getJson(http, baseUrl + "/datasheets/default/api/v1/info");
             List<String> defaultDsIds = new java.util.ArrayList<>();
-            afterSwitch.path("datasources").forEach(ds -> defaultDsIds.add(ds.path("id").asText()));
+            defaultInfo.path("datasources").forEach(ds -> defaultDsIds.add(ds.path("id").asText()));
             assertTrue(defaultDsIds.contains("inventory"), "Expected inventory in " + defaultDsIds);
         }
     }
@@ -213,7 +205,7 @@ class DatasheetAndDerivedIntegrationTest {
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
 
             // 1. Register REST datasource
-            postJson(http, baseUrl + "/api/v1/rest", 201, Map.of(
+            postJson(http, baseUrl + "/datasheets/default/api/v1/rest", 201, Map.of(
                     "id", "vendors",
                     "baseUrl", mockUrl,
                     "authType", "API_KEY",
@@ -244,7 +236,7 @@ class DatasheetAndDerivedIntegrationTest {
             crossSpec.put("editable", true);
             crossSpec.put("readOnly", false);
 
-            JsonNode preview = postJson(http, baseUrl + "/api/v1/views/preview", 200, crossSpec);
+            JsonNode preview = postJson(http, baseUrl + "/datasheets/default/api/v1/views/preview", 200, crossSpec);
             assertEquals(4, preview.path("rowCount").asInt());
             assertEquals("Apex Fasteners", preview.path("rows").get(0).path("supplier").asText());
             assertEquals("vendor-secret-123", lastSeenAuth.get());
@@ -252,17 +244,17 @@ class DatasheetAndDerivedIntegrationTest {
             // Reject non-SELECT SQL
             Map<String, Object> badSql = new LinkedHashMap<>(crossSpec);
             badSql.put("sql", "DROP TABLE inv");
-            HttpResponse<String> badSqlRes = postRaw(http, baseUrl + "/api/v1/views/preview", badSql);
+            HttpResponse<String> badSqlRes = postRaw(http, baseUrl + "/datasheets/default/api/v1/views/preview", badSql);
             assertEquals(400, badSqlRes.statusCode());
 
             // 3. Create materialized + editable view
-            JsonNode createdDerived = postJson(http, baseUrl + "/api/v1/views", 201, crossSpec);
+            JsonNode createdDerived = postJson(http, baseUrl + "/datasheets/default/api/v1/views", 201, crossSpec);
             assertEquals("created", createdDerived.path("status").asText());
             assertEquals(4, createdDerived.path("lastRowCount").asInt());
             assertFalse(createdDerived.path("readOnly").asBoolean());
 
             // Attach PriceGuardPlugin hook onto the materialized view!
-            postJson(http, baseUrl + "/api/v1/logic/hooks", 201, Map.of(
+            postJson(http, baseUrl + "/datasheets/default/api/v1/logic/hooks", 201, Map.of(
                     "hookId", "hook-derived-price-guard",
                     "datasourceId", "views",
                     "tableName", "inv-with-vendor",
@@ -275,66 +267,66 @@ class DatasheetAndDerivedIntegrationTest {
 
             // >20% price increase on views/inv-with-vendor -> blocked by hook (422)
             HttpResponse<String> rejectedPatch = patchRaw(
-                    http, baseUrl + "/api/v1/views/inv-with-vendor/rows/1",
+                    http, baseUrl + "/datasheets/default/api/v1/views/inv-with-vendor/rows/1",
                     Map.of("price", 120.0));
             assertEquals(422, rejectedPatch.statusCode());
 
             // <=20% update + insert + delete work on materialized editable view
             JsonNode okPatch = patchJson(
-                    http, baseUrl + "/api/v1/views/inv-with-vendor/rows/1",
+                    http, baseUrl + "/datasheets/default/api/v1/views/inv-with-vendor/rows/1",
                     Map.of("price", 50.0, "supplier", "Edited Local"));
             assertEquals(50.0, okPatch.path("row").path("price").asDouble(), 0.001);
             assertEquals("Edited Local", okPatch.path("row").path("supplier").asText());
 
             // Refresh re-syncs from upstream inputs (restoring price=45, supplier='Apex Fasteners')
-            JsonNode refreshed = postJson(http, baseUrl + "/api/v1/views/inv-with-vendor/refresh", 200, Map.of());
+            JsonNode refreshed = postJson(http, baseUrl + "/datasheets/default/api/v1/views/inv-with-vendor/refresh", 200, Map.of());
             assertEquals("refreshed", refreshed.path("status").asText());
-            JsonNode rowsAfterRefresh = getJson(http, baseUrl + "/api/v1/views/inv-with-vendor/rows");
+            JsonNode rowsAfterRefresh = getJson(http, baseUrl + "/datasheets/default/api/v1/views/inv-with-vendor/rows");
             assertEquals(45.0, rowsAfterRefresh.path("rows").get(0).path("price").asDouble(), 0.001);
             assertEquals("Apex Fasteners", rowsAfterRefresh.path("rows").get(0).path("supplier").asText());
 
             // 4. Chain a second view from views/inv-with-vendor
-            postJson(http, baseUrl + "/api/v1/views", 201, Map.of(
+            postJson(http, baseUrl + "/datasheets/default/api/v1/views", 201, Map.of(
                     "id", "high-lead-items",
                     "kind", "SQL_QUERY",
                     "sourceDatasourceId", "views",
                     "sql", "SELECT sku, supplier, leadDays FROM \"inv-with-vendor\" WHERE leadDays >= 10",
                     "materialized", false));
-            JsonNode chainedRows = getJson(http, baseUrl + "/api/v1/views/high-lead-items/rows");
+            JsonNode chainedRows = getJson(http, baseUrl + "/datasheets/default/api/v1/views/high-lead-items/rows");
             assertEquals(1, chainedRows.path("rows").size());
             assertEquals("OhmWorks", chainedRows.path("rows").get(0).path("supplier").asText());
 
             // Cycle detection: updating inv-with-vendor to depend on high-lead-items must return 400
-            HttpResponse<String> cycleRes = patchRaw(http, baseUrl + "/api/v1/views/inv-with-vendor", Map.of(
+            HttpResponse<String> cycleRes = patchRaw(http, baseUrl + "/datasheets/default/api/v1/views/inv-with-vendor", Map.of(
                     "kind", "SQL_QUERY",
                     "sourceDatasourceId", "views",
                     "sql", "SELECT * FROM \"high-lead-items\""));
             assertEquals(400, cycleRes.statusCode());
 
-            // 5. Link inv-with-vendor directly via ds://derive-cell/views/inv-with-vendor AND via exposed resource
-            JsonNode linkedDirectView = postJson(http, baseUrl + "/api/v1/ds", 201, Map.of(
+            // 5. Link inv-with-vendor directly via ds://derive-cell/datasheets/default/views/inv-with-vendor AND via exposed resource
+            JsonNode linkedDirectView = postJson(http, baseUrl + "/datasheets/default/api/v1/ds", 201, Map.of(
                     "id", "linked-direct-view",
-                    "resourceUri", "ds://derive-cell/views/inv-with-vendor",
+                    "resourceUri", "ds://derive-cell/datasheets/default/views/inv-with-vendor",
                     "peerBaseUrl", baseUrl));
             assertEquals("ds:linked-direct-view", linkedDirectView.path("datasourceId").asText());
-            JsonNode directViewRows = getJson(http, baseUrl + "/api/v1/ds/linked-direct-view/tables/inv-with-vendor/rows");
+            JsonNode directViewRows = getJson(http, baseUrl + "/datasheets/default/api/v1/ds/linked-direct-view/tables/inv-with-vendor/rows");
             assertEquals(4, directViewRows.path("rows").size());
 
-            JsonNode exposed = postJson(http, baseUrl + "/api/v1/resources", 201, Map.of(
+            JsonNode exposed = postJson(http, baseUrl + "/datasheets/default/api/v1/resources", 201, Map.of(
                     "datasourceId", "views",
                     "includedTables", List.of("inv-with-vendor"),
                     "resourceName", "enriched-feed",
                     "readOnly", true,
                     "allowQuery", true));
-            assertEquals("ds://derive-cell/resources/enriched-feed", exposed.path("resourceUri").asText());
+            assertEquals("ds://derive-cell/datasheets/default/resources/enriched-feed", exposed.path("resourceUri").asText());
 
-            JsonNode linked = postJson(http, baseUrl + "/api/v1/ds", 201, Map.of(
+            JsonNode linked = postJson(http, baseUrl + "/datasheets/default/api/v1/ds", 201, Map.of(
                     "id", "linked-enriched",
-                    "resourceUri", "ds://derive-cell/resources/enriched-feed",
+                    "resourceUri", "ds://derive-cell/datasheets/default/resources/enriched-feed",
                     "peerBaseUrl", baseUrl));
             assertEquals("ds:linked-enriched", linked.path("datasourceId").asText());
 
-            JsonNode dsRows = getJson(http, baseUrl + "/api/v1/ds/linked-enriched/tables/inv-with-vendor/rows");
+            JsonNode dsRows = getJson(http, baseUrl + "/datasheets/default/api/v1/ds/linked-enriched/tables/inv-with-vendor/rows");
             assertEquals(4, dsRows.path("rows").size());
         } finally {
             mockApi.stop(0);
@@ -364,29 +356,29 @@ class DatasheetAndDerivedIntegrationTest {
 
             // 1. SQL config GET + PATCH preserving password
             Path customDb = tempDir.resolve("custom.db");
-            postJson(http, baseUrl + "/api/v1/datasources", 201, Map.of(
+            postJson(http, baseUrl + "/datasheets/default/api/v1/datasources", 201, Map.of(
                     "id", "custom-sql",
                     "jdbcUrl", "jdbc:sqlite:" + customDb,
                     "username", "alice",
                     "password", "keep-me-secret",
                     "readOnly", false));
 
-            JsonNode sqlCfg = getJson(http, baseUrl + "/api/v1/datasources/custom-sql/config");
+            JsonNode sqlCfg = getJson(http, baseUrl + "/datasheets/default/api/v1/datasources/custom-sql/config");
             assertEquals("alice", sqlCfg.path("username").asText());
             assertTrue(sqlCfg.path("hasPassword").asBoolean());
             assertFalse(sqlCfg.toString().contains("keep-me-secret"));
 
-            patchJson(http, baseUrl + "/api/v1/datasources/custom-sql", Map.of(
+            patchJson(http, baseUrl + "/datasheets/default/api/v1/datasources/custom-sql", Map.of(
                     "readOnly", true,
                     "password", "***"));
-            JsonNode exportedSql = getJson(http, baseUrl + "/api/v1/datasources/custom-sql/config");
+            JsonNode exportedSql = getJson(http, baseUrl + "/datasheets/default/api/v1/datasources/custom-sql/config");
             assertTrue(exportedSql.path("readOnly").asBoolean());
             assertTrue(exportedSql.path("hasPassword").asBoolean());
             // Flip back to writable for schema tests
-            patchJson(http, baseUrl + "/api/v1/datasources/custom-sql", Map.of("readOnly", false));
+            patchJson(http, baseUrl + "/datasheets/default/api/v1/datasources/custom-sql", Map.of("readOnly", false));
 
             // 2. SQL Table Schema Editing: create -> addColumn -> renameColumn -> dropColumn -> renameTable -> dropTable
-            postJson(http, baseUrl + "/api/v1/datasources/custom-sql/tables", 201, Map.of(
+            postJson(http, baseUrl + "/datasheets/default/api/v1/datasources/custom-sql/tables", 201, Map.of(
                     "tableName", "RawOrders",
                     "columns", List.of(
                             Map.of("name", "id", "datasheetType", "INTEGER", "primaryKey", true, "autoIncrement", true),
@@ -395,28 +387,28 @@ class DatasheetAndDerivedIntegrationTest {
                     )));
 
             JsonNode renamedCol = patchJson(
-                    http, baseUrl + "/api/v1/datasources/custom-sql/tables/RawOrders/columns/legacy_col",
+                    http, baseUrl + "/datasheets/default/api/v1/datasources/custom-sql/tables/RawOrders/columns/legacy_col",
                     Map.of("newName", "notes"));
             assertTrue(renamedCol.path("columns").toString().contains("notes"));
 
             JsonNode droppedCol = deleteJson(
-                    http, baseUrl + "/api/v1/datasources/custom-sql/tables/RawOrders/columns/notes");
+                    http, baseUrl + "/datasheets/default/api/v1/datasources/custom-sql/tables/RawOrders/columns/notes");
             assertEquals(2, droppedCol.path("columns").size());
 
             JsonNode renamedTable = patchJson(
-                    http, baseUrl + "/api/v1/datasources/custom-sql/tables/RawOrders",
+                    http, baseUrl + "/datasheets/default/api/v1/datasources/custom-sql/tables/RawOrders",
                     Map.of("newTableName", "CleanOrders"));
             assertEquals("CleanOrders", renamedTable.path("tableName").asText());
 
-            JsonNode tablesAfterRename = getJson(http, baseUrl + "/api/v1/datasources/custom-sql/tables");
+            JsonNode tablesAfterRename = getJson(http, baseUrl + "/datasheets/default/api/v1/datasources/custom-sql/tables");
             assertEquals(List.of("CleanOrders"), JsonSupport.MAPPER.convertValue(tablesAfterRename.get("tables"), new TypeReference<List<String>>() {}));
 
-            deleteJson(http, baseUrl + "/api/v1/datasources/custom-sql/tables/CleanOrders");
-            JsonNode tablesAfterDrop = getJson(http, baseUrl + "/api/v1/datasources/custom-sql/tables");
+            deleteJson(http, baseUrl + "/datasheets/default/api/v1/datasources/custom-sql/tables/CleanOrders");
+            JsonNode tablesAfterDrop = getJson(http, baseUrl + "/datasheets/default/api/v1/datasources/custom-sql/tables");
             assertEquals(0, tablesAfterDrop.path("tables").size());
 
             // 3. REST config GET (masks secrets) + PATCH with "***" preserves token + continues authenticating upstream
-            postJson(http, baseUrl + "/api/v1/rest", 201, Map.of(
+            postJson(http, baseUrl + "/datasheets/default/api/v1/rest", 201, Map.of(
                     "id", "secret-rest",
                     "baseUrl", mockUrl,
                     "authType", "API_KEY",
@@ -425,30 +417,30 @@ class DatasheetAndDerivedIntegrationTest {
                     "defaultHeaders", Map.of("X-Api-Key", "hdr-99", "X-Public", "ok"),
                     "resources", List.of(Map.of("name", "Items", "listPath", "/items", "primaryKeyField", "id"))));
 
-            JsonNode restCfg = getJson(http, baseUrl + "/api/v1/rest/secret-rest/config");
+            JsonNode restCfg = getJson(http, baseUrl + "/datasheets/default/api/v1/rest/secret-rest/config");
             assertEquals("***", restCfg.path("authToken").asText());
             assertTrue(restCfg.path("hasAuthToken").asBoolean());
             assertEquals("***", restCfg.path("defaultHeaders").path("X-Api-Key").asText());
             assertEquals("ok", restCfg.path("defaultHeaders").path("X-Public").asText());
 
-            patchJson(http, baseUrl + "/api/v1/rest/secret-rest", Map.of(
+            patchJson(http, baseUrl + "/datasheets/default/api/v1/rest/secret-rest", Map.of(
                     "authToken", "***",
                     "readOnly", true));
 
-            JsonNode itemsRows = getJson(http, baseUrl + "/api/v1/rest/secret-rest/resources/Items/rows");
+            JsonNode itemsRows = getJson(http, baseUrl + "/datasheets/default/api/v1/rest/secret-rest/resources/Items/rows");
             assertEquals(1, itemsRows.path("rows").size());
             assertEquals("my-rest-token-99", receivedHeader.get());
 
             // 4. ds:// config PATCH updates readOnly and description
-            postJson(http, baseUrl + "/api/v1/resources", 201, Map.of(
+            postJson(http, baseUrl + "/datasheets/default/api/v1/resources", 201, Map.of(
                     "datasourceId", "inventory",
                     "resourceName", "inv-share"));
-            postJson(http, baseUrl + "/api/v1/ds", 201, Map.of(
+            postJson(http, baseUrl + "/datasheets/default/api/v1/ds", 201, Map.of(
                     "id", "local-link",
-                    "resourceUri", "ds://edit-cell/resources/inv-share",
+                    "resourceUri", "ds://edit-cell/datasheets/default/resources/inv-share",
                     "peerBaseUrl", baseUrl));
 
-            JsonNode patchedDs = patchJson(http, baseUrl + "/api/v1/ds/local-link", Map.of(
+            JsonNode patchedDs = patchJson(http, baseUrl + "/datasheets/default/api/v1/ds/local-link", Map.of(
                     "readOnly", true,
                     "description", "Read-only mirror"));
             assertTrue(patchedDs.path("readOnly").asBoolean());
@@ -464,18 +456,18 @@ class DatasheetAndDerivedIntegrationTest {
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
-            String mcpUrl = baseUrl + "/mcp";
+            String mcpUrl = baseUrl + "/datasheets/ops-sandbox/mcp";
 
             // 1. list_datasheets & create_datasheet (cloned)
-            JsonNode list0 = callMcpTool(http, mcpUrl, 1, "list_datasheets", Map.of());
-            assertEquals("default", list0.path("structuredContent").path("activeDatasheetId").asText());
+            JsonNode list0 = callMcpTool(http, baseUrl + "/mcp", 1, "list_datasheets", Map.of());
+            assertEquals("default", list0.path("structuredContent").path("defaultDatasheetId").asText());
 
-            JsonNode createdWs = callMcpTool(http, mcpUrl, 2, "create_datasheet", Map.of(
+            JsonNode createdWs = callMcpTool(http, baseUrl + "/mcp", 2, "create_datasheet", Map.of(
                     "id", "ops-sandbox",
                     "name", "Ops Sandbox",
-                    "cloneActive", true,
-                    "activate", true));
-            assertEquals("ops-sandbox", createdWs.path("structuredContent").path("activeDatasheetId").asText());
+                    "cloneFromId", "default",
+                    "select", true));
+            assertEquals("ops-sandbox", createdWs.path("structuredContent").path("selectedDatasheetId").asText());
 
             // 2. create_derived_datasource -> update_derived_datasource -> refresh_derived_datasource
             JsonNode createdDerived = callMcpTool(http, mcpUrl, 3, "create_derived_datasource", Map.of(
@@ -490,9 +482,9 @@ class DatasheetAndDerivedIntegrationTest {
             assertEquals("views", createdDerived.path("structuredContent").path("datasourceId").asText());
             assertEquals(2, createdDerived.path("structuredContent").path("lastRowCount").asInt());
 
-            // Verify MCP resource ds://mcp-ds-cell/views/electronics/rows reads directly
+            // Verify MCP resource ds://mcp-ds-cell/datasheets/ops-sandbox/views/electronics/rows reads directly
             JsonNode mcpViewRes = mcpRpc(http, mcpUrl, 31, "resources/read", Map.of(
-                    "uri", "ds://mcp-ds-cell/views/electronics/rows"));
+                    "uri", "ds://mcp-ds-cell/datasheets/ops-sandbox/views/electronics/rows"));
             assertTrue(mcpViewRes.path("result").path("contents").get(0).path("text").asText().contains("SKU-"));
 
             JsonNode updatedDerived = callMcpTool(http, mcpUrl, 4, "update_derived_datasource", Map.of(
@@ -545,20 +537,20 @@ class DatasheetAndDerivedIntegrationTest {
                     "readOnly", true));
             assertTrue(editedDs.path("structuredContent").path("readOnly").asBoolean());
 
-            // 4. Read ds://<cellId>/datasheet MCP resource
+            // 4. Read ds://<cellId>/datasheets/ops-sandbox MCP resource
             JsonNode manifestRes = mcpRpc(http, mcpUrl, 12, "resources/read", Map.of(
-                    "uri", "ds://mcp-ds-cell/datasheet"));
+                    "uri", "ds://mcp-ds-cell/datasheets/ops-sandbox"));
             String manifestText = manifestRes.path("result").path("contents").get(0).path("text").asText();
             assertTrue(manifestText.contains("\"id\" : \"ops-sandbox\""));
             assertTrue(manifestText.contains("\"electronics\""));
 
-            // 5. delete_derived_datasource & switch_datasheet back to 'default'
+            // 5. delete_derived_datasource & switch_datasheet back to 'default' (session-local)
             JsonNode delDerived = callMcpTool(http, mcpUrl, 13, "delete_derived_datasource", Map.of("id", "electronics"));
             assertEquals("deleted", delDerived.path("structuredContent").path("status").asText());
 
-            JsonNode switched = callMcpTool(http, mcpUrl, 14, "switch_datasheet", Map.of("id", "default"));
-            assertEquals("default", switched.path("structuredContent").path("activeDatasheetId").asText());
-            assertNotEquals("ops-sandbox", switched.path("structuredContent").path("activeDatasheetId").asText());
+            JsonNode switched = callMcpTool(http, baseUrl + "/mcp", 14, "switch_datasheet", Map.of("id", "default"));
+            assertEquals("default", switched.path("structuredContent").path("selectedDatasheetId").asText());
+            assertNotEquals("ops-sandbox", switched.path("structuredContent").path("selectedDatasheetId").asText());
         }
     }
 
@@ -579,44 +571,42 @@ class DatasheetAndDerivedIntegrationTest {
             assertFalse(Files.exists(cellDir.resolve("inventory.db")));
             assertFalse(Files.exists(cellDir.resolve("repos/code")));
 
-            JsonNode info0 = getJson(http, baseUrl + "/api/v1/cell/info");
+            JsonNode info0 = getJson(http, baseUrl + "/datasheets/default/api/v1/info");
             assertEquals(cellDir.toAbsolutePath().normalize().toString(), info0.path("cellDataDir").asText());
             assertEquals(cellDir.resolve("datasheets/default").toAbsolutePath().normalize().toString(),
-                    info0.path("activeDatasheet").path("dataDir").asText());
+                    info0.path("datasheet").path("dataDir").asText());
 
-            // 2. Relative jdbc:sqlite:db/extra.db resolves inside active datasheet's dataDir
-            postJson(http, baseUrl + "/api/v1/datasources", 201, Map.of(
+            // 2. Relative jdbc:sqlite:db/extra.db resolves inside default datasheet's dataDir
+            postJson(http, baseUrl + "/datasheets/default/api/v1/datasources", 201, Map.of(
                     "id", "local-extra",
                     "jdbcUrl", "jdbc:sqlite:db/extra.db",
                     "driverClassName", "org.sqlite.JDBC",
                     "readOnly", false));
             assertTrue(Files.exists(cellDir.resolve("datasheets/default/db/extra.db")));
 
-            // 3. Cloning active datasheet copies its SQLite DB & Git repo into clone's own dataDir cleanly isolated from original
+            // 3. Cloning default datasheet copies its SQLite DB & Git repo into clone's own dataDir cleanly isolated from original
             JsonNode cloned = postJson(http, baseUrl + "/api/v1/datasheets", 201, Map.of(
                     "id", "cloned-ds",
                     "name", "Cloned Datasheet",
-                    "cloneActive", true,
-                    "activate", true));
+                    "cloneFromId", "default"));
             assertEquals(cellDir.resolve("datasheets/cloned-ds").toAbsolutePath().normalize().toString(),
                     cloned.path("dataDir").asText());
             assertTrue(Files.exists(cellDir.resolve("datasheets/cloned-ds/db/inventory.db")));
             assertTrue(Files.exists(cellDir.resolve("datasheets/cloned-ds/db/extra.db")));
             assertTrue(Files.exists(cellDir.resolve("datasheets/cloned-ds/code/.git")));
 
-            // Mutate cloned Inventory row 1 and verify original 'default' datasheet Inventory row 1 stays untouched
-            postJson(http, baseUrl + "/api/v1/datasources/inventory/tables/Inventory/rows", 201, Map.of(
+            // Mutate cloned Inventory and verify original 'default' datasheet Inventory stays untouched simultaneously
+            postJson(http, baseUrl + "/datasheets/cloned-ds/api/v1/datasources/inventory/tables/Inventory/rows", 201, Map.of(
                     "sku", "SKU-CLONE-ONLY",
                     "name", "Clone Only Widget",
                     "category", "Test",
                     "price", 99.0,
                     "stock", 5,
                     "status", "Active"));
-            JsonNode cloneRows = getJson(http, baseUrl + "/api/v1/datasources/inventory/tables/Inventory/rows?limit=20");
+            JsonNode cloneRows = getJson(http, baseUrl + "/datasheets/cloned-ds/api/v1/datasources/inventory/tables/Inventory/rows?limit=20");
             assertEquals(5, cloneRows.path("rows").size());
 
-            postJson(http, baseUrl + "/api/v1/datasheets/default/activate", 200, Map.of());
-            JsonNode defaultRows = getJson(http, baseUrl + "/api/v1/datasources/inventory/tables/Inventory/rows?limit=20");
+            JsonNode defaultRows = getJson(http, baseUrl + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows?limit=20");
             assertEquals(4, defaultRows.path("rows").size());
 
             // 4. Deleting managed 'cloned-ds' removes its entire data directory cleanly
@@ -627,14 +617,12 @@ class DatasheetAndDerivedIntegrationTest {
             JsonNode customCreated = postJson(http, baseUrl + "/api/v1/datasheets", 201, Map.of(
                     "id", "ext-ws",
                     "name", "External Workspace",
-                    "dataDir", customExternalDir.toString(),
-                    "cloneActive", false,
-                    "activate", true));
+                    "dataDir", customExternalDir.toString()));
             assertEquals(customExternalDir.toAbsolutePath().normalize().toString(), customCreated.path("dataDir").asText());
             assertTrue(Files.exists(customExternalDir.resolve("manifest.json")));
             assertFalse(Files.exists(cellDir.resolve("datasheets/ext-ws")));
 
-            postJson(http, baseUrl + "/api/v1/datasources", 201, Map.of(
+            postJson(http, baseUrl + "/datasheets/ext-ws/api/v1/datasources", 201, Map.of(
                     "id", "ext-db",
                     "jdbcUrl", "jdbc:sqlite:db/ext.db",
                     "driverClassName", "org.sqlite.JDBC",
@@ -642,29 +630,27 @@ class DatasheetAndDerivedIntegrationTest {
             assertTrue(Files.exists(customExternalDir.resolve("db/ext.db")));
 
             // Detaching custom external datasheet unregisters it without wiping external files by default
-            postJson(http, baseUrl + "/api/v1/datasheets/default/activate", 200, Map.of());
             deleteJson(http, baseUrl + "/api/v1/datasheets/ext-ws");
             assertTrue(Files.exists(customExternalDir.resolve("manifest.json")));
             assertTrue(Files.exists(customExternalDir.resolve("db/ext.db")));
 
             // 6. Mounting the detached external datasheet directory restores it & its data!
             JsonNode mounted = postJson(http, baseUrl + "/api/v1/datasheets/mount", 201, Map.of(
-                    "dataDir", customExternalDir.toString(),
-                    "activate", true));
-            assertEquals("ext-ws", mounted.path("activeDatasheetId").asText());
-            JsonNode mountedInfo = getJson(http, baseUrl + "/api/v1/cell/info");
+                    "dataDir", customExternalDir.toString()));
+            assertEquals("ext-ws", mounted.path("datasheet").path("id").asText());
+            JsonNode mountedInfo = getJson(http, baseUrl + "/datasheets/ext-ws/api/v1/info");
             assertEquals("ext-db", mountedInfo.path("datasources").get(0).path("id").asText());
         }
 
-        // 7. Restart preserves custom mounted external datasheet cleanly
+        // 7. Restart preserves custom mounted external datasheet cleanly (accessible via its own route)
         try (CellEngineServer restarted = new CellEngineServer(new CellConfig("iso-cell", "127.0.0.1", 0, cellDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             restarted.start();
             String baseUrl = "http://127.0.0.1:" + restarted.getActualPort();
-            JsonNode info = getJson(http, baseUrl + "/api/v1/cell/info");
-            assertEquals("ext-ws", info.path("activeDatasheet").path("id").asText());
+            JsonNode info = getJson(http, baseUrl + "/datasheets/ext-ws/api/v1/info");
+            assertEquals("ext-ws", info.path("datasheet").path("id").asText());
             assertEquals(customExternalDir.toAbsolutePath().normalize().toString(),
-                    info.path("activeDatasheet").path("dataDir").asText());
+                    info.path("datasheet").path("dataDir").asText());
             assertEquals("ext-db", info.path("datasources").get(0).path("id").asText());
         }
     }
@@ -697,7 +683,7 @@ class DatasheetAndDerivedIntegrationTest {
                     ),
                     "outputNodeId", "n4");
 
-            JsonNode createdGraph = postJson(http, baseUrl + "/api/v1/views", 201, Map.of(
+            JsonNode createdGraph = postJson(http, baseUrl + "/datasheets/default/api/v1/views", 201, Map.of(
                     "id", "graph-low-stock",
                     "definitionMode", "GRAPH",
                     "graph", graphSpec,
@@ -705,12 +691,12 @@ class DatasheetAndDerivedIntegrationTest {
             assertEquals("GRAPH", createdGraph.path("definitionMode").asText());
             assertTrue(createdGraph.path("sql").asText().contains("price * stock AS stock_val"));
 
-            JsonNode graphRows = getJson(http, baseUrl + "/api/v1/views/graph-low-stock/rows");
+            JsonNode graphRows = getJson(http, baseUrl + "/datasheets/default/api/v1/views/graph-low-stock/rows");
             assertEquals(2, graphRows.path("rows").size());
             assertTrue(graphRows.path("rows").get(0).has("stock_val"));
 
-            // 2. Translate SQL -> QBE via REST /api/v1/views/translate
-            JsonNode translated = postJson(http, baseUrl + "/api/v1/views/translate", 200, Map.of(
+            // 2. Translate SQL -> QBE via REST /datasheets/default/api/v1/views/translate
+            JsonNode translated = postJson(http, baseUrl + "/datasheets/default/api/v1/views/translate", 200, Map.of(
                     "sourceMode", "SQL",
                     "targetMode", "QBE",
                     "kind", "CROSS_SOURCE_SQL",
@@ -738,7 +724,7 @@ class DatasheetAndDerivedIntegrationTest {
                             "distinct", false)));
             assertEquals("QBE", mcpQbe.path("structuredContent").path("definitionMode").asText());
 
-            JsonNode qbeRows = getJson(http, baseUrl + "/api/v1/views/qbe-electronics/rows");
+            JsonNode qbeRows = getJson(http, baseUrl + "/datasheets/default/api/v1/views/qbe-electronics/rows");
             assertEquals(2, qbeRows.path("rows").size());
 
             JsonNode mcpTrans = callMcpTool(http, mcpUrl, 2, "translate_derived_definition", Map.of(
@@ -755,11 +741,11 @@ class DatasheetAndDerivedIntegrationTest {
             restarted.start();
             baseUrl = "http://127.0.0.1:" + restarted.getActualPort();
 
-            JsonNode gMeta = getJson(http, baseUrl + "/api/v1/views/graph-low-stock");
+            JsonNode gMeta = getJson(http, baseUrl + "/datasheets/default/api/v1/views/graph-low-stock");
             assertEquals("GRAPH", gMeta.path("definitionMode").asText());
             assertEquals(4, gMeta.path("graph").path("nodes").size());
 
-            JsonNode qMeta = getJson(http, baseUrl + "/api/v1/views/qbe-electronics");
+            JsonNode qMeta = getJson(http, baseUrl + "/datasheets/default/api/v1/views/qbe-electronics");
             assertEquals("QBE", qMeta.path("definitionMode").asText());
             assertEquals(1, qMeta.path("qbe").path("tables").size());
         }
@@ -780,7 +766,7 @@ class DatasheetAndDerivedIntegrationTest {
             String mcpUrl = baseUrl + "/mcp";
 
             // 2. Create live parameterized SQL_QUERY view
-            JsonNode created = postJson(http, baseUrl + "/api/v1/views", 201, Map.of(
+            JsonNode created = postJson(http, baseUrl + "/datasheets/default/api/v1/views", 201, Map.of(
                     "id", "items-by-cat",
                     "kind", "SQL_QUERY",
                     "sourceDatasourceId", "inventory",
@@ -793,12 +779,12 @@ class DatasheetAndDerivedIntegrationTest {
             assertEquals(2, created.path("parameters").size());
 
             // Schema inspection succeeds even without required params
-            JsonNode schema = getJson(http, baseUrl + "/api/v1/views/items-by-cat/schema");
+            JsonNode schema = getJson(http, baseUrl + "/datasheets/default/api/v1/views/items-by-cat/schema");
             assertTrue(schema.path("columns").size() >= 6);
 
             // Missing required parameter returns 400 with MISSING_VIEW_PARAMETERS
             HttpResponse<String> missingRes = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/views/items-by-cat/rows")).GET().build(),
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/views/items-by-cat/rows")).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(400, missingRes.statusCode());
             JsonNode missingJson = JsonSupport.MAPPER.readTree(missingRes.body());
@@ -806,7 +792,7 @@ class DatasheetAndDerivedIntegrationTest {
             assertEquals("category", missingJson.path("missingParameters").get(0).asText());
 
             // Passing ?param.category=Hardware uses max_stock defaultValue=200
-            JsonNode hwRows = getJson(http, baseUrl + "/api/v1/views/items-by-cat/rows?param.category=Hardware");
+            JsonNode hwRows = getJson(http, baseUrl + "/datasheets/default/api/v1/views/items-by-cat/rows?param.category=Hardware");
             assertFalse(hwRows.path("rows").isEmpty());
             for (JsonNode row : hwRows.path("rows")) {
                 assertEquals("Hardware", row.path("category").asText());
@@ -814,7 +800,7 @@ class DatasheetAndDerivedIntegrationTest {
             }
 
             // 3. Create live CROSS_SOURCE_SQL parameterized view & invoke via POST /invoke and MCP list_rows
-            postJson(http, baseUrl + "/api/v1/views", 201, Map.of(
+            postJson(http, baseUrl + "/datasheets/default/api/v1/views", 201, Map.of(
                     "id", "xsrc-by-price",
                     "kind", "CROSS_SOURCE_SQL",
                     "inputs", List.of(Map.of("alias", "inv", "datasourceId", "inventory", "tableName", "Inventory")),
@@ -822,7 +808,7 @@ class DatasheetAndDerivedIntegrationTest {
                     "parameters", List.of(Map.of("name", "min_price", "type", "DECIMAL", "required", true)),
                     "materialized", false));
 
-            JsonNode invoked = postJson(http, baseUrl + "/api/v1/views/xsrc-by-price/invoke", 200, Map.of(
+            JsonNode invoked = postJson(http, baseUrl + "/datasheets/default/api/v1/views/xsrc-by-price/invoke", 200, Map.of(
                     "paramValues", Map.of("min_price", "20")));
             assertFalse(invoked.path("rows").isEmpty());
             for (JsonNode row : invoked.path("rows")) {
@@ -836,7 +822,7 @@ class DatasheetAndDerivedIntegrationTest {
             assertEquals(invoked.path("rowCount").asInt(), mcpRows.path("structuredContent").path("rowCount").asInt());
 
             // 4. Materialized parameterized view without defaults saves cleanly and materializes on invoke/refresh
-            JsonNode matCreated = postJson(http, baseUrl + "/api/v1/views", 201, Map.of(
+            JsonNode matCreated = postJson(http, baseUrl + "/datasheets/default/api/v1/views", 201, Map.of(
                     "id", "mat-by-cat",
                     "kind", "SQL_QUERY",
                     "sourceDatasourceId", "inventory",
@@ -846,7 +832,7 @@ class DatasheetAndDerivedIntegrationTest {
             assertTrue(matCreated.path("materialized").asBoolean());
             assertTrue(matCreated.path("parameterized").asBoolean());
 
-            JsonNode matInvoked = postJson(http, baseUrl + "/api/v1/views/mat-by-cat/invoke", 200, Map.of(
+            JsonNode matInvoked = postJson(http, baseUrl + "/datasheets/default/api/v1/views/mat-by-cat/invoke", 200, Map.of(
                     "paramValues", Map.of("category", "Software")));
             for (JsonNode row : matInvoked.path("rows")) {
                 assertEquals("Software", row.path("category").asText());
@@ -865,15 +851,13 @@ class DatasheetAndDerivedIntegrationTest {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
 
-            JsonNode initialInfo = getJson(http, baseUrl + "/api/v1/cell/info");
-            assertTrue(initialInfo.path("activeDatasheet").path("lastDisplayedView").isMissingNode());
+            JsonNode initialInfo = getJson(http, baseUrl + "/datasheets/default/api/v1/info");
+            assertTrue(initialInfo.path("datasheet").path("lastDisplayedView").isMissingNode());
 
             // Create a second datasheet 'ops-q1'
             postJson(http, baseUrl + "/api/v1/datasheets", 201, Map.of(
                     "id", "ops-q1",
-                    "name", "Ops Q1",
-                    "cloneActive", false,
-                    "activate", false));
+                    "name", "Ops Q1"));
 
             // Save last-view for 'default' with updatedAt = 2000
             HttpResponse<String> saveDefault = putRaw(http, baseUrl + "/api/v1/datasheets/default/last-view", Map.of(
@@ -912,7 +896,7 @@ class DatasheetAndDerivedIntegrationTest {
             String exportBody = getJson(http, baseUrl + "/api/v1/datasheets/default/export").toString();
             assertFalse(exportBody.contains("lastViews"));
             HttpResponse<byte[]> bundleResp = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/applications/operations-portal/package/bundle"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/applications/operations-portal/package/bundle"))
                             .GET().build(),
                     HttpResponse.BodyHandlers.ofByteArray());
             assertEquals(200, bundleResp.statusCode());
@@ -933,21 +917,20 @@ class DatasheetAndDerivedIntegrationTest {
             restarted.start();
             String baseUrl = "http://127.0.0.1:" + restarted.getActualPort();
 
-            JsonNode infoDefault = getJson(http, baseUrl + "/api/v1/cell/info");
-            assertEquals("Orders", infoDefault.path("activeDatasheet").path("lastDisplayedView").path("view").path("table").asText());
+            JsonNode infoDefault = getJson(http, baseUrl + "/datasheets/default/api/v1/info");
+            assertEquals("Orders", infoDefault.path("datasheet").path("lastDisplayedView").path("view").path("table").asText());
 
-            postJson(http, baseUrl + "/api/v1/datasheets/ops-q1/activate", 200, Map.of());
-            JsonNode infoOps = getJson(http, baseUrl + "/api/v1/cell/info");
-            assertEquals("Datasheets", infoOps.path("activeDatasheet").path("lastDisplayedView").path("view").path("table").asText());
+            JsonNode infoOps = getJson(http, baseUrl + "/datasheets/ops-q1/api/v1/info");
+            assertEquals("Datasheets", infoOps.path("datasheet").path("lastDisplayedView").path("view").path("table").asText());
 
             // Explicit clear
-            HttpResponse<String> cleared = putRaw(http, baseUrl + "/api/v1/datasheets/active/last-view", Map.of(
+            HttpResponse<String> cleared = putRaw(http, baseUrl + "/api/v1/datasheets/ops-q1/last-view", Map.of(
                     "clear", true,
                     "updatedAt", 4000L));
             assertEquals(200, cleared.statusCode(), cleared.body());
-            JsonNode infoCleared = getJson(http, baseUrl + "/api/v1/cell/info");
-            assertTrue(infoCleared.path("activeDatasheet").path("lastDisplayedView").path("view").isNull());
-            assertEquals(4000L, infoCleared.path("activeDatasheet").path("lastDisplayedView").path("updatedAt").asLong());
+            JsonNode infoCleared = getJson(http, baseUrl + "/datasheets/ops-q1/api/v1/info");
+            assertTrue(infoCleared.path("datasheet").path("lastDisplayedView").path("view").isNull());
+            assertEquals(4000L, infoCleared.path("datasheet").path("lastDisplayedView").path("updatedAt").asLong());
         }
 
         // 3. IAM enabled: non-admin users save & read isolated per-subject lastDisplayedView
@@ -973,7 +956,7 @@ class DatasheetAndDerivedIntegrationTest {
                     "roles", List.of("viewer")));
 
             HttpResponse<String> alicePut = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/datasheets/active/last-view"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/datasheets/default/last-view"))
                             .header("Authorization", "Bearer " + aliceToken)
                             .header("Content-Type", "application/json")
                             .PUT(HttpRequest.BodyPublishers.ofString(JsonSupport.MAPPER.writeValueAsString(Map.of(
@@ -984,7 +967,7 @@ class DatasheetAndDerivedIntegrationTest {
             assertEquals(200, alicePut.statusCode(), alicePut.body());
 
             HttpResponse<String> bobPut = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/datasheets/active/last-view"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/datasheets/default/last-view"))
                             .header("Authorization", "Bearer " + bobToken)
                             .header("Content-Type", "application/json")
                             .PUT(HttpRequest.BodyPublishers.ofString(JsonSupport.MAPPER.writeValueAsString(Map.of(
@@ -995,23 +978,23 @@ class DatasheetAndDerivedIntegrationTest {
             assertEquals(200, bobPut.statusCode(), bobPut.body());
 
             HttpResponse<String> aliceInfoRes = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/cell/info"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/info"))
                             .header("Authorization", "Bearer " + aliceToken)
                             .GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, aliceInfoRes.statusCode(), aliceInfoRes.body());
             JsonNode aliceInfo = JsonSupport.MAPPER.readTree(aliceInfoRes.body());
-            assertEquals("Orders", aliceInfo.path("activeDatasheet").path("lastDisplayedView").path("view").path("table").asText());
+            assertEquals("Orders", aliceInfo.path("datasheet").path("lastDisplayedView").path("view").path("table").asText());
 
             HttpResponse<String> bobInfoRes = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/cell/info"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/info"))
                             .header("Authorization", "Bearer " + bobToken)
                             .GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, bobInfoRes.statusCode(), bobInfoRes.body());
             JsonNode bobInfo = JsonSupport.MAPPER.readTree(bobInfoRes.body());
-            assertEquals("report", bobInfo.path("activeDatasheet").path("lastDisplayedView").path("view").path("kind").asText());
-            assertEquals("inventory-executive-summary", bobInfo.path("activeDatasheet").path("lastDisplayedView").path("view").path("id").asText());
+            assertEquals("report", bobInfo.path("datasheet").path("lastDisplayedView").path("view").path("kind").asText());
+            assertEquals("inventory-executive-summary", bobInfo.path("datasheet").path("lastDisplayedView").path("view").path("id").asText());
         }
     }
 

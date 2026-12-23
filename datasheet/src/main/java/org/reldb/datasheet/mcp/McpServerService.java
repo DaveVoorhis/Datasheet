@@ -4,68 +4,31 @@ import com.fasterxml.jackson.databind.JsonNode;
 import lombok.Getter;
 import lombok.experimental.StandardException;
 import lombok.extern.slf4j.Slf4j;
-import org.reldb.datasheet.server.EngineVersion;
 import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.app.ApplicationPackageService;
-import org.reldb.datasheet.app.ApplicationService;
 import org.reldb.datasheet.backup.DatasheetBackupService;
-import org.reldb.datasheet.catalog.DatasourceCatalog;
-import org.reldb.datasheet.catalog.JdbcDataService;
-import org.reldb.datasheet.catalog.SchemaIntrospector;
-import org.reldb.datasheet.code.CodeWorkspaceManager;
 import org.reldb.datasheet.config.CellConfig;
-import org.reldb.datasheet.store.DatasheetManager;
-import org.reldb.datasheet.derived.DerivedDataService;
-import org.reldb.datasheet.derived.DerivedDatasourceCatalog;
-import org.reldb.datasheet.endpoint.EndpointDispatcher;
-import org.reldb.datasheet.endpoint.EndpointRegistry;
-import org.reldb.datasheet.endpoint.GitEndpointManifestLoader;
-import org.reldb.datasheet.execution.GitArtifactService;
-import org.reldb.datasheet.execution.GuardedMutationService;
-import org.reldb.datasheet.execution.HookRegistry;
-import org.reldb.datasheet.execution.LogicExecutor;
 import org.reldb.datasheet.execution.WorkerPoolRegistry;
-import org.reldb.datasheet.file.FileDataService;
-import org.reldb.datasheet.file.FileDatasourceCatalog;
-import org.reldb.datasheet.form.FormCodeBehindService;
-import org.reldb.datasheet.form.FormService;
-import org.reldb.datasheet.form.FormViewWriteService;
-import org.reldb.datasheet.form.SubformQueryService;
-import org.reldb.datasheet.git.GitRepositoryManager;
+import org.reldb.datasheet.iam.IamAction;
+import org.reldb.datasheet.iam.IamResourceType;
 import org.reldb.datasheet.iam.IamService;
-import org.reldb.datasheet.lookup.LookupRegistry;
-import org.reldb.datasheet.lookup.LookupService;
-import org.reldb.datasheet.migration.LiquibaseMigrationService;
-import org.reldb.datasheet.migrator.DatabaseMigratorService;
-import org.reldb.datasheet.peer.CellRegistry;
-import org.reldb.datasheet.programmatic.ProgrammaticDataService;
-import org.reldb.datasheet.programmatic.ProgrammaticDatasourceCatalog;
-import org.reldb.datasheet.provider.DataProviderRegistry;
-import org.reldb.datasheet.report.ReportCodeBehindService;
-import org.reldb.datasheet.report.ReportExportService;
-import org.reldb.datasheet.report.ReportService;
-import org.reldb.datasheet.resource.ExposedResourceService;
-import org.reldb.datasheet.resource.ExternalDsCatalog;
-import org.reldb.datasheet.resource.ExternalDsDataService;
-import org.reldb.datasheet.rest.RestDataService;
-import org.reldb.datasheet.rest.RestDatasourceCatalog;
+import org.reldb.datasheet.sdk.CellUri;
+import org.reldb.datasheet.server.EngineVersion;
+import org.reldb.datasheet.store.DatasheetContext;
+import org.reldb.datasheet.store.DatasheetManager;
+import org.reldb.datasheet.store.DatasheetRuntime;
 import org.reldb.datasheet.tx.TransactionCoordinator;
-import org.reldb.datasheet.type.DatasheetTypeService;
-import org.reldb.datasheet.update.UpdateCatalog;
-import org.reldb.datasheet.update.UpdateService;
 
 import java.io.Serial;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
 /**
- * Transport-agnostic Model Context Protocol (MCP) JSON-RPC 2.0 server for a Datasheet Cell.
- *
- * <p>Exposes tools, resources, resource templates, and prompts allowing AI assistants to create,
- * evolve, derive, query, mutate (through {@link GuardedMutationService}), share, and host Datasheets.</p>
+ * Transport-agnostic Model Context Protocol (MCP) JSON-RPC 2.0 server for a Datasheet Cell
+ * hosting multiple simultaneously active datasheets.
  */
 @Slf4j
 public class McpServerService {
@@ -88,162 +51,36 @@ public class McpServerService {
     }
 
     private final CellConfig config;
+    private final DatasheetManager datasheetManager;
+    private final IamService iamService;
     @Getter
     private final McpToolRegistry toolRegistry;
     @Getter
     private final McpResourceProvider resourceProvider;
     @Getter
     private final McpPromptProvider promptProvider;
-    private volatile IamService iamService;
 
     public McpServerService(
             CellConfig config,
-            DatasourceCatalog catalog,
-            RestDatasourceCatalog restCatalog,
-            ExternalDsCatalog externalDsCatalog,
-            DerivedDatasourceCatalog derivedCatalog,
-            SchemaIntrospector introspector,
-            JdbcDataService dataService,
-            RestDataService restDataService,
-            ExternalDsDataService externalDsDataService,
-            DerivedDataService derivedDataService,
-            ExposedResourceService exposedResourceService,
-            DataProviderRegistry providerRegistry,
-            GitRepositoryManager gitManager,
-            HookRegistry hookRegistry,
-            LogicExecutor logicExecutor,
-            GuardedMutationService mutationService,
-            EndpointRegistry endpointRegistry,
-            EndpointDispatcher endpointDispatcher,
-            GitEndpointManifestLoader manifestLoader,
-            CellRegistry cellRegistry,
-            DatasheetManager datasheetManager) {
+            DatasheetManager datasheetManager,
+            DatasheetBackupService datasheetBackupService,
+            IamService iamService,
+            WorkerPoolRegistry workerPool,
+            TransactionCoordinator txCoordinator) {
         this.config = config;
+        this.datasheetManager = datasheetManager;
+        this.iamService = iamService;
         this.toolRegistry = new McpToolRegistry(
-                config, catalog, restCatalog, externalDsCatalog, derivedCatalog, introspector,
-                dataService, restDataService, externalDsDataService, derivedDataService, exposedResourceService,
-                providerRegistry, gitManager, hookRegistry, logicExecutor, mutationService,
-                endpointRegistry, endpointDispatcher, manifestLoader, cellRegistry, datasheetManager);
-        this.resourceProvider = new McpResourceProvider(
-                config, catalog, restCatalog, externalDsCatalog, derivedCatalog, introspector,
-                restDataService, externalDsDataService, derivedDataService, exposedResourceService,
-                providerRegistry, gitManager, hookRegistry, logicExecutor,
-                endpointRegistry, cellRegistry, datasheetManager);
+                config, datasheetManager, datasheetBackupService, iamService, workerPool, txCoordinator);
+        this.resourceProvider = new McpResourceProvider(config, datasheetManager, iamService);
         this.promptProvider = new McpPromptProvider();
     }
 
-    public void setIamService(IamService iamService) {
-        this.iamService = iamService;
-        this.toolRegistry.setIamService(iamService);
-        this.resourceProvider.setIamService(iamService);
-    }
-
-    public void setArtifactService(GitArtifactService artifactService) {
-        this.toolRegistry.setArtifactService(artifactService);
-    }
-
-    public void setWorkerPool(WorkerPoolRegistry workerPool) {
-        this.toolRegistry.setWorkerPool(workerPool);
-    }
-
-    public void setCodeWorkspaceManager(CodeWorkspaceManager codeWorkspaceManager) {
-        this.toolRegistry.setCodeWorkspaceManager(codeWorkspaceManager);
-    }
-
-    public void setMigrationService(LiquibaseMigrationService migrationService) {
-        this.toolRegistry.setMigrationService(migrationService);
-    }
-
-    public void setDatabaseMigratorService(DatabaseMigratorService databaseMigratorService) {
-        this.toolRegistry.setDatabaseMigratorService(databaseMigratorService);
-    }
-
-    public void setLookupRegistry(LookupRegistry lookupRegistry) {
-        this.toolRegistry.setLookupRegistry(lookupRegistry);
-    }
-
-    public void setLookupService(LookupService lookupService) {
-        this.toolRegistry.setLookupService(lookupService);
-    }
-
-    public void setTxCoordinator(TransactionCoordinator txCoordinator) {
-        this.toolRegistry.setTxCoordinator(txCoordinator);
-    }
-
-    public void setProgrammaticServices(
-            ProgrammaticDatasourceCatalog programmaticCatalog,
-            ProgrammaticDataService programmaticDataService) {
-        this.toolRegistry.setProgrammaticCatalog(programmaticCatalog);
-        this.toolRegistry.setProgrammaticDataService(programmaticDataService);
-        this.resourceProvider.setProgrammaticCatalog(programmaticCatalog);
-        this.resourceProvider.setProgrammaticDataService(programmaticDataService);
-    }
-
-    public void setFileServices(
-            FileDatasourceCatalog fileCatalog,
-            FileDataService fileDataService) {
-        this.toolRegistry.setFileCatalog(fileCatalog);
-        this.toolRegistry.setFileDataService(fileDataService);
-        this.resourceProvider.setFileCatalog(fileCatalog);
-        this.resourceProvider.setFileDataService(fileDataService);
-    }
-
-    public void setTypeService(DatasheetTypeService typeService) {
-        this.toolRegistry.setTypeService(typeService);
-    }
-
-    public void setFormService(FormService formService) {
-        this.toolRegistry.setFormService(formService);
-        this.resourceProvider.setFormService(formService);
-    }
-
-    public void setFormCodeBehindService(FormCodeBehindService formCodeBehindService) {
-        this.toolRegistry.setFormCodeBehindService(formCodeBehindService);
-    }
-
-    public void setFormViewWriteService(FormViewWriteService formViewWriteService) {
-        this.toolRegistry.setFormViewWriteService(formViewWriteService);
-    }
-
-    public void setSubformQueryService(SubformQueryService subformQueryService) {
-        this.toolRegistry.setSubformQueryService(subformQueryService);
-    }
-
-    public void setApplicationService(ApplicationService applicationService) {
-        this.toolRegistry.setApplicationService(applicationService);
-        this.resourceProvider.setApplicationService(applicationService);
-    }
-
-    public void setApplicationPackageService(ApplicationPackageService applicationPackageService) {
-        this.toolRegistry.setApplicationPackageService(applicationPackageService);
-    }
-
-    public void setDatasheetBackupService(DatasheetBackupService datasheetBackupService) {
-        this.toolRegistry.setDatasheetBackupService(datasheetBackupService);
-    }
-
-    public void setReportServices(
-            ReportService reportService,
-            ReportExportService reportExportService) {
-        this.toolRegistry.setReportService(reportService);
-        this.toolRegistry.setReportExportService(reportExportService);
-        this.resourceProvider.setReportService(reportService);
-    }
-
-    public void setReportCodeBehindService(ReportCodeBehindService reportCodeBehindService) {
-        this.toolRegistry.setReportCodeBehindService(reportCodeBehindService);
-    }
-
-    public void setUpdateServices(
-            UpdateCatalog updateCatalog,
-            UpdateService updateService) {
-        this.toolRegistry.setUpdateCatalog(updateCatalog);
-        this.toolRegistry.setUpdateService(updateService);
-        this.resourceProvider.setUpdateCatalog(updateCatalog);
-        this.resourceProvider.setUpdateService(updateService);
-    }
-
     public DispatchResult handleJsonRpc(String rawBody) {
+        return handleJsonRpc(rawBody, null);
+    }
+
+    public DispatchResult handleJsonRpc(String rawBody, McpServerContext.SessionState sessionState) {
         if (rawBody == null || rawBody.isBlank()) {
             return new DispatchResult(false, false, toJson(errorObj(null, ERR_INVALID_REQUEST, "Empty JSON-RPC payload")));
         }
@@ -254,40 +91,46 @@ public class McpServerService {
             return new DispatchResult(false, false, toJson(errorObj(null, ERR_PARSE, "Invalid JSON: " + e.getMessage())));
         }
 
-        if (root.isArray()) {
-            if (root.isEmpty()) {
-                return new DispatchResult(false, false, toJson(errorObj(null, ERR_INVALID_REQUEST, "Empty JSON-RPC batch")));
-            }
-            List<Map<String, Object>> responses = new ArrayList<>();
-            boolean anyInit = false;
-            for (JsonNode item : root) {
-                SingleOutcome outcome = processSingle(item);
-                anyInit |= outcome.initialized();
-                if (outcome.response() != null) {
-                    responses.add(outcome.response());
+        McpServerContext.SessionState prevSession = McpServerContext.getSessionState();
+        McpServerContext.setSessionState(sessionState);
+        try {
+            if (root.isArray()) {
+                if (root.isEmpty()) {
+                    return new DispatchResult(false, false, toJson(errorObj(null, ERR_INVALID_REQUEST, "Empty JSON-RPC batch")));
                 }
+                List<Map<String, Object>> responses = new ArrayList<>();
+                boolean anyInit = false;
+                for (JsonNode item : root) {
+                    SingleOutcome outcome = processSingle(item, sessionState);
+                    anyInit |= outcome.initialized();
+                    if (outcome.response() != null) {
+                        responses.add(outcome.response());
+                    }
+                }
+                if (responses.isEmpty()) {
+                    return new DispatchResult(true, anyInit, null);
+                }
+                return new DispatchResult(false, anyInit, toJson(responses));
             }
-            if (responses.isEmpty()) {
-                return new DispatchResult(true, anyInit, null);
+
+            if (!root.isObject()) {
+                return new DispatchResult(false, false, toJson(errorObj(null, ERR_INVALID_REQUEST, "JSON-RPC payload must be an object or array")));
             }
-            return new DispatchResult(false, anyInit, toJson(responses));
-        }
 
-        if (!root.isObject()) {
-            return new DispatchResult(false, false, toJson(errorObj(null, ERR_INVALID_REQUEST, "JSON-RPC payload must be an object or array")));
+            SingleOutcome outcome = processSingle(root, sessionState);
+            if (outcome.response() == null) {
+                return new DispatchResult(true, outcome.initialized(), null);
+            }
+            return new DispatchResult(false, outcome.initialized(), toJson(outcome.response()));
+        } finally {
+            McpServerContext.setSessionState(prevSession);
         }
-
-        SingleOutcome outcome = processSingle(root);
-        if (outcome.response() == null) {
-            return new DispatchResult(true, outcome.initialized(), null);
-        }
-        return new DispatchResult(false, outcome.initialized(), toJson(outcome.response()));
     }
 
     private record SingleOutcome(boolean initialized, Map<String, Object> response) {
     }
 
-    private SingleOutcome processSingle(JsonNode req) {
+    private SingleOutcome processSingle(JsonNode req, McpServerContext.SessionState sessionState) {
         if (req == null || !req.isObject()) {
             return new SingleOutcome(false, errorObj(null, ERR_INVALID_REQUEST, "Request must be a JSON object"));
         }
@@ -298,27 +141,30 @@ public class McpServerService {
         if (!"2.0".equals(jsonrpc)) {
             return new SingleOutcome(false, errorObj(id, ERR_INVALID_REQUEST, "Expected jsonrpc '2.0'"));
         }
+
         String method = req.has("method") && req.get("method").isTextual() ? req.get("method").asText() : null;
         if (method == null || method.isBlank()) {
             return new SingleOutcome(false, errorObj(id, ERR_INVALID_REQUEST, "Missing JSON-RPC 'method'"));
         }
         JsonNode params = req.get("params");
 
-        // Notifications (omitted id or notifications/*)
         if (!hasId || method.startsWith("notifications/")) {
             log.debug("MCP notification received: {}", method);
             return new SingleOutcome(false, null);
         }
 
         try {
+            String sessionDsId = sessionState != null
+                    ? sessionState.currentDatasheetId(datasheetManager)
+                    : datasheetManager.getDefaultDatasheetId();
             return switch (method) {
-                case "initialize" -> new SingleOutcome(true, resultObj(id, handleInitialize(params)));
+                case "initialize" -> new SingleOutcome(true, resultObj(id, handleInitialize(params, sessionDsId)));
                 case "ping" -> new SingleOutcome(false, resultObj(id, Map.of()));
                 case "tools/list" -> new SingleOutcome(false, resultObj(id, Map.of("tools", toolRegistry.listToolDescriptors())));
-                case "tools/call" -> new SingleOutcome(false, resultObj(id, handleToolsCall(params)));
-                case "resources/list" -> new SingleOutcome(false, resultObj(id, Map.of("resources", resourceProvider.listResources())));
+                case "tools/call" -> new SingleOutcome(false, resultObj(id, handleToolsCall(params, sessionState)));
+                case "resources/list" -> new SingleOutcome(false, resultObj(id, Map.of("resources", resourceProvider.listResources(sessionDsId))));
                 case "resources/templates/list" -> new SingleOutcome(false, resultObj(id, Map.of("resourceTemplates", resourceProvider.listResourceTemplates())));
-                case "resources/read" -> new SingleOutcome(false, resultObj(id, handleResourcesRead(params)));
+                case "resources/read" -> new SingleOutcome(false, resultObj(id, handleResourcesRead(params, sessionState)));
                 case "prompts/list" -> new SingleOutcome(false, resultObj(id, Map.of("prompts", promptProvider.listPrompts())));
                 case "prompts/get" -> new SingleOutcome(false, resultObj(id, handlePromptsGet(params)));
                 default -> new SingleOutcome(false, errorObj(id, ERR_METHOD_NOT_FOUND, "Method not found: " + method));
@@ -336,7 +182,7 @@ public class McpServerService {
         }
     }
 
-    private Map<String, Object> handleInitialize(JsonNode params) {
+    private Map<String, Object> handleInitialize(JsonNode params, String sessionDsId) {
         String requestedVersion = params != null && params.has("protocolVersion") && params.get("protocolVersion").isTextual()
                 ? params.get("protocolVersion").asText()
                 : PROTOCOL_VERSION;
@@ -352,10 +198,11 @@ public class McpServerService {
         serverInfo.put("title", "The Datasheet Cell (" + config.cellId() + ")");
         serverInfo.put("version", EngineVersion.versionString());
 
-        String instructions = "Connected to Datasheet Cell '" + config.cellId() + "'. "
+        String instructions = "Connected to Datasheet Cell '" + config.cellId()
+                + "' (session datasheet: '" + sessionDsId + "'). "
+                + "All resource URIs use full scoped form ds://" + config.cellId() + "/datasheets/<dsId>/... "
                 + "Use `list_datasources` and `get_table_schema` to inspect SQL, REST (rest:<id>), "
                 + "Git (git:<repo>), and linked ds:// (ds:<id>) datasheets. "
-                + "Use `create_sqlite_datasource`, `create_table`, and `add_column` to create and evolve datasheets. "
                 + "All row mutations (`insert_row`, `update_row`, `delete_row`) are enforced by CellPlugin hooks.";
 
         Map<String, Object> res = new LinkedHashMap<>();
@@ -366,7 +213,7 @@ public class McpServerService {
         return res;
     }
 
-    private Map<String, Object> handleToolsCall(JsonNode params) {
+    private Map<String, Object> handleToolsCall(JsonNode params, McpServerContext.SessionState sessionState) {
         if (params == null || !params.isObject()) {
             throw new InvalidParamsException("tools/call requires an object 'params'");
         }
@@ -378,10 +225,50 @@ public class McpServerService {
             throw new InvalidParamsException("Unknown tool: " + name);
         }
         JsonNode arguments = params.get("arguments");
-        return toolRegistry.callTool(name, arguments);
+        String targetDsId = resolveToolDatasheetId(name, arguments, sessionState);
+        // Cell-level tools that don't require an existing target datasheet (e.g. create/mount/restore/list_datasheets)
+        boolean skipLoad = "list_datasheets".equals(name)
+                || "create_datasheet".equals(name)
+                || "mount_datasheet".equals(name)
+                || "restore_datasheet".equals(name)
+                || "transfer_datasheet".equals(name)
+                || "switch_datasheet".equals(name);
+        if (skipLoad) {
+            return toolRegistry.callTool(name, arguments);
+        }
+        DatasheetRuntime rt = datasheetManager.getOrLoadRuntime(targetDsId);
+        try {
+            return DatasheetContext.withRuntime(rt, () -> toolRegistry.callTool(name, arguments));
+        } catch (RuntimeException re) {
+            throw re;
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
     }
 
-    private Map<String, Object> handleResourcesRead(JsonNode params) {
+    private String resolveToolDatasheetId(
+            String toolName,
+            JsonNode args,
+            McpServerContext.SessionState sessionState) {
+        String argDsId = (args != null && args.isObject() && args.has("datasheetId") && args.get("datasheetId").isTextual())
+                ? args.get("datasheetId").asText("").trim()
+                : "";
+        boolean fixed = sessionState != null && sessionState.fixedDatasheet();
+        String sessionDsId = sessionState != null
+                ? sessionState.currentDatasheetId(datasheetManager)
+                : datasheetManager.getDefaultDatasheetId();
+        if (!argDsId.isEmpty()) {
+            if (fixed && !argDsId.equalsIgnoreCase(sessionDsId)) {
+                throw new InvalidParamsException(
+                        "Tool '" + toolName + "' cannot target datasheet '" + argDsId
+                                + "': this MCP session is pinned to '" + sessionDsId + "'");
+            }
+            return argDsId;
+        }
+        return sessionDsId;
+    }
+
+    private Map<String, Object> handleResourcesRead(JsonNode params, McpServerContext.SessionState sessionState) {
         if (params == null || !params.isObject()) {
             throw new InvalidParamsException("resources/read requires an object 'params'");
         }
@@ -389,65 +276,104 @@ public class McpServerService {
         if (uri == null || uri.isBlank()) {
             throw new InvalidParamsException("Missing resource 'uri'");
         }
-        if (iamService != null && iamService.isAuthEnabled()) {
+
+        CellUri parsed;
+        try {
+            parsed = CellUri.parse(uri);
+        } catch (Exception e) {
+            throw new InvalidParamsException("Invalid ds:// URI: " + uri);
+        }
+        if (!parsed.getCellId().equalsIgnoreCase(config.cellId())) {
+            throw new ResourceNotFoundException(
+                    "Resource URI belongs to Cell '" + parsed.getCellId() + "', but this Cell is '" + config.cellId() + "'");
+        }
+
+        List<String> rawSegs = parsed.getSegments();
+        boolean isCellInfo = rawSegs.size() == 1 && "info".equalsIgnoreCase(rawSegs.getFirst());
+        if (isCellInfo) {
             try {
-                org.reldb.datasheet.sdk.CellUri parsed = org.reldb.datasheet.sdk.CellUri.parse(uri);
-                List<String> segs = parsed.getSegments();
-                boolean isOpenApi = parsed.isEndpointUri()
-                        && segs.size() == 2
-                        && "openapi.json".equalsIgnoreCase(segs.get(1));
-                boolean isManifest = segs.size() == 1 && "datasheet".equalsIgnoreCase(segs.getFirst())
-                        || (segs.size() == 2 && "datasheets".equalsIgnoreCase(segs.getFirst()));
-                boolean isRootMeta = segs.size() == 1
-                        && ("info".equalsIgnoreCase(segs.getFirst())
-                                || "views".equalsIgnoreCase(segs.getFirst())
-                                || "updates".equalsIgnoreCase(segs.getFirst())
-                                || "reports".equalsIgnoreCase(segs.getFirst()));
-                if (isManifest) {
-                    iamService.requireAdmin();
-                } else if (segs.size() == 2 && "updates".equalsIgnoreCase(segs.getFirst())) {
-                    iamService.requireResourcePermission(
-                            org.reldb.datasheet.iam.IamResourceType.UPDATE, segs.get(1),
-                            org.reldb.datasheet.iam.IamAction.READ);
-                } else if (parsed.isReportUri() && segs.size() == 2) {
-                    var p = iamService.currentPrincipalOrDefault();
-                    if (!iamService.hasResourcePermission(p, org.reldb.datasheet.iam.IamResourceType.REPORT, segs.get(1), org.reldb.datasheet.iam.IamAction.READ)
-                            && !iamService.hasTablePermission(p, "reports", segs.get(1), "read")) {
-                        throw new SecurityException("Forbidden: missing 'read' permission on report '" + segs.get(1) + "'");
-                    }
-                } else if (!isOpenApi && !isRootMeta && segs.size() >= 3 && segs.getFirst().toLowerCase(java.util.Locale.ROOT).startsWith("git:")
-                        && "files".equalsIgnoreCase(segs.get(1))) {
-                    iamService.requireTablePermission(segs.getFirst(), "files", "read");
-                } else if (!isOpenApi && !isRootMeta && segs.size() == 3
-                        && ("schema".equalsIgnoreCase(segs.get(2)) || "rows".equalsIgnoreCase(segs.get(2)))) {
-                    if ("views".equalsIgnoreCase(segs.get(0))) {
-                        var p = iamService.currentPrincipalOrDefault();
-                        if (!iamService.hasResourcePermission(p, org.reldb.datasheet.iam.IamResourceType.VIEW, segs.get(1), org.reldb.datasheet.iam.IamAction.READ)
-                                && !iamService.hasTablePermission(p, "views", segs.get(1), "read")) {
-                            throw new SecurityException("Forbidden: missing 'read' permission on view '" + segs.get(1) + "'");
-                        }
-                    } else {
-                        iamService.requireTablePermission(segs.get(0), segs.get(1), "read");
-                    }
-                } else if (!isOpenApi && !isRootMeta && parsed.isViewUri() && parsed.getViewName() != null) {
-                    var p = iamService.currentPrincipalOrDefault();
-                    if (!iamService.hasResourcePermission(p, org.reldb.datasheet.iam.IamResourceType.VIEW, parsed.getViewName(), org.reldb.datasheet.iam.IamAction.READ)
-                            && !iamService.hasTablePermission(p, "views", parsed.getViewName(), "read")) {
-                        throw new SecurityException("Forbidden: missing 'read' permission on view '" + parsed.getViewName() + "'");
-                    }
-                }
-            } catch (SecurityException se) {
-                throw se;
-            } catch (Exception ignored) {
-                // Other URI forms handled by resourceProvider
+                return Map.of("contents", resourceProvider.readResource(uri));
+            } catch (IllegalArgumentException e) {
+                throw new ResourceNotFoundException(e.getMessage());
+            } catch (Exception e) {
+                throw new RuntimeException(e);
             }
         }
+
+        if (!parsed.hasDatasheetScope()) {
+            throw new InvalidParamsException(
+                    "Resource URI must include datasheet scope (ds://<cellId>/datasheets/<dsId>/...): " + uri);
+        }
+        String targetDsId = parsed.getDatasheetId();
+        if (sessionState != null && sessionState.fixedDatasheet()) {
+            String fixed = sessionState.currentDatasheetId(datasheetManager);
+            if (!fixed.equalsIgnoreCase(targetDsId)) {
+                throw new SecurityException(
+                        "Forbidden: this MCP session is pinned to datasheet '" + fixed + "'");
+            }
+        }
+
+        DatasheetRuntime rt = datasheetManager.getOrLoadRuntime(targetDsId);
         try {
-            return Map.of("contents", resourceProvider.readResource(uri));
+            return DatasheetContext.withRuntime(rt, () -> {
+                enforceResourceReadIam(parsed);
+                return Map.of("contents", resourceProvider.readResource(uri));
+            });
+        } catch (SecurityException se) {
+            throw se;
         } catch (IllegalArgumentException e) {
             throw new ResourceNotFoundException(e.getMessage());
         } catch (Exception e) {
             throw new RuntimeException(e);
+        }
+    }
+
+    private void enforceResourceReadIam(CellUri parsed) {
+        if (iamService == null || !iamService.isAuthEnabled()) {
+            return;
+        }
+        List<String> segs = parsed.getResourceSegments();
+        if (segs.isEmpty()) {
+            iamService.requireAdmin();
+            return;
+        }
+        boolean isOpenApi = parsed.isEndpointUri()
+                && segs.size() == 2
+                && "openapi.json".equalsIgnoreCase(segs.get(1));
+        boolean isRootMeta = segs.size() == 1
+                && ("info".equalsIgnoreCase(segs.getFirst())
+                        || "views".equalsIgnoreCase(segs.getFirst())
+                        || "updates".equalsIgnoreCase(segs.getFirst())
+                        || "reports".equalsIgnoreCase(segs.getFirst()));
+        if (segs.size() == 2 && "updates".equalsIgnoreCase(segs.getFirst())) {
+            iamService.requireResourcePermission(IamResourceType.UPDATE, segs.get(1), IamAction.READ);
+        } else if (parsed.isReportUri() && segs.size() == 2) {
+            var p = iamService.currentPrincipalOrDefault();
+            if (!iamService.hasResourcePermission(p, IamResourceType.REPORT, segs.get(1), IamAction.READ)
+                    && !iamService.hasTablePermission(p, "reports", segs.get(1), "read")) {
+                throw new SecurityException("Forbidden: missing 'read' permission on report '" + segs.get(1) + "'");
+            }
+        } else if (!isOpenApi && !isRootMeta && segs.size() >= 3
+                && segs.getFirst().toLowerCase(Locale.ROOT).startsWith("git:")
+                && "files".equalsIgnoreCase(segs.get(1))) {
+            iamService.requireTablePermission(segs.getFirst(), "files", "read");
+        } else if (!isOpenApi && !isRootMeta && segs.size() == 3
+                && ("schema".equalsIgnoreCase(segs.get(2)) || "rows".equalsIgnoreCase(segs.get(2)))) {
+            if ("views".equalsIgnoreCase(segs.get(0))) {
+                var p = iamService.currentPrincipalOrDefault();
+                if (!iamService.hasResourcePermission(p, IamResourceType.VIEW, segs.get(1), IamAction.READ)
+                        && !iamService.hasTablePermission(p, "views", segs.get(1), "read")) {
+                    throw new SecurityException("Forbidden: missing 'read' permission on view '" + segs.get(1) + "'");
+                }
+            } else {
+                iamService.requireTablePermission(segs.get(0), segs.get(1), "read");
+            }
+        } else if (!isOpenApi && !isRootMeta && parsed.isViewUri() && parsed.getViewName() != null) {
+            var p = iamService.currentPrincipalOrDefault();
+            if (!iamService.hasResourcePermission(p, IamResourceType.VIEW, parsed.getViewName(), IamAction.READ)
+                    && !iamService.hasTablePermission(p, "views", parsed.getViewName(), "read")) {
+                throw new SecurityException("Forbidden: missing 'read' permission on view '" + parsed.getViewName() + "'");
+            }
         }
     }
 

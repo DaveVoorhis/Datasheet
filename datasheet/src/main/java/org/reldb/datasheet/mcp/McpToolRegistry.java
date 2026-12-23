@@ -2,37 +2,10 @@ package org.reldb.datasheet.mcp;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.app.ApplicationPackageService;
-import org.reldb.datasheet.app.ApplicationService;
 import org.reldb.datasheet.backup.DatasheetBackupService;
-import org.reldb.datasheet.catalog.DatasourceCatalog;
-import org.reldb.datasheet.catalog.JdbcDataService;
-import org.reldb.datasheet.catalog.SchemaIntrospector;
-import org.reldb.datasheet.code.CodeWorkspaceManager;
 import org.reldb.datasheet.config.CellConfig;
-import org.reldb.datasheet.store.DatasourceRenameRecord;
-import org.reldb.datasheet.store.DatasourceRenamedException;
-import org.reldb.datasheet.store.DatasheetManager;
-import org.reldb.datasheet.derived.DerivedDataService;
-import org.reldb.datasheet.derived.DerivedDatasourceCatalog;
-import org.reldb.datasheet.endpoint.EndpointDispatcher;
-import org.reldb.datasheet.endpoint.EndpointRegistry;
-import org.reldb.datasheet.endpoint.GitEndpointManifestLoader;
-import org.reldb.datasheet.execution.GitArtifactService;
-import org.reldb.datasheet.execution.GuardedMutationService;
-import org.reldb.datasheet.execution.HookRegistry;
-import org.reldb.datasheet.execution.LogicExecutor;
 import org.reldb.datasheet.execution.WorkerPoolRegistry;
-import org.reldb.datasheet.file.FileDataService;
-import org.reldb.datasheet.file.FileDatasourceCatalog;
-import org.reldb.datasheet.form.FormCodeBehindService;
-import org.reldb.datasheet.form.FormService;
-import org.reldb.datasheet.form.FormViewWriteService;
-import org.reldb.datasheet.form.SubformQueryService;
-import org.reldb.datasheet.git.GitRepositoryManager;
 import org.reldb.datasheet.iam.IamService;
-import org.reldb.datasheet.lookup.LookupRegistry;
-import org.reldb.datasheet.lookup.LookupService;
 import org.reldb.datasheet.mcp.tools.ApplicationAndReportTools;
 import org.reldb.datasheet.mcp.tools.DataCrudAndQueryTools;
 import org.reldb.datasheet.mcp.tools.DatasheetAndCellTools;
@@ -43,24 +16,12 @@ import org.reldb.datasheet.mcp.tools.LogicGitAndTxTools;
 import org.reldb.datasheet.mcp.tools.ResourceAndEndpointTools;
 import org.reldb.datasheet.mcp.tools.SchemaAndMigrationTools;
 import org.reldb.datasheet.mcp.tools.UpdateTools;
-import org.reldb.datasheet.migration.LiquibaseMigrationService;
-import org.reldb.datasheet.migrator.DatabaseMigratorService;
-import org.reldb.datasheet.peer.CellRegistry;
-import org.reldb.datasheet.programmatic.ProgrammaticDataService;
-import org.reldb.datasheet.programmatic.ProgrammaticDatasourceCatalog;
-import org.reldb.datasheet.provider.DataProviderRegistry;
-import org.reldb.datasheet.report.ReportCodeBehindService;
-import org.reldb.datasheet.report.ReportExportService;
-import org.reldb.datasheet.report.ReportService;
-import org.reldb.datasheet.resource.ExposedResourceService;
-import org.reldb.datasheet.resource.ExternalDsCatalog;
-import org.reldb.datasheet.resource.ExternalDsDataService;
-import org.reldb.datasheet.rest.RestDataService;
-import org.reldb.datasheet.rest.RestDatasourceCatalog;
+import org.reldb.datasheet.store.DatasheetContext;
+import org.reldb.datasheet.store.DatasheetManager;
+import org.reldb.datasheet.store.DatasheetRuntime;
+import org.reldb.datasheet.store.DatasourceRenameRecord;
+import org.reldb.datasheet.store.DatasourceRenamedException;
 import org.reldb.datasheet.tx.TransactionCoordinator;
-import org.reldb.datasheet.type.DatasheetTypeService;
-import org.reldb.datasheet.update.UpdateCatalog;
-import org.reldb.datasheet.update.UpdateService;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -101,36 +62,17 @@ public class McpToolRegistry {
         }
     }
 
-    private final McpServerContext context;
     private final Map<String, ToolSpec> tools = new LinkedHashMap<>();
 
     public McpToolRegistry(
             CellConfig config,
-            DatasourceCatalog catalog,
-            RestDatasourceCatalog restCatalog,
-            ExternalDsCatalog externalDsCatalog,
-            DerivedDatasourceCatalog derivedCatalog,
-            SchemaIntrospector introspector,
-            JdbcDataService dataService,
-            RestDataService restDataService,
-            ExternalDsDataService externalDsDataService,
-            DerivedDataService derivedDataService,
-            ExposedResourceService exposedResourceService,
-            DataProviderRegistry providerRegistry,
-            GitRepositoryManager gitManager,
-            HookRegistry hookRegistry,
-            LogicExecutor logicExecutor,
-            GuardedMutationService mutationService,
-            EndpointRegistry endpointRegistry,
-            EndpointDispatcher endpointDispatcher,
-            GitEndpointManifestLoader manifestLoader,
-            CellRegistry cellRegistry,
-            DatasheetManager datasheetManager) {
-        this.context = new McpServerContext(
-                config, catalog, restCatalog, externalDsCatalog, derivedCatalog, introspector,
-                dataService, restDataService, externalDsDataService, derivedDataService, exposedResourceService,
-                providerRegistry, gitManager, hookRegistry, logicExecutor, mutationService,
-                endpointRegistry, endpointDispatcher, manifestLoader, cellRegistry, datasheetManager);
+            DatasheetManager datasheetManager,
+            DatasheetBackupService datasheetBackupService,
+            IamService iamService,
+            WorkerPoolRegistry workerPool,
+            TransactionCoordinator txCoordinator) {
+        McpServerContext context = new McpServerContext(
+                config, datasheetManager, datasheetBackupService, iamService, workerPool, txCoordinator);
 
         List<McpToolModule> modules = List.of(
                 new DatasheetAndCellTools(context),
@@ -148,33 +90,6 @@ public class McpToolRegistry {
             module.register(spec -> tools.put(spec.name(), spec));
         }
     }
-
-    public void setIamService(IamService iamService) { context.setIamService(iamService); }
-    public void setArtifactService(GitArtifactService artifactService) { context.setArtifactService(artifactService); }
-    public void setWorkerPool(WorkerPoolRegistry workerPool) { context.setWorkerPool(workerPool); }
-    public void setCodeWorkspaceManager(CodeWorkspaceManager codeWorkspaceManager) { context.setCodeWorkspaceManager(codeWorkspaceManager); }
-    public void setTxCoordinator(TransactionCoordinator txCoordinator) { context.setTxCoordinator(txCoordinator); }
-    public void setMigrationService(LiquibaseMigrationService migrationService) { context.setMigrationService(migrationService); }
-    public void setDatabaseMigratorService(DatabaseMigratorService databaseMigratorService) { context.setDatabaseMigratorService(databaseMigratorService); }
-    public void setLookupRegistry(LookupRegistry lookupRegistry) { context.setLookupRegistry(lookupRegistry); }
-    public void setLookupService(LookupService lookupService) { context.setLookupService(lookupService); }
-    public void setProgrammaticCatalog(ProgrammaticDatasourceCatalog programmaticCatalog) { context.setProgrammaticCatalog(programmaticCatalog); }
-    public void setProgrammaticDataService(ProgrammaticDataService programmaticDataService) { context.setProgrammaticDataService(programmaticDataService); }
-    public void setFileCatalog(FileDatasourceCatalog fileCatalog) { context.setFileCatalog(fileCatalog); }
-    public void setFileDataService(FileDataService fileDataService) { context.setFileDataService(fileDataService); }
-    public void setTypeService(DatasheetTypeService typeService) { context.setTypeService(typeService); }
-    public void setFormService(FormService formService) { context.setFormService(formService); }
-    public void setFormCodeBehindService(FormCodeBehindService formCodeBehindService) { context.setFormCodeBehindService(formCodeBehindService); }
-    public void setFormViewWriteService(FormViewWriteService formViewWriteService) { context.setFormViewWriteService(formViewWriteService); }
-    public void setSubformQueryService(SubformQueryService subformQueryService) { context.setSubformQueryService(subformQueryService); }
-    public void setApplicationService(ApplicationService applicationService) { context.setApplicationService(applicationService); }
-    public void setApplicationPackageService(ApplicationPackageService applicationPackageService) { context.setApplicationPackageService(applicationPackageService); }
-    public void setDatasheetBackupService(DatasheetBackupService datasheetBackupService) { context.setDatasheetBackupService(datasheetBackupService); }
-    public void setReportService(ReportService reportService) { context.setReportService(reportService); }
-    public void setReportExportService(ReportExportService reportExportService) { context.setReportExportService(reportExportService); }
-    public void setReportCodeBehindService(ReportCodeBehindService reportCodeBehindService) { context.setReportCodeBehindService(reportCodeBehindService); }
-    public void setUpdateCatalog(UpdateCatalog updateCatalog) { context.setUpdateCatalog(updateCatalog); }
-    public void setUpdateService(UpdateService updateService) { context.setUpdateService(updateService); }
 
     public List<Map<String, Object>> listToolDescriptors() {
         return tools.values().stream().map(ToolSpec::toProtocolMap).toList();
@@ -218,17 +133,21 @@ public class McpToolRegistry {
         if (args == null || !args.isObject()) {
             return Optional.empty();
         }
-        var dm = context.getDatasheetManager();
+        @SuppressWarnings("resource")
+        DatasheetRuntime rt = DatasheetContext.current();
+        if (rt == null) {
+            return Optional.empty();
+        }
         String dsId = optText(args, "datasourceId");
         String tbl = optText(args, "tableName");
         if (tbl != null && (dsId == null || "views".equalsIgnoreCase(dsId))) {
-            Optional<DatasourceRenameRecord> viewRen = dm.findDatasourceRename("VIEW", tbl);
+            Optional<DatasourceRenameRecord> viewRen = rt.findDatasourceRename("VIEW", tbl);
             if (viewRen.isPresent()) {
                 return viewRen;
             }
         }
         if (tbl != null && "updates".equalsIgnoreCase(dsId)) {
-            Optional<DatasourceRenameRecord> updRen = dm.findDatasourceRename("UPDATE", tbl);
+            Optional<DatasourceRenameRecord> updRen = rt.findDatasourceRename("UPDATE", tbl);
             if (updRen.isPresent()) {
                 return updRen;
             }
@@ -236,7 +155,7 @@ public class McpToolRegistry {
         for (String key : List.of("datasourceId", "id", "oldId")) {
             String candidate = optText(args, key);
             if (candidate != null) {
-                Optional<DatasourceRenameRecord> found = dm.findDatasourceRenameAnyKind(candidate);
+                Optional<DatasourceRenameRecord> found = rt.findDatasourceRenameAnyKind(candidate);
                 if (found.isPresent()) {
                     return found;
                 }
@@ -244,46 +163,52 @@ public class McpToolRegistry {
         }
         String repo = optText(args, "repo");
         if (repo != null) {
-            return dm.findDatasourceRename("GIT", repo);
+            return rt.findDatasourceRename("GIT", repo);
         }
         return Optional.empty();
     }
 
-    private static Map<String, Object> renameErrorResult(String message, DatasourceRenameRecord rec) {
-        return errorResult(message, Map.of(
-                "code", "DATASOURCE_RENAMED",
-                "kind", rec.kind(),
-                "oldId", rec.oldId(),
-                "newId", rec.newId(),
-                "renamedAt", rec.renamedAt(),
-                "advice", "Update your reference from '" + rec.oldId() + "' to '" + rec.newId() + "'."));
-    }
-
     private static Map<String, Object> successResult(Map<String, Object> data) {
-        Map<String, Object> result = new LinkedHashMap<>();
-        String jsonText;
+        String json;
         try {
-            jsonText = JsonSupport.MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(data);
+            json = JsonSupport.MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(data);
         } catch (Exception e) {
-            jsonText = String.valueOf(data);
+            json = String.valueOf(data);
         }
-        result.put("content", List.of(Map.of("type", "text", "text", jsonText)));
-        result.put("structuredContent", data);
-        result.put("isError", false);
-        return result;
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("content", List.of(Map.of("type", "text", "text", json)));
+        res.put("structuredContent", data);
+        res.put("isError", false);
+        return res;
     }
 
     private static Map<String, Object> errorResult(String message, Map<String, Object> details) {
-        Map<String, Object> result = new LinkedHashMap<>();
-        String text = message;
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("error", message);
         if (details != null && !details.isEmpty()) {
-            try {
-                text = message + "\n" + JsonSupport.MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(details);
-            } catch (Exception ignored) {
-            }
+            payload.putAll(details);
         }
-        result.put("content", List.of(Map.of("type", "text", "text", text)));
-        result.put("isError", true);
-        return result;
+        String json;
+        try {
+            json = JsonSupport.MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(payload);
+        } catch (Exception e) {
+            json = "{\"error\":\"" + message.replace("\"", "'") + "\"}";
+        }
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("content", List.of(Map.of("type", "text", "text", json)));
+        res.put("structuredContent", payload);
+        res.put("isError", true);
+        return res;
+    }
+
+    private static Map<String, Object> renameErrorResult(String message, DatasourceRenameRecord rec) {
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("code", "DATASOURCE_RENAMED");
+        details.put("kind", rec.kind());
+        details.put("oldId", rec.oldId());
+        details.put("newId", rec.newId());
+        details.put("renamedAt", rec.renamedAt());
+        details.put("advice", "Update your reference from '" + rec.oldId() + "' to '" + rec.newId() + "'.");
+        return errorResult(message, details);
     }
 }

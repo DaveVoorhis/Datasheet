@@ -885,6 +885,15 @@ function startWorker() {
                     loadJsFile(f, scoped);
                 }
                 artifactPlugins.set(artifactKey, scoped);
+                const jsRevIdx = artifactKey.indexOf(":js:r");
+                if (artifactKey.startsWith("workspace:") && jsRevIdx > "workspace:".length) {
+                    const prefix = artifactKey.slice(0, jsRevIdx + ":js:r".length);
+                    for (const existingKey of [...artifactPlugins.keys()]) {
+                        if (existingKey !== artifactKey && existingKey.startsWith(prefix)) {
+                            artifactPlugins.delete(existingKey);
+                        }
+                    }
+                }
                 sendJson(res, 200, {
                     status: "LOADED",
                     artifactKey,

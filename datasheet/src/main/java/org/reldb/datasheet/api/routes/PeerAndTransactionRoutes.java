@@ -13,6 +13,7 @@ import java.util.Map;
 import org.reldb.datasheet.api.HttpEtagSupport;
 import org.reldb.datasheet.api.JsonSupport;
 import org.reldb.datasheet.api.RouterSupport;
+import org.reldb.datasheet.store.DatasheetRuntime;
 
 /**
  * Route module for PeerAndTransaction.
@@ -24,10 +25,13 @@ public class PeerAndTransactionRoutes implements RouteModule {
 
     @Override
     public void register(Router router) {
-        router.get("/api/v1/peers").blockingHandler(s.blocking(this::handleListPeers), false);
-        router.post("/api/v1/peers").blockingHandler(s.blocking(this::handleRegisterPeer), false);
-        router.post("/api/v1/peers/call").blockingHandler(s.blocking(this::handleCallPeer), false);
-        router.post("/api/v1/peers/request").blockingHandler(s.blocking(this::handlePeerRequest), false);
+        // Per-datasheet peer directory & invocation
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/peers").blockingHandler(s.blockingDs(this::handleListPeers), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/peers").blockingHandler(s.blockingDs(this::handleRegisterPeer), false);
+        router.delete(RouterSupport.DS_PREFIX + "/api/v1/peers/:peerCellId").blockingHandler(s.blockingDs(this::handleRemovePeer), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/peers/call").blockingHandler(s.blockingDs(this::handleCallPeer), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/peers/request").blockingHandler(s.blockingDs(this::handlePeerRequest), false);
+        // Cell-level 2PC transaction coordinator & participant callbacks
         router.get("/api/v1/transactions").blockingHandler(s.blocking(this::handleListTransactions), false);
         router.post("/api/v1/transactions").blockingHandler(s.blocking(this::handleBeginTransaction), false);
         router.get("/api/v1/transactions/wal").blockingHandler(s.blocking(this::handleWalStatus), false);
@@ -45,16 +49,16 @@ public class PeerAndTransactionRoutes implements RouteModule {
     }
 
 
-    private void handleListPeers(RoutingContext ctx) {
-        JsonSupport.sendJson(ctx, 200, Map.of("peers", s.cellRegistry.listPeers()));
+    private void handleListPeers(RoutingContext ctx, DatasheetRuntime rt) {
+        JsonSupport.sendJson(ctx, 200, Map.of("peers", rt.getCellRegistry().listPeers()));
     }
 
-    private void handleRegisterPeer(RoutingContext ctx) {
+    private void handleRegisterPeer(RoutingContext ctx, DatasheetRuntime rt) {
         try {
             s.iamService.requireAdmin();
             CellRegistry.PeerCell peer = JsonSupport.readBody(ctx, CellRegistry.PeerCell.class);
-            s.cellRegistry.register(peer.cellId(), peer.baseUrl());
-            s.datasheetManager.persistActive();
+            rt.getCellRegistry().register(peer.cellId(), peer.baseUrl());
+            rt.persist();
             JsonSupport.sendJson(ctx, 201, peer);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
@@ -63,14 +67,31 @@ public class PeerAndTransactionRoutes implements RouteModule {
         }
     }
 
-    private void handleCallPeer(RoutingContext ctx) {
+    private void handleRemovePeer(RoutingContext ctx, DatasheetRuntime rt) {
+        try {
+            s.iamService.requireAdmin();
+            String peerCellId = ctx.pathParam("peerCellId");
+            if (!rt.getCellRegistry().remove(peerCellId)) {
+                JsonSupport.sendError(ctx, 404, "Peer not found: " + peerCellId);
+                return;
+            }
+            rt.persist();
+            JsonSupport.sendJson(ctx, 200, Map.of("status", "deleted", "cellId", peerCellId));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        }
+    }
+
+    private void handleCallPeer(RoutingContext ctx, DatasheetRuntime rt) {
         try {
             s.iamService.requireAdmin();
             Map<String, Object> body = JsonSupport.readBodyMap(ctx);
             String cellUri = (String) body.get("cellUri");
             String function = (String) body.get("function");
             Object payload = body.get("payload");
-            CellResponse response = s.peerClient.invokeFunction(cellUri, function, payload);
+            CellResponse response = rt.getPeerClient().invokeFunction(cellUri, function, payload);
             JsonSupport.sendJson(ctx, response.success() ? 200 : response.statusCode(), response);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
@@ -79,7 +100,7 @@ public class PeerAndTransactionRoutes implements RouteModule {
         }
     }
 
-    private void handlePeerRequest(RoutingContext ctx) {
+    private void handlePeerRequest(RoutingContext ctx, DatasheetRuntime rt) {
         try {
             s.iamService.requireAdmin();
             Map<String, Object> body = JsonSupport.readBodyMap(ctx);
@@ -105,7 +126,7 @@ public class PeerAndTransactionRoutes implements RouteModule {
             String txId = body.get("transactionId") != null
                     ? String.valueOf(body.get("transactionId"))
                     : ctx.request().getHeader("X-Datasheet-Tx");
-            CellResponse response = s.peerClient.callEndpoint(method, cellUri, queryParams, headers, payload, txId);
+            CellResponse response = rt.getPeerClient().callEndpoint(method, cellUri, queryParams, headers, payload, txId);
             RouterSupport.sendCellResponseEnvelope(ctx, response);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());

@@ -527,8 +527,10 @@ export class FormActions {
                 return;
             }
             const normalizedPath = resolvedPath.startsWith("/") ? resolvedPath : `/endpoints/${resolvedPath}`;
-            if (!normalizedPath.startsWith("/endpoints/") || /(^|\/)\.\.(\/|$)/.test(normalizedPath.split("?", 1)[0])) {
-                this.setRuntimeStatus("error", "Button CALL_ENDPOINT path must start with /endpoints/ without path traversal.");
+            const isScopedEndpoint = /^\/datasheets\/[^/]+\/endpoints\//i.test(normalizedPath);
+            if ((!normalizedPath.startsWith("/endpoints/") && !isScopedEndpoint)
+                    || /(^|\/)\.\.(\/|$)/.test(normalizedPath.split("?", 1)[0])) {
+                this.setRuntimeStatus("error", "Button CALL_ENDPOINT path must start with /endpoints/ or /datasheets/<id>/endpoints/ without path traversal.");
                 return;
             }
             const url = normalizedPath;

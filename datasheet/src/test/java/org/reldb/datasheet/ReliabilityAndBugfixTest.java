@@ -47,12 +47,12 @@ class ReliabilityAndBugfixTest {
 
     @Test
     void cellUriEncodesSpacesAsPercent20AndPreservesPlusOnDecode() {
-        CellUri built = CellUri.forTable("cell-1", "files", "my report+v1.csv");
+        CellUri built = CellUri.forTable("cell-1", "default", "files", "my report+v1.csv");
         String encoded = built.toString();
         assertTrue(encoded.contains("my%20report%2Bv1.csv"), "Expected %20 and %2B, got: " + encoded);
-        assertEquals(List.of("files", "my report+v1.csv"), CellUri.parse(encoded).getSegments());
+        assertEquals(List.of("files", "my report+v1.csv"), CellUri.parse(encoded).getResourceSegments());
         assertEquals(List.of("files", "my report+v1.csv"),
-                CellUri.parse("ds://cell-1/files/my%20report+v1.csv").getSegments());
+                CellUri.parse("ds://cell-1/datasheets/default/files/my%20report+v1.csv").getResourceSegments());
     }
 
     @Test

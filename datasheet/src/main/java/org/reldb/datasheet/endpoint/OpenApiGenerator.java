@@ -15,21 +15,28 @@ import java.util.Map;
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 public final class OpenApiGenerator {
 
-    public static Map<String, Object> generate(String cellId, String baseUrl, List<EndpointDefinition> endpoints) {
+    public static Map<String, Object> generate(
+            String cellId,
+            String datasheetId,
+            String baseUrl,
+            List<EndpointDefinition> endpoints) {
         Map<String, Object> doc = new LinkedHashMap<>();
         doc.put("openapi", "3.1.0");
 
         Map<String, Object> info = new LinkedHashMap<>();
-        info.put("title", "Datasheet Cell API — " + cellId);
+        info.put("title", "Datasheet Cell API — " + cellId + " / " + datasheetId);
         info.put("version", "1.0.0");
-        info.put("description", "Auto-generated OpenAPI 3.1 specification for RESTful endpoints hosted by Cell '" + cellId + "'.");
+        info.put("description", "Auto-generated OpenAPI 3.1 specification for RESTful endpoints hosted by Cell '"
+                + cellId + "' datasheet '" + datasheetId + "'.");
         doc.put("info", info);
 
         String normalizedBase = baseUrl != null && baseUrl.endsWith("/")
                 ? baseUrl.substring(0, baseUrl.length() - 1)
                 : (baseUrl == null ? "" : baseUrl);
+        String encodedDs = org.reldb.datasheet.util.UrlPathSupport.encodePathSegment(
+                (datasheetId == null || datasheetId.isBlank()) ? "default" : datasheetId.trim());
         doc.put("servers", List.of(Map.of(
-                "url", normalizedBase + "/endpoints",
+                "url", normalizedBase + "/datasheets/" + encodedDs + "/endpoints",
                 "description", "Hosted Cell Endpoints")));
 
         Map<String, Map<String, Object>> paths = new LinkedHashMap<>();

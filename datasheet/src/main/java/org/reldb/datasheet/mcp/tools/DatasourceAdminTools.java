@@ -250,7 +250,7 @@ public class DatasourceAdminTools implements McpToolModule {
         String fileName = optText(args, "fileName");
         boolean readOnly = args.path("readOnly").asBoolean(false);
 
-        Path dataDir = ctx.getDatasheetManager().getActiveDataDir().toAbsolutePath().normalize();
+        Path dataDir = ctx.getRuntime().getDataDir().toAbsolutePath().normalize();
         Files.createDirectories(dataDir);
         Path dbPath = (fileName == null || fileName.isBlank())
                 ? dataDir.resolve("db").resolve(id + ".db")
@@ -266,12 +266,12 @@ public class DatasourceAdminTools implements McpToolModule {
         DatasourceConfig cfg = new DatasourceConfig(
                 id, "jdbc:sqlite:" + relPath, null, null, "org.sqlite.JDBC", readOnly, 5);
         ctx.getCatalog().register(cfg);
-        ctx.getDatasheetManager().persistActive();
+        ctx.getRuntime().persist();
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("status", "created");
         out.put("id", id);
-        out.put("datasheetId", ctx.getDatasheetManager().getActiveId());
+        out.put("datasheetId", ctx.getCurrentDatasheetId());
         out.put("dataDir", dataDir.toString());
         out.put("filePath", dbPath.toString());
         out.put("readOnly", readOnly);
@@ -303,7 +303,7 @@ public class DatasourceAdminTools implements McpToolModule {
             return ctx.getCatalog().testConnection(cfg);
         }
         ctx.getCatalog().register(cfg);
-        ctx.getDatasheetManager().persistActive();
+        ctx.getRuntime().persist();
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("status", "registered");
         out.put("id", cfg.id());
@@ -316,7 +316,7 @@ public class DatasourceAdminTools implements McpToolModule {
         ctx.requireAdmin();
         RestDatasourceConfig cfg = JsonSupport.MAPPER.convertValue(args, RestDatasourceConfig.class);
         ctx.getRestCatalog().register(cfg);
-        ctx.getDatasheetManager().persistActive();
+        ctx.getRuntime().persist();
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("status", "registered");
         out.put("id", cfg.id());
@@ -335,7 +335,7 @@ public class DatasourceAdminTools implements McpToolModule {
         ProgrammaticDatasourceConfig cfg = JsonSupport.MAPPER.convertValue(args, ProgrammaticDatasourceConfig.class);
         ctx.getProgrammaticCatalog().register(cfg);
         ctx.getProgrammaticDataService().invalidateCache(cfg.id());
-        ctx.getDatasheetManager().persistActive();
+        ctx.getRuntime().persist();
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("status", "registered");
@@ -418,7 +418,7 @@ public class DatasourceAdminTools implements McpToolModule {
                 List<FileDatasourceConfig> configsToRegister = fileCatalog.buildSplitSheetConfigs(cfg, sheets);
                 for (FileDatasourceConfig tabCfg : configsToRegister) {
                     fileCatalog.register(tabCfg);
-                    ctx.getDatasheetManager().clearRenameRecord("FILE", tabCfg.id());
+                    ctx.getRuntime().clearRenameRecord("FILE", tabCfg.id());
                     List<String> tabTables = fileDataService.listTables(tabCfg.id());
                     Map<String, Object> item = new LinkedHashMap<>();
                     item.put("id", tabCfg.id());
@@ -432,7 +432,7 @@ public class DatasourceAdminTools implements McpToolModule {
                     item.put("tables", tabTables);
                     created.add(item);
                 }
-                ctx.getDatasheetManager().persistActive();
+                ctx.getRuntime().persist();
                 return Map.of("status", "registered", "splitSheets", true, "fileDatasources", created);
             }
         }
@@ -445,8 +445,8 @@ public class DatasourceAdminTools implements McpToolModule {
             fileCatalog.unregister(cfg.id());
             throw e;
         }
-        ctx.getDatasheetManager().clearRenameRecord("FILE", cfg.id());
-        ctx.getDatasheetManager().persistActive();
+        ctx.getRuntime().clearRenameRecord("FILE", cfg.id());
+        ctx.getRuntime().persist();
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("status", "registered");
@@ -487,7 +487,7 @@ public class DatasourceAdminTools implements McpToolModule {
                 spec,
                 options);
         ctx.getRestCatalog().register(cfg);
-        ctx.getDatasheetManager().persistActive();
+        ctx.getRuntime().persist();
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("status", "imported");
         out.put("id", cfg.id());
@@ -527,9 +527,9 @@ public class DatasourceAdminTools implements McpToolModule {
             ctx.getRestCatalog().register(updated);
             String newId = optText(args, "newId");
             if (newId != null && !RestDatasourceCatalog.normalizeId(newId).equals(updated.id())) {
-                return ctx.getDatasheetManager().renameDatasource("REST", updated.id(), newId);
+                return ctx.getRuntime().renameDatasource("REST", updated.id(), newId);
             }
-            ctx.getDatasheetManager().persistActive();
+            ctx.getRuntime().persist();
             return Map.of("status", "updated", "datasourceId", "rest:" + updated.id(), "readOnly", updated.readOnly());
         }
 
@@ -551,9 +551,9 @@ public class DatasourceAdminTools implements McpToolModule {
             }
             String newId = optText(args, "newId");
             if (newId != null && !ExternalDsCatalog.normalizeId(newId).equals(updated.id())) {
-                return ctx.getDatasheetManager().renameDatasource("DS", updated.id(), newId);
+                return ctx.getRuntime().renameDatasource("DS", updated.id(), newId);
             }
-            ctx.getDatasheetManager().persistActive();
+            ctx.getRuntime().persist();
             return Map.of("status", "updated", "datasourceId", updated.fullDatasourceId(), "readOnly", updated.effectiveReadOnly());
         }
 
@@ -581,9 +581,9 @@ public class DatasourceAdminTools implements McpToolModule {
             }
             String newId = optText(args, "newId");
             if (newId != null && !ProgrammaticDatasourceCatalog.normalizeId(newId).equals(updated.id())) {
-                return ctx.getDatasheetManager().renameDatasource("PROGRAMMATIC", updated.id(), newId);
+                return ctx.getRuntime().renameDatasource("PROGRAMMATIC", updated.id(), newId);
             }
-            ctx.getDatasheetManager().persistActive();
+            ctx.getRuntime().persist();
             boolean effectiveRo = ctx.getProgrammaticDataService() != null
                     ? ctx.getProgrammaticDataService().isReadOnly(updated.id())
                     : updated.readOnly();
@@ -628,9 +628,9 @@ public class DatasourceAdminTools implements McpToolModule {
             ctx.getFileCatalog().register(updated);
             String newId = optText(args, "newId");
             if (newId != null && !org.reldb.datasheet.file.FileDatasourceCatalog.normalizeId(newId).equals(updated.id())) {
-                return ctx.getDatasheetManager().renameDatasource("FILE", updated.id(), newId);
+                return ctx.getRuntime().renameDatasource("FILE", updated.id(), newId);
             }
-            ctx.getDatasheetManager().persistActive();
+            ctx.getRuntime().persist();
             boolean effectiveRo = ctx.getFileDataService() != null
                     ? ctx.getFileDataService().isReadOnly(updated.id())
                     : updated.readOnly();
@@ -662,9 +662,9 @@ public class DatasourceAdminTools implements McpToolModule {
         ctx.getCatalog().register(updated);
         String newId = optText(args, "newId");
         if (newId != null && !newId.equals(updated.id())) {
-            return ctx.getDatasheetManager().renameDatasource("SQL", updated.id(), newId);
+            return ctx.getRuntime().renameDatasource("SQL", updated.id(), newId);
         }
-        ctx.getDatasheetManager().persistActive();
+        ctx.getRuntime().persist();
         return Map.of("status", "updated", "datasourceId", updated.id(), "readOnly", updated.readOnly());
     }
 
@@ -681,10 +681,10 @@ public class DatasourceAdminTools implements McpToolModule {
         } else {
             ctx.requireDatasourcePermission(oldId, IamAction.ALTER);
         }
-        Map<String, Object> res = ctx.getDatasheetManager().renameDatasource(kind, oldId, newId);
+        Map<String, Object> res = ctx.getRuntime().renameDatasource(kind, oldId, newId);
         if (ctx.getIamService() != null && res != null) {
             String resolvedKind = String.valueOf(res.getOrDefault("kind", kind == null ? "" : kind)).toUpperCase(Locale.ROOT);
-            String ds = ctx.getDatasheetManager().getActiveId();
+            String ds = ctx.getCurrentDatasheetId();
             if ("VIEW".equals(resolvedKind)) {
                 ctx.getIamService().renameResourcePermissions(
                         ds, IamResourceType.VIEW, String.valueOf(res.getOrDefault("oldId", oldId)),
@@ -722,9 +722,9 @@ public class DatasourceAdminTools implements McpToolModule {
         }
         if (ctx.getIamService() != null) {
             ctx.getIamService().cleanupDeletedResourcePermissions(
-                    ctx.getDatasheetManager().getActiveId(), IamResourceType.DATASOURCE, dsId);
+                    ctx.getCurrentDatasheetId(), IamResourceType.DATASOURCE, dsId);
         }
-        ctx.getDatasheetManager().persistActive();
+        ctx.getRuntime().persist();
         return Map.of("status", "unregistered", "datasourceId", dsId);
     }
 

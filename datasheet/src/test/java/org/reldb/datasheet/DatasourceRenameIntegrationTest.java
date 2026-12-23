@@ -53,7 +53,7 @@ class DatasourceRenameIntegrationTest {
                 String mcpUrl = providerUrl + "/mcp";
 
                 // 1. Register REST datasource 'rest:crm'
-                postJson(http, providerUrl + "/api/v1/rest", 201, Map.of(
+                postJson(http, providerUrl + "/datasheets/default/api/v1/rest", 201, Map.of(
                         "id", "crm",
                         "baseUrl", mockRestUrl,
                         "authType", "NONE",
@@ -63,7 +63,7 @@ class DatasourceRenameIntegrationTest {
                                 "primaryKeyField", "orderId"))));
 
                 // 2. Create Views referencing SQL (inventory), REST (rest:crm), Graph, QBE, and materialized VIEW
-                postJson(http, providerUrl + "/api/v1/views", 201, Map.of(
+                postJson(http, providerUrl + "/datasheets/default/api/v1/views", 201, Map.of(
                         "id", "sql-low-stock",
                         "kind", "SQL_QUERY",
                         "sourceDatasourceId", "inventory",
@@ -71,7 +71,7 @@ class DatasourceRenameIntegrationTest {
                         "materialized", false,
                         "refresh", true));
 
-                postJson(http, providerUrl + "/api/v1/views", 201, Map.of(
+                postJson(http, providerUrl + "/datasheets/default/api/v1/views", 201, Map.of(
                         "id", "cross-inv-crm",
                         "kind", "CROSS_SOURCE_SQL",
                         "inputs", List.of(
@@ -81,7 +81,7 @@ class DatasourceRenameIntegrationTest {
                         "materialized", false,
                         "refresh", true));
 
-                postJson(http, providerUrl + "/api/v1/views", 201, Map.of(
+                postJson(http, providerUrl + "/datasheets/default/api/v1/views", 201, Map.of(
                         "id", "graph-inv",
                         "kind", "CROSS_SOURCE_SQL",
                         "definitionMode", "GRAPH",
@@ -103,7 +103,7 @@ class DatasourceRenameIntegrationTest {
                         "materialized", false,
                         "refresh", true));
 
-                postJson(http, providerUrl + "/api/v1/views", 201, Map.of(
+                postJson(http, providerUrl + "/datasheets/default/api/v1/views", 201, Map.of(
                         "id", "qbe-inv",
                         "kind", "CROSS_SOURCE_SQL",
                         "definitionMode", "QBE",
@@ -127,7 +127,7 @@ class DatasourceRenameIntegrationTest {
                         "materialized", false,
                         "refresh", true));
 
-                postJson(http, providerUrl + "/api/v1/views", 201, Map.of(
+                postJson(http, providerUrl + "/datasheets/default/api/v1/views", 201, Map.of(
                         "id", "mat-summary",
                         "kind", "SQL_QUERY",
                         "sourceDatasourceId", "inventory",
@@ -136,7 +136,7 @@ class DatasourceRenameIntegrationTest {
                         "materialized", true,
                         "refresh", true));
 
-                postJson(http, providerUrl + "/api/v1/views", 201, Map.of(
+                postJson(http, providerUrl + "/datasheets/default/api/v1/views", 201, Map.of(
                         "id", "downstream-mat",
                         "kind", "CROSS_SOURCE_SQL",
                         "inputs", List.of(Map.of("alias", "ms", "datasourceId", "views", "tableName", "mat-summary")),
@@ -145,7 +145,7 @@ class DatasourceRenameIntegrationTest {
                         "refresh", true));
 
                 // 3. Create Shared resources, Custom Endpoint, Lookup, and Liquibase table migration on inventory
-                postJson(http, providerUrl + "/api/v1/resources", 201, Map.of(
+                postJson(http, providerUrl + "/datasheets/default/api/v1/resources", 201, Map.of(
                         "datasourceId", "inventory",
                         "resourceName", "shared-inv",
                         "includedTables", List.of("Inventory"),
@@ -153,7 +153,7 @@ class DatasourceRenameIntegrationTest {
                         "allowQuery", true,
                         "enabled", true));
 
-                postJson(http, providerUrl + "/api/v1/resources", 201, Map.of(
+                postJson(http, providerUrl + "/datasheets/default/api/v1/resources", 201, Map.of(
                         "datasourceId", "views",
                         "resourceName", "shared-mat",
                         "includedTables", List.of("mat-summary"),
@@ -161,7 +161,7 @@ class DatasourceRenameIntegrationTest {
                         "allowQuery", false,
                         "enabled", true));
 
-                postJson(http, providerUrl + "/api/v1/endpoints", 201, Map.of(
+                postJson(http, providerUrl + "/datasheets/default/api/v1/endpoints", 201, Map.of(
                         "endpointId", "ep-inv-check",
                         "method", "GET",
                         "pathTemplate", "/custom/inv/:sku",
@@ -173,7 +173,7 @@ class DatasourceRenameIntegrationTest {
 
                 // Upsert Lookup targeting inventory and referencing git:ops-policies
                 HttpResponse<String> lkpRes = http.send(
-                        HttpRequest.newBuilder(URI.create(providerUrl + "/api/v1/lookups"))
+                        HttpRequest.newBuilder(URI.create(providerUrl + "/datasheets/default/api/v1/lookups"))
                                 .header("Content-Type", "application/json")
                                 .PUT(HttpRequest.BodyPublishers.ofString(JsonSupport.MAPPER.writeValueAsString(Map.of(
                                         "datasourceId", "inventory",
@@ -191,14 +191,14 @@ class DatasourceRenameIntegrationTest {
                 assertEquals(200, lkpRes.statusCode(), lkpRes.body());
 
                 // Trigger a DDL migration so db/migrations/inventory exists
-                postJson(http, providerUrl + "/api/v1/datasources/inventory/tables/Inventory/columns", 201, Map.of(
+                postJson(http, providerUrl + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/columns", 201, Map.of(
                         "name", "notes",
                         "datasheetType", "STRING",
                         "nullable", true));
                 assertTrue(Files.exists(providerDir.resolve("datasheets/default/migrations/inventory")));
 
                 // 4. Rename SQL: inventory -> warehouse-db, then chained warehouse-db -> core-db (via MCP tool)
-                JsonNode sqlRename = postJson(http, providerUrl + "/api/v1/datasources/inventory/rename", 200,
+                JsonNode sqlRename = postJson(http, providerUrl + "/datasheets/default/api/v1/datasources/inventory/rename", 200,
                         Map.of("newId", "warehouse-db"));
                 assertEquals("warehouse-db", sqlRename.path("newId").asText());
                 assertTrue(sqlRename.path("updatedReferences").path("total").asInt() >= 6);
@@ -213,37 +213,37 @@ class DatasourceRenameIntegrationTest {
                 assertTrue(Files.exists(providerDir.resolve("datasheets/default/migrations/core-db")));
 
                 // Verify SQL queries & views & custom endpoint still work under 'core-db'
-                JsonNode coreRows = getJson(http, providerUrl + "/api/v1/datasources/core-db/tables/Inventory/rows");
+                JsonNode coreRows = getJson(http, providerUrl + "/datasheets/default/api/v1/datasources/core-db/tables/Inventory/rows");
                 assertEquals(4, coreRows.path("rows").size());
-                JsonNode epRows = getJson(http, providerUrl + "/endpoints/custom/inv/SKU-1001");
+                JsonNode epRows = getJson(http, providerUrl + "/datasheets/default/endpoints/custom/inv/SKU-1001");
                 assertEquals(1, epRows.path("rows").size());
 
                 // Verify Graph & QBE views updated their datasourceId to core-db
-                JsonNode graphMeta = getJson(http, providerUrl + "/api/v1/views/graph-inv");
+                JsonNode graphMeta = getJson(http, providerUrl + "/datasheets/default/api/v1/views/graph-inv");
                 assertEquals("core-db", graphMeta.path("graph").path("nodes").get(0).path("params").path("datasourceId").asText());
-                JsonNode qbeMeta = getJson(http, providerUrl + "/api/v1/views/qbe-inv");
+                JsonNode qbeMeta = getJson(http, providerUrl + "/datasheets/default/api/v1/views/qbe-inv");
                 assertEquals("core-db", qbeMeta.path("qbe").path("tables").get(0).path("datasourceId").asText());
 
                 // 5. Rename REST: crm -> crm-v2
-                JsonNode restRename = postJson(http, providerUrl + "/api/v1/rest/crm/rename", 200,
+                JsonNode restRename = postJson(http, providerUrl + "/datasheets/default/api/v1/rest/crm/rename", 200,
                         Map.of("newId", "crm-v2"));
                 assertEquals("rest:crm-v2", restRename.path("newId").asText());
-                JsonNode crossRows = getJson(http, providerUrl + "/api/v1/views/cross-inv-crm/rows");
+                JsonNode crossRows = getJson(http, providerUrl + "/datasheets/default/api/v1/views/cross-inv-crm/rows");
                 assertEquals(2, crossRows.path("rows").size());
 
                 // 6. Rename Materialized VIEW: mat-summary -> exec-summary (verifies DB/table rename + downstream view + exposed resource)
-                JsonNode viewRename = postJson(http, providerUrl + "/api/v1/views/mat-summary/rename", 200,
+                JsonNode viewRename = postJson(http, providerUrl + "/datasheets/default/api/v1/views/mat-summary/rename", 200,
                         Map.of("newId", "exec-summary"));
                 assertEquals("views/exec-summary", viewRename.path("newId").asText());
                 assertTrue(Files.exists(providerDir.resolve("datasheets/default/derived/exec-summary.db")));
                 assertFalse(Files.exists(providerDir.resolve("datasheets/default/derived/mat-summary.db")));
 
-                JsonNode execRows = getJson(http, providerUrl + "/api/v1/views/exec-summary/rows");
+                JsonNode execRows = getJson(http, providerUrl + "/datasheets/default/api/v1/views/exec-summary/rows");
                 assertEquals(4, execRows.path("rows").size());
-                JsonNode downstreamRows = getJson(http, providerUrl + "/api/v1/views/downstream-mat/rows");
+                JsonNode downstreamRows = getJson(http, providerUrl + "/datasheets/default/api/v1/views/downstream-mat/rows");
                 assertEquals(4, downstreamRows.path("rows").size());
 
-                JsonNode resInfo = getJson(http, providerUrl + "/api/v1/resources");
+                JsonNode resInfo = getJson(http, providerUrl + "/datasheets/default/api/v1/resources");
                 JsonNode sharedMat = findInArray(resInfo.path("resources"), "resourceName", "shared-mat");
                 assertEquals("exec-summary", sharedMat.path("includedTables").get(0).asText());
                 JsonNode sharedInv = findInArray(resInfo.path("resources"), "resourceName", "shared-inv");
@@ -251,28 +251,28 @@ class DatasourceRenameIntegrationTest {
 
                 // 7. Rename GIT: canonical 'code' is rejected; 'ops-policies' -> 'pricing-logic' succeeds
                 HttpResponse<String> codeRenameAttempt = http.send(
-                        HttpRequest.newBuilder(URI.create(providerUrl + "/api/v1/logic/repos/code/rename"))
+                        HttpRequest.newBuilder(URI.create(providerUrl + "/datasheets/default/api/v1/logic/repos/code/rename"))
                                 .header("Content-Type", "application/json")
                                 .POST(HttpRequest.BodyPublishers.ofString(JsonSupport.MAPPER.writeValueAsString(Map.of("newId", "code-v2"))))
                                 .build(),
                         HttpResponse.BodyHandlers.ofString());
                 assertEquals(400, codeRenameAttempt.statusCode(), codeRenameAttempt.body());
 
-                JsonNode gitRename = postJson(http, providerUrl + "/api/v1/logic/repos/ops-policies/rename", 200,
+                JsonNode gitRename = postJson(http, providerUrl + "/datasheets/default/api/v1/logic/repos/ops-policies/rename", 200,
                         Map.of("newId", "pricing-logic"));
                 assertEquals("git:pricing-logic", gitRename.path("newId").asText());
-                JsonNode hooksRes = getJson(http, providerUrl + "/api/v1/logic/hooks");
+                JsonNode hooksRes = getJson(http, providerUrl + "/datasheets/default/api/v1/logic/hooks");
                 assertEquals("core-db", hooksRes.path("hooks").get(0).path("datasourceId").asText());
 
                 // Verify Lookups updated both datasourceId/targetDatasourceId -> core-db and gitRepo -> pricing-logic
-                JsonNode lkpsRes = getJson(http, providerUrl + "/api/v1/lookups");
+                JsonNode lkpsRes = getJson(http, providerUrl + "/datasheets/default/api/v1/lookups");
                 JsonNode firstLkp = lkpsRes.path("lookups").get(0);
                 assertEquals("core-db", firstLkp.path("datasourceId").asText());
                 assertEquals("core-db", firstLkp.path("targetDatasourceId").asText());
                 assertEquals("pricing-logic", firstLkp.path("gitRepo").asText());
 
-                // Verify cell info exposes datasourceRenames (including collapsed inventory -> core-db)
-                JsonNode cellInfo = getJson(http, providerUrl + "/api/v1/cell/info");
+                // Verify datasheet info exposes datasourceRenames (including collapsed inventory -> core-db)
+                JsonNode cellInfo = getJson(http, providerUrl + "/datasheets/default/api/v1/info");
                 JsonNode updatedEndpoint = findInArray(cellInfo.path("endpoints"), "endpointId", "ep-inv-check");
                 assertEquals("core-db", updatedEndpoint.path("datasourceId").asText());
                 assertEquals("pricing-logic", updatedEndpoint.path("gitRepo").asText());
@@ -284,11 +284,11 @@ class DatasourceRenameIntegrationTest {
                 assertEquals("git:pricing-logic", findRenameNewId(renamesArr, "git:ops-policies"));
 
                 // 8. Verify HTTP 410 Gone external reference advisories on REST endpoints
-                assertRenamedGone(http, providerUrl + "/api/v1/datasources/inventory/tables/Inventory/rows", "core-db");
-                assertRenamedGone(http, providerUrl + "/api/v1/datasources/warehouse-db/tables/Inventory/rows", "core-db");
-                assertRenamedGone(http, providerUrl + "/api/v1/rest/crm/resources/Orders/rows", "rest:crm-v2");
-                assertRenamedGone(http, providerUrl + "/api/v1/views/mat-summary/rows", "views/exec-summary");
-                assertRenamedGone(http, providerUrl + "/api/v1/logic/repos/ops-policies/files", "git:pricing-logic");
+                assertRenamedGone(http, providerUrl + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows", "core-db");
+                assertRenamedGone(http, providerUrl + "/datasheets/default/api/v1/datasources/warehouse-db/tables/Inventory/rows", "core-db");
+                assertRenamedGone(http, providerUrl + "/datasheets/default/api/v1/rest/crm/resources/Orders/rows", "rest:crm-v2");
+                assertRenamedGone(http, providerUrl + "/datasheets/default/api/v1/views/mat-summary/rows", "views/exec-summary");
+                assertRenamedGone(http, providerUrl + "/datasheets/default/api/v1/logic/repos/ops-policies/files", "git:pricing-logic");
 
                 // 9. Verify MCP tool & resource advisories for old renamed names
                 JsonNode coreTablesTool = callMcpTool(http, mcpUrl, 2, "list_tables", Map.of("datasourceId", "core-db"));
@@ -303,7 +303,7 @@ class DatasourceRenameIntegrationTest {
                 assertTrue(staleToolText.contains("DATASOURCE_RENAMED") && staleToolText.contains("core-db"), staleToolText);
 
                 JsonNode staleResRpc = mcpRpc(http, mcpUrl, 4, "resources/read",
-                        Map.of("uri", "ds://provider-cell/views/mat-summary"));
+                        Map.of("uri", "ds://provider-cell/datasheets/default/views/mat-summary"));
                 assertTrue(staleResRpc.has("error"), "Expected MCP resource error: " + staleResRpc);
                 assertTrue(staleResRpc.path("error").path("message").asText().contains("exec-summary"),
                         staleResRpc.toString());
@@ -315,8 +315,8 @@ class DatasourceRenameIntegrationTest {
                     String consumerUrl = "http://127.0.0.1:" + consumer.getActualPort();
 
                     // Consumer queries stale ds:// URI pointing at old SQL name 'inventory' -> 410 Gone advisory
-                    HttpResponse<String> stalePreview = postRaw(http, consumerUrl + "/api/v1/ds/preview", Map.of(
-                            "resourceUri", "ds://provider-cell/inventory/Inventory",
+                    HttpResponse<String> stalePreview = postRaw(http, consumerUrl + "/datasheets/default/api/v1/ds/preview", Map.of(
+                            "resourceUri", "ds://provider-cell/datasheets/default/inventory/Inventory",
                             "peerBaseUrl", providerUrl));
                     assertEquals(410, stalePreview.statusCode(), stalePreview.body());
                     JsonNode stalePreviewJson = JsonSupport.MAPPER.readTree(stalePreview.body());
@@ -324,11 +324,11 @@ class DatasourceRenameIntegrationTest {
                     assertEquals("core-db", stalePreviewJson.path("newId").asText());
 
                     // Consumer links valid ds://provider-cell/resources/shared-inv, creates a view, then renames ds:peer-feed -> ds:catalog-feed
-                    postJson(http, consumerUrl + "/api/v1/ds", 201, Map.of(
+                    postJson(http, consumerUrl + "/datasheets/default/api/v1/ds", 201, Map.of(
                             "id", "peer-feed",
-                            "resourceUri", "ds://provider-cell/resources/shared-inv",
+                            "resourceUri", "ds://provider-cell/datasheets/default/resources/shared-inv",
                             "peerBaseUrl", providerUrl));
-                    postJson(http, consumerUrl + "/api/v1/views", 201, Map.of(
+                    postJson(http, consumerUrl + "/datasheets/default/api/v1/views", 201, Map.of(
                             "id", "consumer-view",
                             "kind", "SQL_QUERY",
                             "sourceDatasourceId", "ds:peer-feed",
@@ -336,12 +336,12 @@ class DatasourceRenameIntegrationTest {
                             "materialized", false,
                             "refresh", true));
 
-                    JsonNode dsRename = postJson(http, consumerUrl + "/api/v1/ds/peer-feed/rename", 200,
+                    JsonNode dsRename = postJson(http, consumerUrl + "/datasheets/default/api/v1/ds/peer-feed/rename", 200,
                             Map.of("newId", "catalog-feed"));
                     assertEquals("ds:catalog-feed", dsRename.path("newId").asText());
-                    JsonNode cvRows = getJson(http, consumerUrl + "/api/v1/views/consumer-view/rows");
+                    JsonNode cvRows = getJson(http, consumerUrl + "/datasheets/default/api/v1/views/consumer-view/rows");
                     assertEquals(4, cvRows.path("rows").size());
-                    assertRenamedGone(http, consumerUrl + "/api/v1/ds/peer-feed/tables/Inventory/rows", "ds:catalog-feed");
+                    assertRenamedGone(http, consumerUrl + "/datasheets/default/api/v1/ds/peer-feed/tables/Inventory/rows", "ds:catalog-feed");
                 }
             }
 
@@ -352,12 +352,12 @@ class DatasourceRenameIntegrationTest {
                 restarted.start();
                 String restartedUrl = "http://127.0.0.1:" + restarted.getActualPort();
 
-                JsonNode infoAfterRestart = getJson(http, restartedUrl + "/api/v1/cell/info");
+                JsonNode infoAfterRestart = getJson(http, restartedUrl + "/datasheets/default/api/v1/info");
                 assertEquals("core-db", findRenameNewId(infoAfterRestart.path("datasourceRenames"), "inventory"));
                 assertEquals("views/exec-summary", findRenameNewId(infoAfterRestart.path("datasourceRenames"), "views/mat-summary"));
-                assertEquals(4, getJson(http, restartedUrl + "/api/v1/datasources/core-db/tables/Inventory/rows").path("rows").size());
-                assertEquals(4, getJson(http, restartedUrl + "/api/v1/views/exec-summary/rows").path("rows").size());
-                assertRenamedGone(http, restartedUrl + "/api/v1/views/mat-summary/rows", "views/exec-summary");
+                assertEquals(4, getJson(http, restartedUrl + "/datasheets/default/api/v1/datasources/core-db/tables/Inventory/rows").path("rows").size());
+                assertEquals(4, getJson(http, restartedUrl + "/datasheets/default/api/v1/views/exec-summary/rows").path("rows").size());
+                assertRenamedGone(http, restartedUrl + "/datasheets/default/api/v1/views/mat-summary/rows", "views/exec-summary");
             }
         } finally {
             mockRest.stop(0);

@@ -8,7 +8,7 @@ import {
     parseCommaList,
     showBanner
 } from "./utils.js";
-import { apiJson } from "./api.js";
+import { apiJson, dsUrl } from "./api.js";
 import { openRestOperationsGrid, openRestResource, reloadActiveViewRows } from "./views-loader.js";
 import { clearWorkspaceGrid, loadCellInfo } from "./sidebar.js";
 import { runWithRenameLiveGuard } from "./iam-stream-logic.js";
@@ -512,7 +512,7 @@ export function wireRestModalsEvents() {
         els.oaAuthType.value = "NONE";
         els.oaAuthToken.value = "";
         setOaSpecTextValue("");
-        els.oaSpecUrl.value = `${window.location.origin}/api/v1/endpoints/openapi.json`;
+        els.oaSpecUrl.value = `${window.location.origin}${dsUrl("/api/v1/endpoints/openapi.json")}`;
         els.oaIncludeTags.value = "";
         els.oaIncludePaths.value = "";
         state.selectedPreviewPaths = null;

@@ -86,7 +86,7 @@ class ReportModelAndDatasourceTest {
         assertFalse(generated.columns().isEmpty());
         assertEquals(1, generated.breakpoints().size());
         assertFalse(generated.charts().isEmpty());
-        assertEquals("ds://test-cell/reports/orders-summary", CellUri.forReport("test-cell", generated.id()).toString());
+        assertEquals("ds://test-cell/datasheets/default/reports/orders-summary", CellUri.forReport("test-cell", "default", generated.id()).toString());
 
         ReportGridDataProvider provider = new ReportGridDataProvider(service);
         assertEquals("REPORT", provider.sourceKind());

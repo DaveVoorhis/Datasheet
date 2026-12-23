@@ -20,6 +20,7 @@ function loadPersistedColOrders() {
 
 /** @type {import('./types.js').AppState} */
 export const state = {
+    currentDatasheetId: null,
     /** @type {any} */
     cellInfo: null,
     /** @type {any} */

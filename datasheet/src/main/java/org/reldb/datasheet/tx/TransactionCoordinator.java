@@ -546,7 +546,7 @@ public class TransactionCoordinator implements AutoCloseable {
         tx.markCommitted();
         appendWal(TxWalRecord.RecordType.TX_COMMITTED, tx);
         if (eventBus != null) {
-            eventBus.publish("TX_COMMITTED", null, null, null, null, txId);
+            eventBus.publishCellEvent("TX_COMMITTED", null, null, txId);
         }
         return tx;
     }
@@ -686,7 +686,7 @@ public class TransactionCoordinator implements AutoCloseable {
         tx.markRolledBack(reason);
         appendWal(TxWalRecord.RecordType.TX_ROLLED_BACK, tx);
         if (eventBus != null) {
-            eventBus.publish("TX_ROLLED_BACK", null, null, null, null, txId);
+            eventBus.publishCellEvent("TX_ROLLED_BACK", null, null, txId);
         }
         return tx;
     }
@@ -884,7 +884,7 @@ public class TransactionCoordinator implements AutoCloseable {
                 branchManager.commit(txId);
             }
             if (hadBranches && eventBus != null) {
-                eventBus.publish("TX_COMMITTED", null, null, null, null, txId);
+                eventBus.publishCellEvent("TX_COMMITTED", null, null, txId);
             }
             return participantResponse(txId, "COMMITTED", "COMMITTED");
         }
@@ -965,7 +965,7 @@ public class TransactionCoordinator implements AutoCloseable {
         tx.markCommitted();
         appendWal(TxWalRecord.RecordType.TX_COMMITTED, tx);
         if (hadWork && eventBus != null) {
-            eventBus.publish("TX_COMMITTED", null, null, null, null, txId);
+            eventBus.publishCellEvent("TX_COMMITTED", null, null, txId);
         }
     }
 
@@ -1051,7 +1051,7 @@ public class TransactionCoordinator implements AutoCloseable {
         tx.markRolledBack(reason);
         appendWal(TxWalRecord.RecordType.TX_ROLLED_BACK, tx);
         if (eventBus != null) {
-            eventBus.publish("TX_ROLLED_BACK", null, null, null, null, txId);
+            eventBus.publishCellEvent("TX_ROLLED_BACK", null, null, txId);
         }
     }
 
@@ -1118,7 +1118,7 @@ public class TransactionCoordinator implements AutoCloseable {
         tx.markRolledBack(reason);
         appendWal(TxWalRecord.RecordType.TX_ROLLED_BACK, tx);
         if (eventBus != null) {
-            eventBus.publish("TX_ROLLED_BACK", null, null, null, null, txId);
+            eventBus.publishCellEvent("TX_ROLLED_BACK", null, null, txId);
         }
     }
 

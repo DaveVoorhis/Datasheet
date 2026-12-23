@@ -4,23 +4,29 @@ import com.fasterxml.jackson.databind.JsonNode;
 import io.vertx.ext.web.Router;
 import io.vertx.ext.web.RoutingContext;
 import lombok.RequiredArgsConstructor;
-import org.reldb.datasheet.server.EngineVersion;
-import org.reldb.datasheet.store.DatasheetManifest;
-import org.reldb.datasheet.store.DatasheetUiState;
+import org.reldb.datasheet.api.JsonSupport;
+import org.reldb.datasheet.api.RouterSupport;
+import org.reldb.datasheet.catalog.DatasourceConfig;
+import org.reldb.datasheet.form.FormDefinition;
 import org.reldb.datasheet.iam.IamPrincipal;
 import org.reldb.datasheet.iam.IamResourceType;
 import org.reldb.datasheet.mcp.McpServerService;
 import org.reldb.datasheet.sdk.SdkVersion;
+import org.reldb.datasheet.server.EngineVersion;
+import org.reldb.datasheet.store.DatasheetManifest;
+import org.reldb.datasheet.store.DatasheetNotFoundException;
+import org.reldb.datasheet.store.DatasheetRuntime;
+import org.reldb.datasheet.store.DatasheetUiState;
+import org.reldb.datasheet.util.UrlPathSupport;
+
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.api.RouterSupport;
 
 /**
- * Route module for CellInfoAndDatasheet.
+ * Route module for Cell-level info/datasheet lifecycle and per-datasheet workspace info.
  */
 @RequiredArgsConstructor
 public class CellInfoAndDatasheetRoutes implements RouteModule {
@@ -29,25 +35,32 @@ public class CellInfoAndDatasheetRoutes implements RouteModule {
 
     @Override
     public void register(Router router) {
+        // Cell-level routes
         router.get("/api/v1/cell/info").blockingHandler(s.blocking(this::handleCellInfo), false);
         router.get("/api/v1/datasheets").blockingHandler(s.blocking(this::handleListDatasheets), false);
-        router.get("/api/v1/datasheets/active").blockingHandler(s.blocking(this::handleGetActiveDatasheet), false);
         router.post("/api/v1/datasheets").blockingHandler(s.blocking(this::handleCreateDatasheet), false);
         router.post("/api/v1/datasheets/mount").blockingHandler(s.blocking(this::handleMountDatasheet), false);
         router.post("/api/v1/datasheets/import").blockingHandler(s.blocking(this::handleImportDatasheet), false);
-        router.post("/api/v1/datasheets/active/save").blockingHandler(s.blocking(this::handleSaveActiveDatasheet), false);
-        router.put("/api/v1/datasheets/active/last-view").blockingHandler(s.blocking(this::handleSetLastDisplayedView), false);
+        router.post("/api/v1/datasheets/:id/set-default").blockingHandler(s.blocking(this::handleSetDefaultDatasheet), false);
+        router.post("/api/v1/datasheets/:id/unload").blockingHandler(s.blocking(this::handleUnloadDatasheet), false);
+        router.post("/api/v1/datasheets/:id/save").blockingHandler(s.blocking(this::handleSaveDatasheet), false);
         router.put("/api/v1/datasheets/:id/last-view").blockingHandler(s.blocking(this::handleSetLastDisplayedView), false);
-        router.post("/api/v1/datasheets/:id/activate").blockingHandler(s.blocking(this::handleActivateDatasheet), false);
         router.patch("/api/v1/datasheets/:id").blockingHandler(s.blocking(this::handleUpdateDatasheetMetadata), false);
         router.delete("/api/v1/datasheets/:id").blockingHandler(s.blocking(this::handleDeleteDatasheet), false);
         router.get("/api/v1/datasheets/:id/export").blockingHandler(s.blocking(this::handleExportDatasheet), false);
-    }
 
+        // Datasheet-scoped workspace info
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/info").blockingHandler(s.blockingDs(this::handleDatasheetInfo), false);
+    }
 
     private void handleCellInfo(RoutingContext ctx) {
         IamPrincipal principal = s.iamService.currentPrincipalOrDefault();
         boolean isAdmin = !s.iamService.isAuthEnabled() || s.iamService.isAdmin(principal);
+        String defaultId = s.datasheetManager.getDefaultDatasheetId();
+        List<Map<String, Object>> dsSummaries = s.datasheetManager.listSummaries();
+        if (!isAdmin) {
+            dsSummaries = stripPathKeys(dsSummaries);
+        }
         Map<String, Object> info = new LinkedHashMap<>();
         info.put("cellId", s.config.cellId());
         info.put("engineVersion", EngineVersion.versionString());
@@ -59,45 +72,83 @@ public class CellInfoAndDatasheetRoutes implements RouteModule {
         info.put("baseUrl", s.resolveRequestBaseUrl(ctx));
         info.put("runtimeMode", (s.config.workerBaseUrl() == null || s.config.workerBaseUrl().isBlank())
                 ? "jvm-inprocess" : "jvm-container");
-        String subject = principal.subject();
-        Map<String, Object> activeDs = new LinkedHashMap<>(s.datasheetManager.getActiveSummary(subject));
+        info.put("defaultDatasheetId", defaultId);
+        info.put("loadedDatasheetIds", s.datasheetManager.getLoadedDatasheetIds());
+        info.put("datasheets", dsSummaries);
+        info.put("exposedResources", s.datasheetManager.listAllExposedResources(principal));
+        if (s.config.standaloneAppId() != null) {
+            info.put("standaloneAppId", s.config.standaloneAppId());
+            info.put("standaloneDatasheetId",
+                    s.config.standaloneDatasheetId() != null ? s.config.standaloneDatasheetId() : defaultId);
+        }
+        info.put("authEnabled", s.iamService.isAuthEnabled());
+        info.put("iam", s.iamService.statusSummary(principal));
+        info.put("workers", s.workerPool.listAll());
+        info.put("mcp", Map.of(
+                "streamableHttp", "/mcp",
+                "sse", "/mcp/sse",
+                "protocolVersion", McpServerService.PROTOCOL_VERSION));
+        JsonSupport.sendJsonWithEtag(ctx, 200, info, "no-cache", "Authorization");
+    }
+
+    private void handleDatasheetInfo(RoutingContext ctx, DatasheetRuntime rt) {
+        IamPrincipal principal = s.iamService.currentPrincipalOrDefault();
+        boolean isAdmin = !s.iamService.isAuthEnabled() || s.iamService.isAdmin(principal);
+        String dsId = rt.getId();
+        String encDs = UrlPathSupport.encodePathSegment(dsId);
+        String dsBasePath = "/datasheets/" + encDs;
+
+        Map<String, Object> info = new LinkedHashMap<>();
+        info.put("cellId", s.config.cellId());
+        info.put("datasheetId", dsId);
+        info.put("defaultDatasheetId", s.datasheetManager.getDefaultDatasheetId());
+        info.put("loadedDatasheetIds", s.datasheetManager.getLoadedDatasheetIds());
+        info.put("engineVersion", EngineVersion.versionString());
+        info.put("sdkVersion", SdkVersion.versionString());
+        info.put("versions", EngineVersion.toMetadataMap());
+        if (isAdmin) {
+            info.put("cellDataDir", s.config.dataDir().toAbsolutePath().normalize().toString());
+        }
+        info.put("baseUrl", s.resolveRequestBaseUrl(ctx));
+        info.put("runtimeMode", (s.config.workerBaseUrl() == null || s.config.workerBaseUrl().isBlank())
+                ? "jvm-inprocess" : "jvm-container");
+
+        boolean isDefault = dsId.equals(s.datasheetManager.getDefaultDatasheetId());
+        Map<String, Object> dsSummary = new LinkedHashMap<>(rt.getSummary(principal.subject(), isDefault));
         List<Map<String, Object>> dsSummaries = s.datasheetManager.listSummaries();
-        List<Map<String, Object>> fileSummaries = s.buildFileSummaries();
+        List<Map<String, Object>> fileSummaries = s.buildFileSummaries(rt);
         if (!isAdmin) {
-            activeDs.remove("dataDir");
-            activeDs.remove("codeDir");
-            activeDs.remove("customCodeDir");
+            dsSummary.remove("dataDir");
+            dsSummary.remove("codeDir");
+            dsSummary.remove("customCodeDir");
             dsSummaries = stripPathKeys(dsSummaries);
             fileSummaries = stripPathKeys(fileSummaries);
         }
-        info.put("activeDatasheet", activeDs);
+        info.put("datasheet", dsSummary);
         info.put("datasheets", dsSummaries);
-        List<org.reldb.datasheet.catalog.DatasourceConfig.Summary> sqlDs = s.catalog.listSummaries().stream()
+
+        List<DatasourceConfig.Summary> sqlDs = rt.getCatalog().listSummaries().stream()
                 .filter(d -> s.canReadDatasource(d.id())).toList();
-        List<Map<String, Object>> restDs = s.restCatalog.listSummaries().stream()
+        List<Map<String, Object>> restDs = rt.getRestCatalog().listSummaries().stream()
                 .filter(d -> s.canReadDatasource(String.valueOf(d.get("datasourceId")))).toList();
-        List<Map<String, Object>> derivedDs = s.derivedCatalog.listSummaries().stream()
+        List<Map<String, Object>> derivedDs = rt.getDerivedCatalog().listSummaries().stream()
                 .filter(v -> s.canReadResource(IamResourceType.VIEW, String.valueOf(v.get("id")))
                         || s.iamService.hasTablePermission(principal, "views", String.valueOf(v.get("id")), "read")).toList();
-        List<Map<String, Object>> updatesList = (s.updateService != null
-                ? s.updateService.listSummaries()
-                : (s.updateCatalog != null ? s.updateCatalog.listSummaries() : List.<Map<String, Object>>of())).stream()
+        List<Map<String, Object>> updatesList = rt.getUpdateService().listSummaries().stream()
                 .filter(u -> s.canReadResource(IamResourceType.UPDATE, String.valueOf(u.get("id")))).toList();
-        List<Map<String, Object>> exposedList = s.exposedResourceService.listSummaries(s.config.cellId()).stream()
+        List<Map<String, Object>> exposedList = rt.getExposedResourceService().listSummaries(s.config.cellId()).stream()
                 .filter(r -> s.canReadDatasource(String.valueOf(r.get("datasourceId")))).toList();
-        List<Map<String, Object>> extDs = s.externalDsCatalog.listSummaries().stream()
+        List<Map<String, Object>> extDs = rt.getExternalDsCatalog().listSummaries().stream()
                 .filter(d -> s.canReadDatasource(String.valueOf(d.get("datasourceId")))).toList();
-        List<Map<String, Object>> progDs = s.buildProgrammaticSummaries().stream()
+        List<Map<String, Object>> progDs = s.buildProgrammaticSummaries(rt).stream()
                 .filter(d -> s.canReadDatasource(String.valueOf(d.get("datasourceId")))).toList();
         List<Map<String, Object>> filteredFiles = fileSummaries.stream()
                 .filter(d -> s.canReadDatasource(String.valueOf(d.get("datasourceId")))).toList();
-        List<org.reldb.datasheet.form.FormDefinition> visibleForms = (s.formCatalog != null
-                ? s.formCatalog.listForms()
-                : List.<org.reldb.datasheet.form.FormDefinition>of()).stream()
+        List<FormDefinition> visibleForms = rt.getFormCatalog().listForms().stream()
                 .filter(f -> s.canReadResource(IamResourceType.FORM, f.id())).toList();
-        List<Map<String, Object>> visibleApps = s.buildApplicationSummaries().stream()
+        List<Map<String, Object>> visibleApps = s.buildApplicationSummaries(rt).stream()
                 .filter(a -> s.canReadResource(IamResourceType.APPLICATION, String.valueOf(a.get("id")))).toList();
-        List<Map<String, Object>> visibleReports = s.buildReportSummaries().stream()
+        List<Map<String, Object>> visibleReports = s.buildReportSummaries(rt).stream()
                 .filter(r -> s.canReadResource(IamResourceType.REPORT, String.valueOf(r.get("id")))).toList();
 
         info.put("datasources", sqlDs);
@@ -121,53 +172,45 @@ public class CellInfoAndDatasheetRoutes implements RouteModule {
         info.put("capabilities", s.iamService.computeCapabilities(
                 principal,
                 allDsIds,
-                visibleForms.stream().map(org.reldb.datasheet.form.FormDefinition::id).toList(),
+                visibleForms.stream().map(FormDefinition::id).toList(),
                 visibleReports.stream().map(r -> String.valueOf(r.get("id"))).toList(),
                 visibleApps.stream().map(a -> String.valueOf(a.get("id"))).toList()));
         if (s.config.standaloneAppId() != null) {
             info.put("standaloneAppId", s.config.standaloneAppId());
         }
-        info.put("datasourceRenames", s.datasheetManager.listDatasourceRenames());
-        info.put("endpoints", s.endpointRegistry.listAll());
-        info.put("openapiUrl", "/api/v1/endpoints/openapi.json");
+        info.put("datasourceRenames", rt.listDatasourceRenames());
+        info.put("endpoints", rt.getEndpointRegistry().listAll());
+        info.put("openapiUrl", dsBasePath + "/api/v1/endpoints/openapi.json");
         info.put("mcp", Map.of(
-                "streamableHttp", "/mcp",
-                "sse", "/mcp/sse",
+                "streamableHttp", dsBasePath + "/mcp",
+                "sse", dsBasePath + "/mcp/sse",
                 "protocolVersion", McpServerService.PROTOCOL_VERSION));
         info.put("streaming", Map.of(
-                "sse", "/api/v1/stream/events",
-                "websocket", "/api/v1/ws/grid",
+                "sse", dsBasePath + "/stream/events",
+                "websocket", dsBasePath + "/ws/grid",
                 "formats", List.of("json", "cbor", "msgpack"),
                 "subscribers", s.eventBus.subscriberCount()));
-        info.put("iam", s.iamService.statusSummary(s.iamService.currentPrincipalOrDefault()));
-        info.put("gitRepos", s.gitManager.listRepositories());
-        info.put("plugins", s.logicExecutor.listAvailablePlugins());
-        info.put("pluginDescriptors", s.logicExecutor.listPluginDescriptors());
-        info.put("hooks", s.hookRegistry.listAll());
+        info.put("iam", s.iamService.statusSummary(principal));
+        info.put("gitRepos", rt.getGitManager().listRepositories());
+        info.put("plugins", rt.getLogicExecutor().listAvailablePlugins());
+        info.put("pluginDescriptors", rt.getLogicExecutor().listPluginDescriptors());
+        info.put("hooks", rt.getHookRegistry().listAll());
         info.put("workers", s.workerPool.listAll());
-        info.put("artifacts", s.artifactService.listArtifacts());
-        if (s.codeWorkspaceManager != null) {
-            info.put("codeWorkspace", s.codeWorkspaceManager.getWorkspaceSummary(isAdmin));
-        }
-        info.put("peers", s.cellRegistry.listPeers());
-        if (s.typeService != null) {
-            info.put("datasheetTypes", s.typeService.listAllTypes());
-            info.put("sharedTypes", s.typeService.listSharedTypes());
-        }
+        info.put("artifacts", rt.getGitArtifactService().listArtifacts());
+        info.put("codeWorkspace", rt.getCodeWorkspaceManager().getWorkspaceSummary(isAdmin));
+        info.put("peers", rt.getCellRegistry().listPeers());
+        info.put("datasheetTypes", rt.getTypeService().listAllTypes());
+        info.put("sharedTypes", rt.getTypeService().listSharedTypes());
         info.put("systemDatasource", s.buildSystemDatasourceSummary());
-        info.put("systemDatasources", s.buildSystemDatasourcesSummary());
+        info.put("systemDatasources", s.buildSystemDatasourcesSummary(rt));
         JsonSupport.sendJsonWithEtag(ctx, 200, info, "no-cache", "Authorization");
     }
 
     private void handleListDatasheets(RoutingContext ctx) {
         JsonSupport.sendJson(ctx, 200, Map.of(
-                "activeDatasheetId", s.datasheetManager.getActiveId(),
-                "activeDatasheet", s.datasheetManager.getActiveSummary(),
+                "defaultDatasheetId", s.datasheetManager.getDefaultDatasheetId(),
+                "loadedDatasheetIds", s.datasheetManager.getLoadedDatasheetIds(),
                 "datasheets", s.datasheetManager.listSummaries()));
-    }
-
-    private void handleGetActiveDatasheet(RoutingContext ctx) {
-        JsonSupport.sendJson(ctx, 200, s.datasheetManager.getActiveManifest().redactedCopy());
     }
 
     private void handleCreateDatasheet(RoutingContext ctx) {
@@ -183,22 +226,25 @@ public class CellInfoAndDatasheetRoutes implements RouteModule {
             String description = RouterSupport.textOrNull(body, "description");
             String customDataDir = RouterSupport.textOrNull(body, "dataDir");
             String customCodeDir = RouterSupport.textOrNull(body, "codeDir");
-            boolean cloneActive = body.path("cloneActive").asBoolean(false);
-            boolean activate = !body.has("activate") || body.path("activate").asBoolean(true);
+            String cloneFromId = RouterSupport.textOrNull(body, "cloneFromId");
+            if (cloneFromId == null && body.path("cloneDefault").asBoolean(false)) {
+                cloneFromId = s.datasheetManager.getDefaultDatasheetId();
+            }
             DatasheetManifest created = s.datasheetManager.createDatasheet(
                     id,
                     name,
                     description,
-                    cloneActive,
-                    activate,
+                    cloneFromId,
                     customDataDir == null ? null : Path.of(customDataDir),
                     customCodeDir);
-            s.eventBus.publish("DATASHEET_CREATED", null, created.id());
+            s.eventBus.publishCellEvent("DATASHEET_CREATED", null, created.id(), null);
             JsonSupport.sendJson(ctx, 201, Map.of(
                     "status", "created",
-                    "activeDatasheetId", s.datasheetManager.getActiveId(),
+                    "defaultDatasheetId", s.datasheetManager.getDefaultDatasheetId(),
                     "dataDir", s.datasheetManager.getDataDir(created.id()).toString(),
                     "datasheet", created.redactedCopy()));
+        } catch (DatasheetNotFoundException e) {
+            JsonSupport.sendError(ctx, 404, e.getMessage());
         } catch (IllegalArgumentException e) {
             JsonSupport.sendError(ctx, 400, e.getMessage());
         } catch (Exception e) {
@@ -216,12 +262,11 @@ public class CellInfoAndDatasheetRoutes implements RouteModule {
                 return;
             }
             String idOverride = RouterSupport.textOrNull(body, "id");
-            boolean activate = !body.has("activate") || body.path("activate").asBoolean(true);
-            DatasheetManifest mounted = s.datasheetManager.mountDatasheet(Path.of(dir), idOverride, activate);
-            s.eventBus.publish("DATASHEET_CREATED", null, mounted.id());
+            DatasheetManifest mounted = s.datasheetManager.mountDatasheet(Path.of(dir), idOverride);
+            s.eventBus.publishCellEvent("DATASHEET_CREATED", null, mounted.id(), null);
             JsonSupport.sendJson(ctx, 201, Map.of(
                     "status", "mounted",
-                    "activeDatasheetId", s.datasheetManager.getActiveId(),
+                    "defaultDatasheetId", s.datasheetManager.getDefaultDatasheetId(),
                     "dataDir", s.datasheetManager.getDataDir(mounted.id()).toString(),
                     "datasheet", mounted.redactedCopy()));
         } catch (IllegalArgumentException e) {
@@ -231,22 +276,35 @@ public class CellInfoAndDatasheetRoutes implements RouteModule {
         }
     }
 
-    private void handleActivateDatasheet(RoutingContext ctx) {
+    private void handleSetDefaultDatasheet(RoutingContext ctx) {
         s.iamService.requireAdmin();
         String id = ctx.pathParam("id");
-        try {
-            DatasheetManifest active = s.datasheetManager.switchDatasheet(id);
-            s.eventBus.publish("DATASHEET_SWITCHED", null, active.id());
-            JsonSupport.sendJson(ctx, 200, Map.of(
-                    "status", "activated",
-                    "activeDatasheetId", active.id(),
-                    "dataDir", s.datasheetManager.getDataDir(active.id()).toString(),
-                    "datasheet", active.redactedCopy()));
-        } catch (IllegalArgumentException e) {
-            JsonSupport.sendError(ctx, 404, e.getMessage());
-        } catch (Exception e) {
-            JsonSupport.sendError(ctx, 500, e.getMessage());
+        s.datasheetManager.setDefaultDatasheetId(id);
+        JsonSupport.sendJson(ctx, 200, Map.of(
+                "status", "default_updated",
+                "defaultDatasheetId", s.datasheetManager.getDefaultDatasheetId()));
+    }
+
+    private void handleUnloadDatasheet(RoutingContext ctx) {
+        s.iamService.requireAdmin();
+        String id = ctx.pathParam("id");
+        if (!s.datasheetManager.exists(id)) {
+            JsonSupport.sendError(ctx, 404, "Datasheet not found: " + id);
+            return;
         }
+        boolean unloaded = s.datasheetManager.unloadDatasheet(id);
+        JsonSupport.sendJson(ctx, 200, Map.of(
+                "status", unloaded ? "unloaded" : "not_loaded",
+                "id", id,
+                "unloaded", unloaded,
+                "loadedDatasheetIds", s.datasheetManager.getLoadedDatasheetIds()));
+    }
+
+    private void handleSaveDatasheet(RoutingContext ctx) {
+        s.iamService.requireAdmin();
+        String id = ctx.pathParam("id");
+        DatasheetManifest saved = s.datasheetManager.persistDatasheet(id);
+        JsonSupport.sendJson(ctx, 200, Map.of("status", "saved", "datasheet", saved.redactedCopy()));
     }
 
     private void handleUpdateDatasheetMetadata(RoutingContext ctx) {
@@ -260,7 +318,7 @@ public class CellInfoAndDatasheetRoutes implements RouteModule {
             String codeDir = hasCodeDir ? (body.get("codeDir").isNull() ? null : body.get("codeDir").asText("")) : null;
             DatasheetManifest updated = s.datasheetManager.updateMetadata(id, name, description, codeDir, hasCodeDir);
             JsonSupport.sendJson(ctx, 200, Map.of("status", "updated", "datasheet", updated.redactedCopy()));
-        } catch (IllegalArgumentException e) {
+        } catch (DatasheetNotFoundException e) {
             JsonSupport.sendError(ctx, 404, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 400, e.getMessage());
@@ -273,7 +331,13 @@ public class CellInfoAndDatasheetRoutes implements RouteModule {
         boolean deleteFiles = Boolean.parseBoolean(ctx.queryParams().get("deleteFiles"));
         try {
             s.datasheetManager.deleteDatasheet(id, deleteFiles);
-            JsonSupport.sendJson(ctx, 200, Map.of("status", "deleted", "id", id));
+            s.eventBus.publishCellEvent("DATASHEET_DELETED", null, id, null);
+            JsonSupport.sendJson(ctx, 200, Map.of(
+                    "status", "deleted",
+                    "id", id,
+                    "defaultDatasheetId", s.datasheetManager.getDefaultDatasheetId()));
+        } catch (DatasheetNotFoundException e) {
+            JsonSupport.sendError(ctx, 404, e.getMessage());
         } catch (IllegalArgumentException e) {
             JsonSupport.sendError(ctx, 400, e.getMessage());
         } catch (Exception e) {
@@ -281,21 +345,15 @@ public class CellInfoAndDatasheetRoutes implements RouteModule {
         }
     }
 
-    private void handleSaveActiveDatasheet(RoutingContext ctx) {
-        s.iamService.requireAdmin();
-        DatasheetManifest saved = s.datasheetManager.persistActive();
-        JsonSupport.sendJson(ctx, 200, Map.of("status", "saved", "datasheet", saved.redactedCopy()));
-    }
-
     private void handleSetLastDisplayedView(RoutingContext ctx) {
         try {
             JsonNode body = JsonSupport.readBodyTree(ctx);
-            String pathId = ctx.pathParam("id");
-            String targetId = (pathId != null && !pathId.isBlank())
-                    ? pathId
-                    : RouterSupport.textOrNull(body, "datasheetId");
+            String targetId = ctx.pathParam("id");
             if (targetId == null || targetId.isBlank()) {
-                targetId = s.datasheetManager.getActiveId();
+                targetId = RouterSupport.textOrNull(body, "datasheetId");
+            }
+            if (targetId == null || targetId.isBlank()) {
+                targetId = s.datasheetManager.getDefaultDatasheetId();
             }
             Long updatedAt = (body != null && body.has("updatedAt") && body.get("updatedAt").isNumber())
                     ? body.get("updatedAt").asLong()
@@ -316,10 +374,10 @@ public class CellInfoAndDatasheetRoutes implements RouteModule {
             out.put("datasheetId", targetId);
             out.put("lastDisplayedView", saved);
             JsonSupport.sendJson(ctx, 200, out);
+        } catch (DatasheetNotFoundException e) {
+            JsonSupport.sendError(ctx, 404, e.getMessage());
         } catch (IllegalArgumentException e) {
-            String msg = e.getMessage();
-            int status = (msg != null && msg.startsWith("Datasheet not found")) ? 404 : 400;
-            JsonSupport.sendError(ctx, status, msg);
+            JsonSupport.sendError(ctx, 400, e.getMessage());
         } catch (Exception e) {
             Throwable cause = e.getCause();
             String msg = (cause instanceof IllegalArgumentException && cause.getMessage() != null)
@@ -349,12 +407,8 @@ public class CellInfoAndDatasheetRoutes implements RouteModule {
     private void handleExportDatasheet(RoutingContext ctx) {
         s.iamService.requireAdmin();
         String id = ctx.pathParam("id");
-        try {
-            DatasheetManifest exported = s.datasheetManager.exportDatasheet(id, true);
-            JsonSupport.sendJson(ctx, 200, exported);
-        } catch (IllegalArgumentException e) {
-            JsonSupport.sendError(ctx, 404, e.getMessage());
-        }
+        DatasheetManifest exported = s.datasheetManager.exportDatasheet(id, true);
+        JsonSupport.sendJson(ctx, 200, exported);
     }
 
     private void handleImportDatasheet(RoutingContext ctx) {
@@ -362,13 +416,12 @@ public class CellInfoAndDatasheetRoutes implements RouteModule {
         try {
             JsonNode body = JsonSupport.readBodyTree(ctx);
             boolean overwrite = body.path("overwrite").asBoolean(false);
-            boolean activate = !body.has("activate") || body.path("activate").asBoolean(true);
             JsonNode manifestNode = body.has("datasheet") ? body.get("datasheet") : body;
             DatasheetManifest manifest = JsonSupport.MAPPER.treeToValue(manifestNode, DatasheetManifest.class);
-            DatasheetManifest imported = s.datasheetManager.importDatasheet(manifest, overwrite, activate);
+            DatasheetManifest imported = s.datasheetManager.importDatasheet(manifest, overwrite);
             JsonSupport.sendJson(ctx, 201, Map.of(
                     "status", "imported",
-                    "activeDatasheetId", s.datasheetManager.getActiveId(),
+                    "defaultDatasheetId", s.datasheetManager.getDefaultDatasheetId(),
                     "datasheet", imported.redactedCopy()));
         } catch (IllegalArgumentException e) {
             JsonSupport.sendError(ctx, 400, e.getMessage());

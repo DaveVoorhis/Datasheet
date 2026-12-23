@@ -295,13 +295,13 @@ class IamIdamOAuthOidcIntegrationTest {
                     "Facebook UserInfo call must include valid HMAC-SHA256 appsecret_proof");
 
             // Expose Cell A Inventory & mount on Cell B; grant Carol read via role:fb-reader on both Cells
-            assertEquals(201, req(http, "POST", baseA + "/api/v1/resources", adminTok, null, Map.of(
+            assertEquals(201, req(http, "POST", baseA + "/datasheets/default/api/v1/resources", adminTok, null, Map.of(
                     "datasourceId", "inventory", "resourceName", "shared-inv",
                     "includedTables", List.of("Inventory"), "readOnly", true, "enabled", true)).statusCode());
-            assertEquals(201, req(http, "POST", baseB + "/api/v1/peers", adminTok, null,
+            assertEquals(201, req(http, "POST", baseB + "/datasheets/default/api/v1/peers", adminTok, null,
                     Map.of("cellId", "cell-idam-a", "baseUrl", baseA)).statusCode());
-            assertEquals(201, req(http, "POST", baseB + "/api/v1/ds", adminTok, null,
-                    Map.of("id", "shared-inv", "resourceUri", "ds://cell-idam-a/resources/shared-inv")).statusCode());
+            assertEquals(201, req(http, "POST", baseB + "/datasheets/default/api/v1/ds", adminTok, null,
+                    Map.of("id", "shared-inv", "resourceUri", "ds://cell-idam-a/datasheets/default/resources/shared-inv")).statusCode());
 
             String carolId = cellB.getIamService().getRepository().findUserByEmail("carol@fb.local").orElseThrow().id();
             assertEquals(201, req(http, "POST", baseB + "/api/v1/iam/roles", adminTok, null,
@@ -318,7 +318,7 @@ class IamIdamOAuthOidcIntegrationTest {
                     "actions", List.of("read"), "effect", "ALLOW")).statusCode());
 
             // Browser cookie session on Cell B forwards internal datasheet-cell: HS256 JWT to Cell A
-            HttpResponse<String> fwdRes = req(http, "GET", baseB + "/api/v1/ds/shared-inv/tables/Inventory/rows",
+            HttpResponse<String> fwdRes = req(http, "GET", baseB + "/datasheets/default/api/v1/ds/shared-inv/tables/Inventory/rows",
                     null, fbCookie, null);
             assertEquals(200, fwdRes.statusCode(), fwdRes.body());
         } finally {

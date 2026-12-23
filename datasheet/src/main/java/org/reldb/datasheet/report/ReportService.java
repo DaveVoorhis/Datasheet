@@ -40,6 +40,8 @@ public class ReportService {
     private final String cellId;
     private final ReportCatalog catalog;
     @Setter
+    private volatile String datasheetId = "default";
+    @Setter
     private volatile DataProviderRegistry providerRegistry;
     @Setter
     private volatile BiConsumer<String, String> onReportRenamed;
@@ -1198,7 +1200,7 @@ public class ReportService {
         row.put("codeBehind", toMap(report.codeBehind()));
         row.put("definitionMode", report.effectiveDefinitionMode().name());
         row.put("gridLayout", toMap(report.gridLayout()));
-        row.put("uri", CellUri.forReport(cellId, report.id()).toString());
+        row.put("uri", CellUri.forReport(cellId, datasheetId, report.id()).toString());
         row.put("createdAt", report.createdAt());
         row.put("updatedAt", report.updatedAt());
         row.put("definition", toMap(report));

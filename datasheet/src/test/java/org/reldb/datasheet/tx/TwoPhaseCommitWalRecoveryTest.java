@@ -56,9 +56,9 @@ class TwoPhaseCommitWalRecoveryTest {
 
             txId = beginTx(http, baseA);
             enlistPartCell(http, baseA, txId);
-            assertEquals(201, postTxJson(http, baseA + "/api/v1/datasources/xa-h2/tables/Ledger/rows", txId,
+            assertEquals(201, postTxJson(http, baseA + "/datasheets/default/api/v1/datasources/xa-h2/tables/Ledger/rows", txId,
                     Map.of("name", "CrashAfterPrepare")).statusCode());
-            assertEquals(201, postTxJson(http, baseB + "/api/v1/datasources/inventory/tables/Inventory/rows", txId,
+            assertEquals(201, postTxJson(http, baseB + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows", txId,
                     Map.of("sku", "SKU-ABORT-REC", "name", "Should Abort", "category", "Hardware",
                             "price", 45, "stock", 2, "status", "Active")).statusCode());
 
@@ -84,9 +84,9 @@ class TwoPhaseCommitWalRecoveryTest {
                 assertTrue(txJson.path("recoveredFromWal").asBoolean());
                 assertTrue(txJson.path("recoveryAttempts").asInt() >= 1);
 
-                assertFalse(get(http, restartedBaseA + "/api/v1/datasources/xa-h2/tables/Ledger/rows").body()
+                assertFalse(get(http, restartedBaseA + "/datasheets/default/api/v1/datasources/xa-h2/tables/Ledger/rows").body()
                         .contains("CrashAfterPrepare"));
-                assertFalse(get(http, baseB + "/api/v1/datasources/inventory/tables/Inventory/rows").body()
+                assertFalse(get(http, baseB + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows").body()
                         .contains("SKU-ABORT-REC"));
                 assertEquals(0, countH2InDoubt(h2Url));
             }
@@ -116,9 +116,9 @@ class TwoPhaseCommitWalRecoveryTest {
 
             String txId = beginTx(http, baseA);
             enlistPartCell(http, baseA, txId);
-            assertEquals(201, postTxJson(http, baseA + "/api/v1/datasources/xa-h2/tables/Ledger/rows", txId,
+            assertEquals(201, postTxJson(http, baseA + "/datasheets/default/api/v1/datasources/xa-h2/tables/Ledger/rows", txId,
                     Map.of("name", "CrashAfterCommitting")).statusCode());
-            assertEquals(201, postTxJson(http, baseB + "/api/v1/datasources/inventory/tables/Inventory/rows", txId,
+            assertEquals(201, postTxJson(http, baseB + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows", txId,
                     Map.of("sku", "SKU-COMMIT-REC", "name", "Should Commit", "category", "Hardware",
                             "price", 120, "stock", 7, "status", "Active")).statusCode());
 
@@ -133,7 +133,7 @@ class TwoPhaseCommitWalRecoveryTest {
             assertThrows(Error.class, () -> cellA.getTxCoordinator().commit(txId));
 
             // Verify uncommitted before recovery
-            assertFalse(get(http, baseB + "/api/v1/datasources/inventory/tables/Inventory/rows").body()
+            assertFalse(get(http, baseB + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows").body()
                     .contains("SKU-COMMIT-REC"));
 
             // Persist H2 prepared branch as IN_DOUBT and drop crashed coordinator
@@ -150,9 +150,9 @@ class TwoPhaseCommitWalRecoveryTest {
                 assertEquals("COMMITTED", txJson.path("state").asText());
                 assertTrue(txJson.path("recoveredFromWal").asBoolean());
 
-                assertTrue(get(http, restartedBaseA + "/api/v1/datasources/xa-h2/tables/Ledger/rows").body()
+                assertTrue(get(http, restartedBaseA + "/datasheets/default/api/v1/datasources/xa-h2/tables/Ledger/rows").body()
                         .contains("CrashAfterCommitting"));
-                assertTrue(get(http, baseB + "/api/v1/datasources/inventory/tables/Inventory/rows").body()
+                assertTrue(get(http, baseB + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows").body()
                         .contains("SKU-COMMIT-REC"));
                 assertEquals(0, countH2InDoubt(h2Url));
             }
@@ -183,9 +183,9 @@ class TwoPhaseCommitWalRecoveryTest {
 
             String txId = beginTx(http, baseA);
             enlistPartCell(http, baseA, txId);
-            assertEquals(201, postTxJson(http, baseA + "/api/v1/datasources/xa-a/tables/Ledger/rows", txId,
+            assertEquals(201, postTxJson(http, baseA + "/datasheets/default/api/v1/datasources/xa-a/tables/Ledger/rows", txId,
                     Map.of("name", "CoordSideRow")).statusCode());
-            assertEquals(201, postTxJson(http, baseB + "/api/v1/datasources/xa-b/tables/Ledger/rows", txId,
+            assertEquals(201, postTxJson(http, baseB + "/datasheets/default/api/v1/datasources/xa-b/tables/Ledger/rows", txId,
                     Map.of("name", "PartSideRow")).statusCode());
 
             assertEquals(200, postJson(http, baseA + "/api/v1/transactions/" + txId + "/prepare", Map.of()).statusCode());
@@ -207,7 +207,7 @@ class TwoPhaseCommitWalRecoveryTest {
             assertEquals(1, walBefore.path("inDoubtCount").asInt());
             assertTrue(walBefore.path("enabled").asBoolean());
 
-            assertTrue(get(http, baseA + "/api/v1/datasources/xa-a/tables/Ledger/rows").body().contains("CoordSideRow"));
+            assertTrue(get(http, baseA + "/datasheets/default/api/v1/datasources/xa-a/tables/Ledger/rows").body().contains("CoordSideRow"));
 
             // Restart Participant B on same dataDir -> holds prepared PARTICIPANT record from WAL and H2 IN_DOUBT
             try (CellEngineServer restartedB = new CellEngineServer(cfgB)) {
@@ -232,7 +232,7 @@ class TwoPhaseCommitWalRecoveryTest {
                         JsonSupport.MAPPER.readTree(get(http, baseA + "/api/v1/transactions/" + txId).body()).path("state").asText());
                 assertEquals("COMMITTED",
                         JsonSupport.MAPPER.readTree(get(http, restartedBaseB + "/api/v1/transactions/" + txId).body()).path("state").asText());
-                assertTrue(get(http, restartedBaseB + "/api/v1/datasources/xa-b/tables/Ledger/rows").body()
+                assertTrue(get(http, restartedBaseB + "/datasheets/default/api/v1/datasources/xa-b/tables/Ledger/rows").body()
                         .contains("PartSideRow"));
                 assertEquals(0, countH2InDoubt(h2UrlA));
                 assertEquals(0, countH2InDoubt(h2UrlB));
@@ -266,9 +266,9 @@ class TwoPhaseCommitWalRecoveryTest {
 
             String txId = beginTx(http, baseA);
             enlistPartCell(http, baseA, txId);
-            assertEquals(201, postTxJson(http, baseA + "/api/v1/datasources/xa-a/tables/Ledger/rows", txId,
+            assertEquals(201, postTxJson(http, baseA + "/datasheets/default/api/v1/datasources/xa-a/tables/Ledger/rows", txId,
                     Map.of("name", "ProactiveCoordRow")).statusCode());
-            assertEquals(201, postTxJson(http, baseB + "/api/v1/datasources/xa-b/tables/Ledger/rows", txId,
+            assertEquals(201, postTxJson(http, baseB + "/datasheets/default/api/v1/datasources/xa-b/tables/Ledger/rows", txId,
                     Map.of("name", "ProactivePartRow")).statusCode());
 
             assertEquals(200, postJson(http, baseA + "/api/v1/transactions/" + txId + "/prepare", Map.of()).statusCode());
@@ -288,13 +288,13 @@ class TwoPhaseCommitWalRecoveryTest {
                 assertEquals("PARTICIPANT", partTx.path("role").asText());
                 assertTrue(partTx.path("recoveredFromWal").asBoolean());
                 assertTrue(partTx.path("recoveryAttempts").asInt() >= 1);
-                assertTrue(get(http, restartedBaseB + "/api/v1/datasources/xa-b/tables/Ledger/rows").body()
+                assertTrue(get(http, restartedBaseB + "/datasheets/default/api/v1/datasources/xa-b/tables/Ledger/rows").body()
                         .contains("ProactivePartRow"));
                 assertEquals(0, countH2InDoubt(h2UrlB));
 
                 // Verify cell:system/Transactions exposes the new columns
                 JsonNode sysTx = JsonSupport.MAPPER.readTree(
-                        get(http, restartedBaseB + "/api/v1/system/tables/Transactions/rows").body());
+                        get(http, restartedBaseB + "/datasheets/default/api/v1/system/tables/Transactions/rows").body());
                 JsonNode row = null;
                 for (JsonNode r : sysTx.path("rows")) {
                     if (txId.equals(r.path("txId").asText())) {
@@ -344,13 +344,13 @@ class TwoPhaseCommitWalRecoveryTest {
     }
 
     private static void registerPeer(HttpClient http, String baseUrl, String peerId, String peerUrl) throws Exception {
-        HttpResponse<String> res = postJson(http, baseUrl + "/api/v1/peers",
+        HttpResponse<String> res = postJson(http, baseUrl + "/datasheets/default/api/v1/peers",
                 Map.of("cellId", peerId, "baseUrl", peerUrl));
         assertEquals(201, res.statusCode(), res.body());
     }
 
     private static void registerH2XaLedger(HttpClient http, String baseUrl, String dsId, String h2Url) throws Exception {
-        HttpResponse<String> reg = postJson(http, baseUrl + "/api/v1/datasources", Map.of(
+        HttpResponse<String> reg = postJson(http, baseUrl + "/datasheets/default/api/v1/datasources", Map.of(
                 "id", dsId,
                 "jdbcUrl", h2Url,
                 "driverClassName", "org.h2.Driver",
@@ -359,7 +359,7 @@ class TwoPhaseCommitWalRecoveryTest {
                 "xaDataSourceClassName", "org.h2.jdbcx.JdbcDataSource",
                 "readOnly", false));
         assertEquals(201, reg.statusCode(), reg.body());
-        HttpResponse<String> mk = postJson(http, baseUrl + "/api/v1/datasources/" + dsId + "/tables", Map.of(
+        HttpResponse<String> mk = postJson(http, baseUrl + "/datasheets/default/api/v1/datasources/" + dsId + "/tables", Map.of(
                 "tableName", "Ledger",
                 "columns", List.of(
                         Map.of("name", "id", "datasheetType", "INTEGER", "primaryKey", true, "autoIncrement", true),

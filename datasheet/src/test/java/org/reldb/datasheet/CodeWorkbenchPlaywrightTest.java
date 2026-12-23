@@ -371,7 +371,7 @@ class CodeWorkbenchPlaywrightTest {
         // Edit MAX_INCREASE_FACTOR 1.20 -> 1.50 and Save & Reload -> hot-reloads live code/ workspace
         // Fetch full source via API because CodeMirror 6 virtualizes off-screen lines from .innerText
         String originalPg = (String) page.evaluate(
-                "async () => { const r = await fetch('/api/v1/code/files/java/src/main/java/org/reldb/datasheet/workspace/hooks/PriceGuardPlugin.java'); const d = await r.json(); return d.content || ''; }");
+                "async () => { const r = await fetch('/datasheets/default/api/v1/code/files/java/src/main/java/org/reldb/datasheet/workspace/hooks/PriceGuardPlugin.java'); const d = await r.json(); return d.content || ''; }");
         assertNotNull(originalPg);
         assertTrue(originalPg.contains("1.20"), "Expected PriceGuardPlugin source to contain 1.20");
         assertThat(page.locator("#code-wb-editor-host .cm-content")).containsText("1.20");
@@ -388,11 +388,11 @@ class CodeWorkbenchPlaywrightTest {
         // Verify the edited live plugin took effect immediately: +30% price increase (old 1.20 limit rejects with 422) now returns 200
         Number patchStatusNum = (Number) page.evaluate("""
                 async () => {
-                    const listRes = await fetch('/api/v1/datasources/inventory/tables/Inventory/rows?limit=1');
+                    const listRes = await fetch('/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows?limit=1');
                     const listData = await listRes.json();
                     const row = listData.rows[0];
                     const nextPrice = Math.round(Number(row.price) * 1.30 * 100) / 100;
-                    const patchRes = await fetch('/api/v1/datasources/inventory/tables/Inventory/rows/' + encodeURIComponent(row.id), {
+                    const patchRes = await fetch('/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows/' + encodeURIComponent(row.id), {
                         method: 'PATCH',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ price: nextPrice })

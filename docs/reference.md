@@ -134,23 +134,23 @@ Paste any `ds://` URI directly into the workbench location bar (or pass it to `C
 | Resource | Pattern / Example |
 | --- | --- |
 | Datasheet workspace | `ds://local-cell/datasheets/default` |
-| SQL table grid | `ds://local-cell/inventory/Inventory` |
-| Interactive SQL session | `ds://local-cell/inventory/sql` |
-| Database ERD | `ds://local-cell/inventory/erd` |
-| External REST table | `ds://local-cell/rest:inventory-api/Items` |
-| Linked `ds://` feed | `ds://local-cell/ds:shared-finance/Budgets` |
-| Programmatic datasource | `ds://local-cell/prog:fx-rates/ExchangeRates` |
-| File datasource | `ds://local-cell/file:sales/sales` |
-| Git repository | `ds://local-cell/git:code/Source_Files` |
-| View (and parameterized View) | `ds://local-cell/views/low-stock-alerts` · `ds://local-cell/views/inventory-stock-search?min_stock=50` |
-| Update definition | `ds://local-cell/updates/log-low-stock-work-notes` |
-| Form | `ds://local-cell/forms/order-entry-master-detail` |
-| Application (and metadata grids) | `ds://local-cell/apps/operations-portal` · `ds://local-cell/applications/Applications` · `ds://local-cell/app:operations-portal/Forms` |
-| Summary Report (and metadata grids) | `ds://local-cell/reports/inventory-executive-summary` · `ds://local-cell/report:inventory-executive-summary/Charts` |
-| Custom column type | `ds://local-cell/types/EMAIL` |
-| Exposed shared resource | `ds://local-cell/resources/inventory-feed` |
-| Hosted REST endpoint | `ds://local-cell/endpoints/quotes/SKU-1001?qty=4` |
-| System registry table | `ds://local-cell/cell:system/Endpoints` |
+| SQL table grid | `ds://local-cell/datasheets/default/inventory/Inventory` |
+| Interactive SQL session | `ds://local-cell/datasheets/default/inventory/sql` |
+| Database ERD | `ds://local-cell/datasheets/default/inventory/erd` |
+| External REST table | `ds://local-cell/datasheets/default/rest:inventory-api/Items` |
+| Linked `ds://` feed | `ds://local-cell/datasheets/default/ds:shared-finance/Budgets` |
+| Programmatic datasource | `ds://local-cell/datasheets/default/prog:fx-rates/ExchangeRates` |
+| File datasource | `ds://local-cell/datasheets/default/file:sales/sales` |
+| Git repository | `ds://local-cell/datasheets/default/git:code/Source_Files` |
+| View (and parameterized View) | `ds://local-cell/datasheets/default/views/low-stock-alerts` · `ds://local-cell/datasheets/default/views/inventory-stock-search?min_stock=50` |
+| Update definition | `ds://local-cell/datasheets/default/updates/log-low-stock-work-notes` |
+| Form | `ds://local-cell/datasheets/default/forms/order-entry-master-detail` |
+| Application (and metadata grids) | `ds://local-cell/datasheets/default/apps/operations-portal` · `ds://local-cell/datasheets/default/applications/Applications` · `ds://local-cell/datasheets/default/app:operations-portal/Forms` |
+| Summary Report (and metadata grids) | `ds://local-cell/datasheets/default/reports/inventory-executive-summary` · `ds://local-cell/datasheets/default/report:inventory-executive-summary/Charts` |
+| Custom column type | `ds://local-cell/datasheets/default/types/EMAIL` |
+| Exposed shared resource | `ds://local-cell/datasheets/default/resources/inventory-feed` |
+| Hosted REST endpoint | `ds://local-cell/datasheets/default/endpoints/quotes/SKU-1001?qty=4` |
+| System registry table | `ds://local-cell/datasheets/default/cell:system/Endpoints` |
 
 ---
 
@@ -186,7 +186,7 @@ Paste any `ds://` URI directly into the workbench location bar (or pass it to `C
 
 ## `cell:system` Virtual Tables
 
-Expand **Datasources → System** (or query `/api/v1/system/tables`) to inspect internal Cell registries as standard grids:
+Expand **Datasources → System** (or query `/datasheets/<dsId>/api/v1/system/tables`) to inspect internal Cell registries as standard grids:
 
 - `Endpoints`
 - `Hooks`
@@ -207,7 +207,7 @@ Expand **Datasources → System** (or query `/api/v1/system/tables`) to inspect 
 | --- | --- |
 | **Port 8080 already in use** | Pass `--port 8081` (or set `DATASHEET_PORT=8081`), or stop the other process listening on port 8080. |
 | **External JDBC driver class not found** | On packaged/`StandAloneServer` installs, drop the driver JAR into `lib/`. When running the shaded fat JAR directly, launch with `-cp "datasheet-<version>-all.jar:/path/to/drivers/*" org.reldb.datasheet.Datasheet` instead of `-jar`. |
-| **Live grid sync disconnects or SSE stalls behind Nginx** | Ensure `/api/v1/ws/grid` sends `Upgrade` / `Connection "upgrade"` headers, and `/api/v1/stream/events` and `/mcp` set `proxy_buffering off;` and `proxy_cache off;` (or `flush_interval -1` in Caddy). |
+| **Live grid sync disconnects or SSE stalls behind Nginx** | Ensure `/datasheets/*/ws/grid` sends `Upgrade` / `Connection "upgrade"` headers, and `/datasheets/*/stream/events`, `/mcp`, and `/datasheets/*/mcp` set `proxy_buffering off;` and `proxy_cache off;` (or `flush_interval -1` in Caddy). |
 | **OIDC / OAuth redirect URI mismatch** | Set `DATASHEET_PUBLIC_BASE_URL` to your exact external HTTPS URL (no trailing slash) and register `<public-base-url>/api/v1/auth/callback/<providerId>` in your identity provider. |
 | **HTTP `410 Gone` (`DATASOURCE_RENAMED`)** | A datasource was renamed atomically; read the response body for the replacement datasource ID and update any external clients or bookmarks. |
 | **HTTP `403 STANDALONE_APP_MODE`** | The server was started with `--app <appId>`, which intentionally blocks workbench, design, and MCP routes so end users only access the Application Player at `/`. |

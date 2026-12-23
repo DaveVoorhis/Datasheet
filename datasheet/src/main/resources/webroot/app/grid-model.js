@@ -58,7 +58,7 @@ const MAX_STORED_COL_ORDERS = 200;
 export function viewKeyFor(view = state.activeView, cellInfo = state.cellInfo) {
     if (!view) return "";
     const cellKey = cellInfo?.cellDataDir || cellInfo?.cellId || "local";
-    const wsId = cellInfo?.activeDatasheet?.id || "default";
+    const wsId = cellInfo?.datasheet?.id || cellInfo?.datasheetId || state.currentDatasheetId || "default";
     return `${cellKey}::${wsId}::${view.kind}:${view.id}:${view.table}`;
 }
 

@@ -32,6 +32,7 @@ import org.reldb.datasheet.api.HttpEtagSupport;
 import org.reldb.datasheet.api.JsonSupport;
 import org.reldb.datasheet.api.PreconditionFailedException;
 import org.reldb.datasheet.api.RouterSupport;
+import org.reldb.datasheet.store.DatasheetRuntime;
 import org.reldb.datasheet.iam.IamAction;
 import org.reldb.datasheet.iam.IamResourceType;
 
@@ -45,53 +46,53 @@ public class FormRoutes implements RouteModule {
 
     @Override
     public void register(Router router) {
-        router.get("/api/v1/forms").blockingHandler(s.blocking(this::handleListForms), false);
-        router.post("/api/v1/forms").blockingHandler(s.blocking(this::handleCreateForm), false);
-        router.post("/api/v1/forms/generate").blockingHandler(s.blocking(this::handleGenerateForm), false);
-        router.post("/api/v1/forms/generate-endpoint").blockingHandler(s.blocking(this::handleGenerateForm), false);
-        router.get("/api/v1/forms/related-tables").blockingHandler(s.blocking(this::handleFormRelatedTables), false);
-        router.post("/api/v1/forms/subforms/query").blockingHandler(s.blocking(this::handleQuerySubform), false);
-        router.get("/api/v1/forms/code-behind/plugins").blockingHandler(s.blocking(this::handleListFormCodeBehindPlugins), false);
-        router.get("/api/v1/forms/view-write-targets").blockingHandler(s.blocking(this::handleSuggestFormViewWriteTargets), false);
-        router.get("/api/v1/forms/tables").blockingHandler(s.blocking(this::handleListFormCatalogTables), false);
-        router.get("/api/v1/forms/tables/:table/schema").blockingHandler(s.blocking(this::handleFormCatalogSchema), false);
-        router.get("/api/v1/forms/tables/:table/rows").blockingHandler(s.blocking(this::handleListFormCatalogRows), false);
-        router.post("/api/v1/forms/tables/:table/rows").blockingHandler(s.blocking(this::handleInsertFormCatalogRow), false);
-        router.patch("/api/v1/forms/tables/:table/rows/:pk").blockingHandler(s.blocking(this::handleUpdateFormCatalogRow), false);
-        router.put("/api/v1/forms/tables/:table/rows/:pk").blockingHandler(s.blocking(this::handleUpdateFormCatalogRow), false);
-        router.delete("/api/v1/forms/tables/:table/rows/:pk").blockingHandler(s.blocking(this::handleDeleteFormCatalogRow), false);
-        router.get("/api/v1/forms/:id").blockingHandler(s.blocking(this::handleGetForm), false);
-        router.put("/api/v1/forms/:id").blockingHandler(s.blocking(this::handleUpdateForm), false);
-        router.patch("/api/v1/forms/:id").blockingHandler(s.blocking(this::handleUpdateForm), false);
-        router.post("/api/v1/forms/:id/rename").blockingHandler(s.blocking(this::handleRenameForm), false);
-        router.post("/api/v1/forms/:id/duplicate").blockingHandler(s.blocking(this::handleDuplicateForm), false);
-        router.delete("/api/v1/forms/:id").blockingHandler(s.blocking(this::handleDeleteForm), false);
-        router.get("/api/v1/forms/:id/resolved-schema").blockingHandler(s.blocking(this::handleGetFormResolvedSchema), false);
-        router.post("/api/v1/forms/:id/events").blockingHandler(s.blocking(this::handleDispatchFormEvent), false);
-        router.post("/api/v1/forms/:id/code-behind/describe").blockingHandler(s.blocking(this::handleDescribeFormCodeBehind), false);
-        router.post("/api/v1/forms/:id/code-behind/scaffold").blockingHandler(s.blocking(this::handleScaffoldFormCodeBehind), false);
-        router.post("/api/v1/forms/:id/records/save").blockingHandler(s.blocking(this::handleSaveFormRecord), false);
-        router.post("/api/v1/forms/:id/records/delete").blockingHandler(s.blocking(this::handleDeleteFormRecord), false);
-        router.post("/api/v1/forms/:id/subforms/query").blockingHandler(s.blocking(this::handleQuerySubform), false);
-        router.get("/api/v1/forms/:id/tables").blockingHandler(s.blocking(this::handleListPerFormTables), false);
-        router.get("/api/v1/forms/:id/tables/:table/schema").blockingHandler(s.blocking(this::handlePerFormSchema), false);
-        router.get("/api/v1/forms/:id/tables/:table/rows").blockingHandler(s.blocking(this::handleListPerFormRows), false);
-        router.post("/api/v1/forms/:id/tables/:table/rows").blockingHandler(s.blocking(this::handleInsertPerFormRow), false);
-        router.patch("/api/v1/forms/:id/tables/:table/rows/:pk").blockingHandler(s.blocking(this::handleUpdatePerFormRow), false);
-        router.put("/api/v1/forms/:id/tables/:table/rows/:pk").blockingHandler(s.blocking(this::handleUpdatePerFormRow), false);
-        router.delete("/api/v1/forms/:id/tables/:table/rows/:pk").blockingHandler(s.blocking(this::handleDeletePerFormRow), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/forms").blockingHandler(s.blockingDs(this::handleListForms), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/forms").blockingHandler(s.blockingDs(this::handleCreateForm), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/forms/generate").blockingHandler(s.blockingDs(this::handleGenerateForm), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/forms/generate-endpoint").blockingHandler(s.blockingDs(this::handleGenerateForm), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/forms/related-tables").blockingHandler(s.blockingDs(this::handleFormRelatedTables), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/forms/subforms/query").blockingHandler(s.blockingDs(this::handleQuerySubform), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/forms/code-behind/plugins").blockingHandler(s.blockingDs(this::handleListFormCodeBehindPlugins), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/forms/view-write-targets").blockingHandler(s.blockingDs(this::handleSuggestFormViewWriteTargets), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/forms/tables").blockingHandler(s.blockingDs(this::handleListFormCatalogTables), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/forms/tables/:table/schema").blockingHandler(s.blockingDs(this::handleFormCatalogSchema), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/forms/tables/:table/rows").blockingHandler(s.blockingDs(this::handleListFormCatalogRows), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/forms/tables/:table/rows").blockingHandler(s.blockingDs(this::handleInsertFormCatalogRow), false);
+        router.patch(RouterSupport.DS_PREFIX + "/api/v1/forms/tables/:table/rows/:pk").blockingHandler(s.blockingDs(this::handleUpdateFormCatalogRow), false);
+        router.put(RouterSupport.DS_PREFIX + "/api/v1/forms/tables/:table/rows/:pk").blockingHandler(s.blockingDs(this::handleUpdateFormCatalogRow), false);
+        router.delete(RouterSupport.DS_PREFIX + "/api/v1/forms/tables/:table/rows/:pk").blockingHandler(s.blockingDs(this::handleDeleteFormCatalogRow), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/forms/:id").blockingHandler(s.blockingDs(this::handleGetForm), false);
+        router.put(RouterSupport.DS_PREFIX + "/api/v1/forms/:id").blockingHandler(s.blockingDs(this::handleUpdateForm), false);
+        router.patch(RouterSupport.DS_PREFIX + "/api/v1/forms/:id").blockingHandler(s.blockingDs(this::handleUpdateForm), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/forms/:id/rename").blockingHandler(s.blockingDs(this::handleRenameForm), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/forms/:id/duplicate").blockingHandler(s.blockingDs(this::handleDuplicateForm), false);
+        router.delete(RouterSupport.DS_PREFIX + "/api/v1/forms/:id").blockingHandler(s.blockingDs(this::handleDeleteForm), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/forms/:id/resolved-schema").blockingHandler(s.blockingDs(this::handleGetFormResolvedSchema), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/forms/:id/events").blockingHandler(s.blockingDs(this::handleDispatchFormEvent), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/forms/:id/code-behind/describe").blockingHandler(s.blockingDs(this::handleDescribeFormCodeBehind), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/forms/:id/code-behind/scaffold").blockingHandler(s.blockingDs(this::handleScaffoldFormCodeBehind), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/forms/:id/records/save").blockingHandler(s.blockingDs(this::handleSaveFormRecord), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/forms/:id/records/delete").blockingHandler(s.blockingDs(this::handleDeleteFormRecord), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/forms/:id/subforms/query").blockingHandler(s.blockingDs(this::handleQuerySubform), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/forms/:id/tables").blockingHandler(s.blockingDs(this::handleListPerFormTables), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/forms/:id/tables/:table/schema").blockingHandler(s.blockingDs(this::handlePerFormSchema), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/forms/:id/tables/:table/rows").blockingHandler(s.blockingDs(this::handleListPerFormRows), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/forms/:id/tables/:table/rows").blockingHandler(s.blockingDs(this::handleInsertPerFormRow), false);
+        router.patch(RouterSupport.DS_PREFIX + "/api/v1/forms/:id/tables/:table/rows/:pk").blockingHandler(s.blockingDs(this::handleUpdatePerFormRow), false);
+        router.put(RouterSupport.DS_PREFIX + "/api/v1/forms/:id/tables/:table/rows/:pk").blockingHandler(s.blockingDs(this::handleUpdatePerFormRow), false);
+        router.delete(RouterSupport.DS_PREFIX + "/api/v1/forms/:id/tables/:table/rows/:pk").blockingHandler(s.blockingDs(this::handleDeletePerFormRow), false);
     }
 
 
-    private void handleListForms(RoutingContext ctx) {
-        List<FormDefinition> forms = (s.formService != null ? s.formService.listForms() : List.<FormDefinition>of()).stream()
+    private void handleListForms(RoutingContext ctx, DatasheetRuntime rt) {
+        List<FormDefinition> forms = (rt.getFormService() != null ? rt.getFormService().listForms() : List.<FormDefinition>of()).stream()
                 .filter(f -> s.canReadResource(IamResourceType.FORM, f.id()))
                 .toList();
         JsonSupport.sendJson(ctx, 200, Map.of("forms", forms));
     }
 
-    private void handleGetForm(RoutingContext ctx) {
-        if (s.formService == null) {
+    private void handleGetForm(RoutingContext ctx, DatasheetRuntime rt) {
+        if (rt.getFormService() == null) {
             JsonSupport.sendError(ctx, 503, "FormService unavailable");
             return;
         }
@@ -102,13 +103,13 @@ public class FormRoutes implements RouteModule {
             JsonSupport.sendError(ctx, 403, e.getMessage());
             return;
         }
-        s.formService.findForm(id).ifPresentOrElse(
+        rt.getFormService().findForm(id).ifPresentOrElse(
                 form -> JsonSupport.sendJsonWithEtag(ctx, 200, form, "no-cache"),
                 () -> JsonSupport.sendError(ctx, 404, "Form not found: " + id));
     }
 
-    private void handleCreateForm(RoutingContext ctx) {
-        if (s.formService == null) {
+    private void handleCreateForm(RoutingContext ctx, DatasheetRuntime rt) {
+        if (rt.getFormService() == null) {
             JsonSupport.sendError(ctx, 503, "FormService unavailable");
             return;
         }
@@ -117,14 +118,14 @@ public class FormRoutes implements RouteModule {
             JsonNode body = JsonSupport.readBodyTree(ctx);
             boolean overwrite = body.path("overwrite").asBoolean(false);
             FormDefinition incoming = JsonSupport.MAPPER.treeToValue(body, FormDefinition.class);
-            if (s.formService.findForm(incoming.id()).isPresent() && !overwrite) {
+            if (rt.getFormService().findForm(incoming.id()).isPresent() && !overwrite) {
                 JsonSupport.sendError(ctx, 400, "Form already exists: " + incoming.id());
                 return;
             }
-            FormDefinition saved = s.formService.saveForm(incoming);
-            s.datasheetManager.persistActive();
+            FormDefinition saved = rt.getFormService().saveForm(incoming);
+            rt.persist();
             if (s.eventBus != null) {
-                s.eventBus.publish("FORM_SAVED", FormSchemas.FORMS_DATASOURCE_ID, saved.id());
+                s.eventBus.publishForDatasheet(rt.getId(), "FORM_SAVED", FormSchemas.FORMS_DATASOURCE_ID, saved.id());
             }
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("status", "created");
@@ -138,22 +139,22 @@ public class FormRoutes implements RouteModule {
         }
     }
 
-    private void handleUpdateForm(RoutingContext ctx) {
-        if (s.formService == null) {
+    private void handleUpdateForm(RoutingContext ctx, DatasheetRuntime rt) {
+        if (rt.getFormService() == null) {
             JsonSupport.sendError(ctx, 503, "FormService unavailable");
             return;
         }
         String id = ctx.pathParam("id");
         try {
             s.iamService.requireResourcePermission(IamResourceType.FORM, id, IamAction.ALTER);
-            java.util.Optional<FormDefinition> existingOpt = s.formService.findForm(id);
+            java.util.Optional<FormDefinition> existingOpt = rt.getFormService().findForm(id);
             if (HttpEtagSupport.hasIfMatch(ctx)) {
                 String currentEtag = existingOpt.map(HttpEtagSupport::strongEtagForJson).orElse(null);
                 if (HttpEtagSupport.sendPreconditionFailedIfMismatch(ctx, currentEtag, "form '" + id + "'")) {
                     return;
                 }
             }
-            FormDefinition existing = existingOpt.orElseGet(() -> s.formService.getForm(id));
+            FormDefinition existing = existingOpt.orElseGet(() -> rt.getFormService().getForm(id));
             JsonNode body = JsonSupport.readBodyTree(ctx);
             ObjectNode obj;
             if (HttpMethod.PATCH.equals(ctx.request().method()) && body != null && body.isObject()) {
@@ -166,14 +167,14 @@ public class FormRoutes implements RouteModule {
             }
             obj.put("id", existing.id());
             FormDefinition incoming = JsonSupport.MAPPER.treeToValue(obj, FormDefinition.class);
-            FormDefinition saved = s.formService.saveForm(incoming);
+            FormDefinition saved = rt.getFormService().saveForm(incoming);
             String newId = RouterSupport.firstText(body, "newId", "newName");
             if (newId != null && !FormDefinition.normalizeId(newId).equals(saved.id())) {
-                saved = s.formService.renameForm(saved.id(), newId);
+                saved = rt.getFormService().renameForm(saved.id(), newId);
             }
-            s.datasheetManager.persistActive();
+            rt.persist();
             if (s.eventBus != null) {
-                s.eventBus.publish("FORM_SAVED", FormSchemas.FORMS_DATASOURCE_ID, saved.id());
+                s.eventBus.publishForDatasheet(rt.getId(), "FORM_SAVED", FormSchemas.FORMS_DATASOURCE_ID, saved.id());
             }
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("status", "updated");
@@ -190,8 +191,8 @@ public class FormRoutes implements RouteModule {
         }
     }
 
-    private void handleDuplicateForm(RoutingContext ctx) {
-        if (s.formService == null) {
+    private void handleDuplicateForm(RoutingContext ctx, DatasheetRuntime rt) {
+        if (rt.getFormService() == null) {
             JsonSupport.sendError(ctx, 503, "FormService unavailable");
             return;
         }
@@ -206,10 +207,10 @@ public class FormRoutes implements RouteModule {
                 return;
             }
             String title = RouterSupport.textOrNull(body, "title");
-            FormDefinition duplicated = s.formService.duplicateForm(sourceId, newId, title);
-            s.datasheetManager.persistActive();
+            FormDefinition duplicated = rt.getFormService().duplicateForm(sourceId, newId, title);
+            rt.persist();
             if (s.eventBus != null) {
-                s.eventBus.publish("FORM_SAVED", FormSchemas.FORMS_DATASOURCE_ID, duplicated.id());
+                s.eventBus.publishForDatasheet(rt.getId(), "FORM_SAVED", FormSchemas.FORMS_DATASOURCE_ID, duplicated.id());
             }
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("status", "created");
@@ -225,8 +226,8 @@ public class FormRoutes implements RouteModule {
         }
     }
 
-    private void handleGenerateForm(RoutingContext ctx) {
-        if (s.formService == null) {
+    private void handleGenerateForm(RoutingContext ctx, DatasheetRuntime rt) {
+        if (rt.getFormService() == null) {
             JsonSupport.sendError(ctx, 503, "FormService unavailable");
             return;
         }
@@ -235,7 +236,7 @@ public class FormRoutes implements RouteModule {
             String endpointId = RouterSupport.textOrNull(body, "endpointId");
             String operationName = RouterSupport.firstText(body, "operationName", "operation");
             if ((endpointId != null && !endpointId.isBlank()) || (operationName != null && !operationName.isBlank())) {
-                handleGenerateEndpointForm(ctx, body, endpointId, operationName);
+                handleGenerateEndpointForm(ctx, rt, body, endpointId, operationName);
                 return;
             }
             String dsId = RouterSupport.textOrNull(body, "datasourceId");
@@ -245,21 +246,21 @@ public class FormRoutes implements RouteModule {
                 return;
             }
             s.iamService.requireTablePermission(dsId, tableName, "read");
-            GridDataProvider provider = s.providerRegistry.resolve(dsId);
+            GridDataProvider provider = rt.getProviderRegistry().resolve(dsId);
             String canonicalDs = provider.canonicalizeDatasourceId(dsId);
-            TableMetadata schema = s.enrichSchema(provider.inspectTable(canonicalDs, tableName));
+            TableMetadata schema = s.enrichSchema(rt, provider.inspectTable(canonicalDs, tableName));
             List<FormWriteTarget> writeTargets = List.of();
             boolean includeTargets = !body.has("includeWriteTargets") || body.get("includeWriteTargets").asBoolean(true);
-            if (includeTargets && s.formViewWriteService != null
+            if (includeTargets && rt.getFormViewWriteService() != null
                     && DerivedDatasourceConfig.DATASOURCE_ID.equalsIgnoreCase(canonicalDs)) {
-                Map<String, Object> suggested = s.formViewWriteService.suggestWriteTargetsForView(schema.tableName());
+                Map<String, Object> suggested = rt.getFormViewWriteService().suggestWriteTargetsForView(schema.tableName());
                 Object rawTargets = suggested.get("targets");
                 if (rawTargets instanceof List<?> list) {
                     writeTargets = list.stream()
                             .filter(FormWriteTarget.class::isInstance)
                             .map(FormWriteTarget.class::cast)
                             .toList();
-                    schema = s.formViewWriteService.mergeWriteTargetMetadata(schema, writeTargets, false);
+                    schema = rt.getFormViewWriteService().mergeWriteTargetMetadata(schema, writeTargets, false);
                 }
             }
             String formId = RouterSupport.textOrNull(body, "id");
@@ -268,7 +269,7 @@ public class FormRoutes implements RouteModule {
             boolean save = body.path("save").asBoolean(false);
             boolean overwrite = body.path("overwrite").asBoolean(false);
 
-            FormDefinition generated = s.formService.generateFromTable(
+            FormDefinition generated = rt.getFormService().generateFromTable(
                     formId, title, canonicalDs, schema.tableName(), schema, layout, writeTargets);
             if (!save) {
                 Map<String, Object> out = new LinkedHashMap<>();
@@ -279,14 +280,14 @@ public class FormRoutes implements RouteModule {
             }
 
             s.iamService.requireResourcePermission(IamResourceType.FORM, generated.id(), IamAction.ALTER);
-            if (s.formService.findForm(generated.id()).isPresent() && !overwrite) {
+            if (rt.getFormService().findForm(generated.id()).isPresent() && !overwrite) {
                 JsonSupport.sendError(ctx, 400, "Form already exists: " + generated.id());
                 return;
             }
-            FormDefinition saved = s.formService.saveForm(generated);
-            s.datasheetManager.persistActive();
+            FormDefinition saved = rt.getFormService().saveForm(generated);
+            rt.persist();
             if (s.eventBus != null) {
-                s.eventBus.publish("FORM_SAVED", FormSchemas.FORMS_DATASOURCE_ID, saved.id());
+                s.eventBus.publishForDatasheet(rt.getId(), "FORM_SAVED", FormSchemas.FORMS_DATASOURCE_ID, saved.id());
             }
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("status", "created");
@@ -301,10 +302,10 @@ public class FormRoutes implements RouteModule {
     }
 
     private void handleGenerateEndpointForm(
-            RoutingContext ctx, JsonNode body, String endpointId, String operationName) {
+            RoutingContext ctx, DatasheetRuntime rt, JsonNode body, String endpointId, String operationName) {
         EndpointFormGenerator.EndpointFormDescriptor descriptor;
         if (endpointId != null && !endpointId.isBlank()) {
-            var opt = s.endpointRegistry.findById(endpointId.trim());
+            var opt = rt.getEndpointRegistry().findById(endpointId.trim());
             if (opt.isEmpty()) {
                 JsonSupport.sendError(ctx, 404, "Endpoint not found: " + endpointId);
                 return;
@@ -316,9 +317,9 @@ public class FormRoutes implements RouteModule {
                     && ep.tableName() != null && !ep.tableName().isBlank()) {
                 try {
                     s.iamService.requireTablePermission(ep.datasourceId(), ep.tableName(), "read");
-                    GridDataProvider provider = s.providerRegistry.resolve(ep.datasourceId());
+                    GridDataProvider provider = rt.getProviderRegistry().resolve(ep.datasourceId());
                     String canonicalDs = provider.canonicalizeDatasourceId(ep.datasourceId());
-                    tableMeta = s.enrichSchema(provider.inspectTable(canonicalDs, ep.tableName()));
+                    tableMeta = s.enrichSchema(rt, provider.inspectTable(canonicalDs, ep.tableName()));
                 } catch (Exception ignored) {
                     // Proceed without table metadata enrichment
                 }
@@ -335,16 +336,16 @@ public class FormRoutes implements RouteModule {
             RestActionMapping op;
             try {
                 s.iamService.requireTablePermission("rest:" + normRestId, "Operations", "read");
-                cfg = s.restCatalog.get(normRestId);
-                op = s.restDataService.findOperation(normRestId, operationName)
+                cfg = rt.getRestCatalog().get(normRestId);
+                op = rt.getRestDataService().findOperation(normRestId, operationName)
                         .orElseThrow(() -> new IllegalArgumentException(
                                 "REST operation '" + operationName + "' not found on rest:" + normRestId));
             } catch (IllegalArgumentException e) {
-                s.sendMissingOrRenamedError(ctx, "REST", normRestId, 404, e.getMessage());
+                s.sendMissingOrRenamedError(ctx, rt, "REST", normRestId, 404, e.getMessage());
                 return;
             }
             descriptor = EndpointFormGenerator.describeRestOperation(
-                    cfg, s.restCatalog.resolveDisplayBaseUrl(cfg.baseUrl()), op);
+                    cfg, rt.getRestCatalog().resolveDisplayBaseUrl(cfg.baseUrl()), op);
         }
 
         String formId = RouterSupport.textOrNull(body, "id");
@@ -356,7 +357,7 @@ public class FormRoutes implements RouteModule {
                 ? JsonSupport.MAPPER.convertValue(body.get("initialValues"), new TypeReference<>() {})
                 : Map.of();
 
-        FormDefinition generated = s.formService.generateFromEndpoint(descriptor, formId, title, layout, initialValues);
+        FormDefinition generated = rt.getFormService().generateFromEndpoint(descriptor, formId, title, layout, initialValues);
         if (!save) {
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("status", "generated");
@@ -367,14 +368,14 @@ public class FormRoutes implements RouteModule {
         }
 
         s.iamService.requireResourcePermission(IamResourceType.FORM, generated.id(), IamAction.ALTER);
-        if (s.formService.findForm(generated.id()).isPresent() && !overwrite) {
+        if (rt.getFormService().findForm(generated.id()).isPresent() && !overwrite) {
             JsonSupport.sendError(ctx, 400, "Form already exists: " + generated.id());
             return;
         }
-        FormDefinition saved = s.formService.saveForm(generated);
-        s.datasheetManager.persistActive();
+        FormDefinition saved = rt.getFormService().saveForm(generated);
+        rt.persist();
         if (s.eventBus != null) {
-            s.eventBus.publish("FORM_SAVED", FormSchemas.FORMS_DATASOURCE_ID, saved.id());
+            s.eventBus.publishForDatasheet(rt.getId(), "FORM_SAVED", FormSchemas.FORMS_DATASOURCE_ID, saved.id());
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("status", "created");
@@ -383,21 +384,21 @@ public class FormRoutes implements RouteModule {
         JsonSupport.sendJson(ctx, 201, out);
     }
 
-    private void handleFormRelatedTables(RoutingContext ctx) {
+    private void handleFormRelatedTables(RoutingContext ctx, DatasheetRuntime rt) {
         String dsId = ctx.queryParams().get("datasourceId");
         String tableName = ctx.queryParams().get("tableName");
         if (dsId == null || dsId.isBlank() || tableName == null || tableName.isBlank()) {
             JsonSupport.sendError(ctx, 400, "Query parameters 'datasourceId' and 'tableName' are required");
             return;
         }
-        if (s.subformQueryService == null) {
+        if (rt.getSubformQueryService() == null) {
             JsonSupport.sendError(ctx, 503, "SubformQueryService unavailable");
             return;
         }
         try {
             String childDsId = ctx.queryParams().get("childDatasourceId");
             String childTable = ctx.queryParams().get("childTableName");
-            JsonSupport.sendJson(ctx, 200, s.subformQueryService.discoverRelationships(dsId, tableName, childDsId, childTable));
+            JsonSupport.sendJson(ctx, 200, rt.getSubformQueryService().discoverRelationships(dsId, tableName, childDsId, childTable));
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
@@ -407,8 +408,8 @@ public class FormRoutes implements RouteModule {
         }
     }
 
-    private void handleQuerySubform(RoutingContext ctx) {
-        if (s.subformQueryService == null) {
+    private void handleQuerySubform(RoutingContext ctx, DatasheetRuntime rt) {
+        if (rt.getSubformQueryService() == null) {
             JsonSupport.sendError(ctx, 503, "SubformQueryService unavailable");
             return;
         }
@@ -440,7 +441,7 @@ public class FormRoutes implements RouteModule {
             SubformQueryService.QuerySubformRequest req = new SubformQueryService.QuerySubformRequest(
                     parentFormId, parentDsId, parentTable, subform, subformFormId,
                     rowIndex, colIndex, parentValues, isNewParent, limit, offset);
-            JsonSupport.sendJson(ctx, 200, s.subformQueryService.querySubformRows(req));
+            JsonSupport.sendJson(ctx, 200, rt.getSubformQueryService().querySubformRows(req));
         } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
             Throwable root = e.getCause() != null ? e.getCause() : e;
             JsonSupport.sendError(ctx, 400, root.getMessage());
@@ -456,8 +457,8 @@ public class FormRoutes implements RouteModule {
         }
     }
 
-    private void handleRenameForm(RoutingContext ctx) {
-        if (s.formService == null) {
+    private void handleRenameForm(RoutingContext ctx, DatasheetRuntime rt) {
+        if (rt.getFormService() == null) {
             JsonSupport.sendError(ctx, 503, "FormService unavailable");
             return;
         }
@@ -470,10 +471,10 @@ public class FormRoutes implements RouteModule {
                 JsonSupport.sendError(ctx, 400, "Missing required 'newId'");
                 return;
             }
-            FormDefinition renamed = s.formService.renameForm(oldId, newId);
-            s.datasheetManager.persistActive();
+            FormDefinition renamed = rt.getFormService().renameForm(oldId, newId);
+            rt.persist();
             if (s.eventBus != null) {
-                s.eventBus.publish("FORM_RENAMED", FormSchemas.FORMS_DATASOURCE_ID, renamed.id());
+                s.eventBus.publishForDatasheet(rt.getId(), "FORM_RENAMED", FormSchemas.FORMS_DATASOURCE_ID, renamed.id());
             }
             JsonSupport.sendJson(ctx, 200, Map.of(
                     "status", "renamed",
@@ -490,8 +491,8 @@ public class FormRoutes implements RouteModule {
         }
     }
 
-    private void handleDeleteForm(RoutingContext ctx) {
-        if (s.formService == null) {
+    private void handleDeleteForm(RoutingContext ctx, DatasheetRuntime rt) {
+        if (rt.getFormService() == null) {
             JsonSupport.sendError(ctx, 503, "FormService unavailable");
             return;
         }
@@ -500,21 +501,21 @@ public class FormRoutes implements RouteModule {
         try {
             s.iamService.requireResourcePermission(IamResourceType.FORM, id, IamAction.DELETE);
             if (HttpEtagSupport.hasIfMatch(ctx)) {
-                String currentEtag = s.formService.findForm(id)
+                String currentEtag = rt.getFormService().findForm(id)
                         .map(HttpEtagSupport::strongEtagForJson)
                         .orElse(null);
                 if (HttpEtagSupport.sendPreconditionFailedIfMismatch(ctx, currentEtag, "form '" + id + "'")) {
                     return;
                 }
             }
-            if (!s.formService.deleteForm(id, force)) {
+            if (!rt.getFormService().deleteForm(id, force)) {
                 JsonSupport.sendError(ctx, 404, "Form not found: " + id);
                 return;
             }
-            s.iamService.cleanupDeletedResourcePermissions(s.datasheetManager.getActiveId(), IamResourceType.FORM, FormDefinition.normalizeId(id));
-            s.datasheetManager.persistActive();
+            s.iamService.cleanupDeletedResourcePermissions(rt.getId(), IamResourceType.FORM, FormDefinition.normalizeId(id));
+            rt.persist();
             if (s.eventBus != null) {
-                s.eventBus.publish("FORM_DELETED", FormSchemas.FORMS_DATASOURCE_ID, FormDefinition.normalizeId(id));
+                s.eventBus.publishForDatasheet(rt.getId(), "FORM_DELETED", FormSchemas.FORMS_DATASOURCE_ID, FormDefinition.normalizeId(id));
             }
             JsonSupport.sendJson(ctx, 200, Map.of("status", "deleted", "id", FormDefinition.normalizeId(id)));
         } catch (SecurityException e) {
@@ -524,40 +525,40 @@ public class FormRoutes implements RouteModule {
         }
     }
 
-    private void handleListFormCatalogTables(RoutingContext ctx) {
+    private void handleListFormCatalogTables(RoutingContext ctx, DatasheetRuntime rt) {
         JsonSupport.sendJson(ctx, 200, Map.of("tables", FormSchemas.catalogTables()));
     }
 
-    private void handleFormCatalogSchema(RoutingContext ctx) {
-        handleFormDatasourceSchema(ctx, FormSchemas.FORMS_DATASOURCE_ID, ctx.pathParam("table"));
+    private void handleFormCatalogSchema(RoutingContext ctx, DatasheetRuntime rt) {
+        handleFormDatasourceSchema(ctx, rt, FormSchemas.FORMS_DATASOURCE_ID, ctx.pathParam("table"));
     }
 
-    private void handleListFormCatalogRows(RoutingContext ctx) {
-        handleListFormDatasourceRows(ctx, FormSchemas.FORMS_DATASOURCE_ID, ctx.pathParam("table"));
+    private void handleListFormCatalogRows(RoutingContext ctx, DatasheetRuntime rt) {
+        handleListFormDatasourceRows(ctx, rt, FormSchemas.FORMS_DATASOURCE_ID, ctx.pathParam("table"));
     }
 
-    private void handleInsertFormCatalogRow(RoutingContext ctx) {
-        s.executeGuardedInsert(ctx, FormSchemas.FORMS_DATASOURCE_ID, ctx.pathParam("table"));
+    private void handleInsertFormCatalogRow(RoutingContext ctx, DatasheetRuntime rt) {
+        s.executeGuardedInsert(ctx, rt, FormSchemas.FORMS_DATASOURCE_ID, ctx.pathParam("table"));
     }
 
-    private void handleUpdateFormCatalogRow(RoutingContext ctx) {
+    private void handleUpdateFormCatalogRow(RoutingContext ctx, DatasheetRuntime rt) {
         String override = HttpMethod.PUT.equals(ctx.request().method()) ? "PUT" : null;
-        s.executeGuardedUpdate(ctx, FormSchemas.FORMS_DATASOURCE_ID, ctx.pathParam("table"), ctx.pathParam("pk"), override);
+        s.executeGuardedUpdate(ctx, rt, FormSchemas.FORMS_DATASOURCE_ID, ctx.pathParam("table"), ctx.pathParam("pk"), override);
     }
 
-    private void handleDeleteFormCatalogRow(RoutingContext ctx) {
-        s.executeGuardedDelete(ctx, FormSchemas.FORMS_DATASOURCE_ID, ctx.pathParam("table"), ctx.pathParam("pk"));
+    private void handleDeleteFormCatalogRow(RoutingContext ctx, DatasheetRuntime rt) {
+        s.executeGuardedDelete(ctx, rt, FormSchemas.FORMS_DATASOURCE_ID, ctx.pathParam("table"), ctx.pathParam("pk"));
     }
 
-    private void handleListPerFormTables(RoutingContext ctx) {
-        if (s.formService == null) {
+    private void handleListPerFormTables(RoutingContext ctx, DatasheetRuntime rt) {
+        if (rt.getFormService() == null) {
             JsonSupport.sendError(ctx, 503, "FormService unavailable");
             return;
         }
         String dsId = FormSchemas.FORM_PREFIX + FormDefinition.normalizeId(ctx.pathParam("id"));
         try {
             s.iamService.requireResourcePermission(IamResourceType.FORM, ctx.pathParam("id"), IamAction.READ);
-            JsonSupport.sendJson(ctx, 200, Map.of("tables", s.formService.listTables(dsId)));
+            JsonSupport.sendJson(ctx, 200, Map.of("tables", rt.getFormService().listTables(dsId)));
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
@@ -565,40 +566,40 @@ public class FormRoutes implements RouteModule {
         }
     }
 
-    private void handlePerFormSchema(RoutingContext ctx) {
+    private void handlePerFormSchema(RoutingContext ctx, DatasheetRuntime rt) {
         String dsId = FormSchemas.FORM_PREFIX + FormDefinition.normalizeId(ctx.pathParam("id"));
-        handleFormDatasourceSchema(ctx, dsId, ctx.pathParam("table"));
+        handleFormDatasourceSchema(ctx, rt, dsId, ctx.pathParam("table"));
     }
 
-    private void handleListPerFormRows(RoutingContext ctx) {
+    private void handleListPerFormRows(RoutingContext ctx, DatasheetRuntime rt) {
         String dsId = FormSchemas.FORM_PREFIX + FormDefinition.normalizeId(ctx.pathParam("id"));
-        handleListFormDatasourceRows(ctx, dsId, ctx.pathParam("table"));
+        handleListFormDatasourceRows(ctx, rt, dsId, ctx.pathParam("table"));
     }
 
-    private void handleInsertPerFormRow(RoutingContext ctx) {
+    private void handleInsertPerFormRow(RoutingContext ctx, DatasheetRuntime rt) {
         String dsId = FormSchemas.FORM_PREFIX + FormDefinition.normalizeId(ctx.pathParam("id"));
-        s.executeGuardedInsert(ctx, dsId, ctx.pathParam("table"));
+        s.executeGuardedInsert(ctx, rt, dsId, ctx.pathParam("table"));
     }
 
-    private void handleUpdatePerFormRow(RoutingContext ctx) {
+    private void handleUpdatePerFormRow(RoutingContext ctx, DatasheetRuntime rt) {
         String dsId = FormSchemas.FORM_PREFIX + FormDefinition.normalizeId(ctx.pathParam("id"));
         String override = HttpMethod.PUT.equals(ctx.request().method()) ? "PUT" : null;
-        s.executeGuardedUpdate(ctx, dsId, ctx.pathParam("table"), ctx.pathParam("pk"), override);
+        s.executeGuardedUpdate(ctx, rt, dsId, ctx.pathParam("table"), ctx.pathParam("pk"), override);
     }
 
-    private void handleDeletePerFormRow(RoutingContext ctx) {
+    private void handleDeletePerFormRow(RoutingContext ctx, DatasheetRuntime rt) {
         String dsId = FormSchemas.FORM_PREFIX + FormDefinition.normalizeId(ctx.pathParam("id"));
-        s.executeGuardedDelete(ctx, dsId, ctx.pathParam("table"), ctx.pathParam("pk"));
+        s.executeGuardedDelete(ctx, rt, dsId, ctx.pathParam("table"), ctx.pathParam("pk"));
     }
 
-    private void handleFormDatasourceSchema(RoutingContext ctx, String dsId, String table) {
-        if (s.formService == null) {
+    private void handleFormDatasourceSchema(RoutingContext ctx, DatasheetRuntime rt, String dsId, String table) {
+        if (rt.getFormService() == null) {
             JsonSupport.sendError(ctx, 503, "FormService unavailable");
             return;
         }
         try {
             s.iamService.requireControlPlanePermission(dsId, table, "read");
-            TableMetadata meta = s.enrichSchema(s.formService.inspectTable(dsId, table));
+            TableMetadata meta = s.enrichSchema(rt, rt.getFormService().inspectTable(dsId, table));
             JsonSupport.sendJson(ctx, 200, meta);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
@@ -607,15 +608,15 @@ public class FormRoutes implements RouteModule {
         }
     }
 
-    private void handleListFormDatasourceRows(RoutingContext ctx, String dsId, String table) {
-        if (s.formService == null) {
+    private void handleListFormDatasourceRows(RoutingContext ctx, DatasheetRuntime rt, String dsId, String table) {
+        if (rt.getFormService() == null) {
             JsonSupport.sendError(ctx, 503, "FormService unavailable");
             return;
         }
         RouterSupport.RowPageQuery q = RouterSupport.RowPageQuery.from(ctx);
         try {
             s.iamService.requireControlPlanePermission(dsId, table, "read");
-            QueryResult result = s.formService.listRows(
+            QueryResult result = rt.getFormService().listRows(
                     dsId, table, RouterSupport.collectQueryParams(ctx), q.limit(), q.offset(),
                     q.cursor(), q.sortBy(), q.sortDir(), q.filter(), q.filterColumn(), q.includeTotal());
             JsonSupport.sendJson(ctx, 200, result);
@@ -626,16 +627,16 @@ public class FormRoutes implements RouteModule {
         }
     }
 
-    private void handleListFormCodeBehindPlugins(RoutingContext ctx) {
-        if (s.formCodeBehindService == null) {
+    private void handleListFormCodeBehindPlugins(RoutingContext ctx, DatasheetRuntime rt) {
+        if (rt.getFormCodeBehindService() == null) {
             JsonSupport.sendError(ctx, 503, "FormCodeBehindService unavailable");
             return;
         }
-        JsonSupport.sendJson(ctx, 200, Map.of("plugins", s.formCodeBehindService.listAvailableFormPlugins()));
+        JsonSupport.sendJson(ctx, 200, Map.of("plugins", rt.getFormCodeBehindService().listAvailableFormPlugins()));
     }
 
-    private void handleSuggestFormViewWriteTargets(RoutingContext ctx) {
-        if (s.formViewWriteService == null) {
+    private void handleSuggestFormViewWriteTargets(RoutingContext ctx, DatasheetRuntime rt) {
+        if (rt.getFormViewWriteService() == null) {
             JsonSupport.sendError(ctx, 503, "FormViewWriteService unavailable");
             return;
         }
@@ -649,34 +650,34 @@ public class FormRoutes implements RouteModule {
         }
         try {
             s.iamService.requireTablePermission(DerivedDatasourceConfig.DATASOURCE_ID, viewId, "read");
-            JsonSupport.sendJson(ctx, 200, s.formViewWriteService.suggestWriteTargetsForView(viewId));
+            JsonSupport.sendJson(ctx, 200, rt.getFormViewWriteService().suggestWriteTargetsForView(viewId));
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
             int code = e.getMessage() != null && e.getMessage().startsWith("Unknown view") ? 404 : 400;
-            s.sendMissingOrRenamedError(ctx, "VIEW", viewId, code, e.getMessage());
+            s.sendMissingOrRenamedError(ctx, rt, "VIEW", viewId, code, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, e.getMessage());
         }
     }
 
-    private void handleGetFormResolvedSchema(RoutingContext ctx) {
-        if (s.formViewWriteService == null) {
+    private void handleGetFormResolvedSchema(RoutingContext ctx, DatasheetRuntime rt) {
+        if (rt.getFormViewWriteService() == null) {
             JsonSupport.sendError(ctx, 503, "FormViewWriteService unavailable");
             return;
         }
         String id = ctx.pathParam("id");
         try {
-            FormDefinition form = s.formService.getForm(id);
+            FormDefinition form = rt.getFormService().getForm(id);
             if (form.datasourceId() != null && form.tableName() != null) {
                 s.iamService.requireTablePermission(form.datasourceId(), form.tableName(), "read");
             }
-            TableMetadata schema = s.formViewWriteService.resolveEffectiveFormSchema(id, RouterSupport.extractViewParamValues(ctx));
+            TableMetadata schema = rt.getFormViewWriteService().resolveEffectiveFormSchema(id, RouterSupport.extractViewParamValues(ctx));
             if (schema == null) {
                 JsonSupport.sendJsonWithEtag(ctx, 200, Map.of("unbound", true, "columns", List.of(), "lookups", List.of()), "no-cache");
                 return;
             }
-            JsonSupport.sendJsonWithEtag(ctx, 200, s.enrichSchema(schema), "no-cache");
+            JsonSupport.sendJsonWithEtag(ctx, 200, s.enrichSchema(rt, schema), "no-cache");
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (MissingViewParametersException e) {
@@ -689,8 +690,8 @@ public class FormRoutes implements RouteModule {
         }
     }
 
-    private void handleDispatchFormEvent(RoutingContext ctx) {
-        if (s.formCodeBehindService == null) {
+    private void handleDispatchFormEvent(RoutingContext ctx, DatasheetRuntime rt) {
+        if (rt.getFormCodeBehindService() == null) {
             JsonSupport.sendError(ctx, 503, "FormCodeBehindService unavailable");
             return;
         }
@@ -706,8 +707,8 @@ public class FormRoutes implements RouteModule {
                     FormEventRequest.EventType.PARAMS_CHANGED,
                     FormEventRequest.EventType.DESCRIBE).contains(req.getEventType());
             s.iamService.requireResourcePermission(IamResourceType.FORM, id, isReadOnlyEvt ? IamAction.READ : IamAction.WRITE);
-            if (s.config.standaloneAppId() != null && s.applicationCatalog != null
-                    && s.applicationCatalog.find(s.config.standaloneAppId())
+            if (s.config.standaloneAppId() != null && rt.getApplicationCatalog() != null
+                    && rt.getApplicationCatalog().find(s.config.standaloneAppId())
                             .map(ApplicationDefinition::readOnly)
                             .orElse(false)) {
                 if (!java.util.EnumSet.of(
@@ -723,7 +724,7 @@ public class FormRoutes implements RouteModule {
                     return;
                 }
             }
-            FormEventResponse resp = s.formCodeBehindService.dispatchEvent(id, req);
+            FormEventResponse resp = rt.getFormCodeBehindService().dispatchEvent(id, req);
             JsonSupport.sendJson(ctx, resp.isSuccess() ? 200 : resp.getStatusCode(), resp);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
@@ -735,15 +736,15 @@ public class FormRoutes implements RouteModule {
         }
     }
 
-    private void handleDescribeFormCodeBehind(RoutingContext ctx) {
-        if (s.formCodeBehindService == null) {
+    private void handleDescribeFormCodeBehind(RoutingContext ctx, DatasheetRuntime rt) {
+        if (rt.getFormCodeBehindService() == null) {
             JsonSupport.sendError(ctx, 503, "FormCodeBehindService unavailable");
             return;
         }
         String id = ctx.pathParam("id");
         try {
             s.iamService.requireResourcePermission(IamResourceType.FORM, id, IamAction.READ);
-            FormDefinition form = s.formService.getForm(id);
+            FormDefinition form = rt.getFormService().getForm(id);
             JsonNode body = JsonSupport.readBodyTree(ctx);
             var cb = form.codeBehind();
             String pluginName = RouterSupport.firstText(body, "pluginName");
@@ -754,7 +755,7 @@ public class FormRoutes implements RouteModule {
             if (gitRepo == null && cb != null) gitRepo = cb.gitRepo();
             String gitCommit = RouterSupport.firstText(body, "gitCommitHash");
             if (gitCommit == null && cb != null) gitCommit = cb.gitCommitHash();
-            FormEventResponse resp = s.formCodeBehindService.describePlugin(pluginName, runtime, gitRepo, gitCommit);
+            FormEventResponse resp = rt.getFormCodeBehindService().describePlugin(pluginName, runtime, gitRepo, gitCommit);
             JsonSupport.sendJson(ctx, resp.isSuccess() ? 200 : resp.getStatusCode(), resp);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
@@ -766,15 +767,15 @@ public class FormRoutes implements RouteModule {
         }
     }
 
-    private void handleScaffoldFormCodeBehind(RoutingContext ctx) {
-        if (s.formCodeBehindService == null) {
+    private void handleScaffoldFormCodeBehind(RoutingContext ctx, DatasheetRuntime rt) {
+        if (rt.getFormCodeBehindService() == null) {
             JsonSupport.sendError(ctx, 503, "FormCodeBehindService unavailable");
             return;
         }
         String id = ctx.pathParam("id");
         try {
             s.iamService.requireResourcePermission(IamResourceType.FORM, id, IamAction.ALTER);
-            FormDefinition form = s.formService.getForm(id);
+            FormDefinition form = rt.getFormService().getForm(id);
             JsonNode body = JsonSupport.readBodyTree(ctx);
             String language = RouterSupport.textOrNull(body, "language");
             String pluginName = RouterSupport.textOrNull(body, "pluginName");
@@ -782,7 +783,7 @@ public class FormRoutes implements RouteModule {
             String filePath = RouterSupport.textOrNull(body, "filePath");
             boolean commitToGit = body.path("commitToGit").asBoolean(false);
             boolean buildArtifact = body.path("buildArtifact").asBoolean(false);
-            Map<String, Object> result = s.formCodeBehindService.scaffoldCodeBehind(
+            Map<String, Object> result = rt.getFormCodeBehindService().scaffoldCodeBehind(
                     form, language, pluginName, gitRepo, filePath, commitToGit, buildArtifact);
             JsonSupport.sendJson(ctx, 200, result);
         } catch (SecurityException e) {
@@ -795,8 +796,8 @@ public class FormRoutes implements RouteModule {
         }
     }
 
-    private void handleSaveFormRecord(RoutingContext ctx) {
-        if (s.formViewWriteService == null) {
+    private void handleSaveFormRecord(RoutingContext ctx, DatasheetRuntime rt) {
+        if (rt.getFormViewWriteService() == null) {
             JsonSupport.sendError(ctx, 503, "FormViewWriteService unavailable");
             return;
         }
@@ -829,13 +830,13 @@ public class FormRoutes implements RouteModule {
                     ? JsonSupport.MAPPER.convertValue(body.get("expectedValues"), new TypeReference<>() {})
                     : Map.of();
             boolean optimisticLock = body.path("optimisticLock").asBoolean(false);
-            Map<String, Object> result = s.formViewWriteService.saveRecord(
+            Map<String, Object> result = rt.getFormViewWriteService().saveRecord(
                     id, isNew, values, originalValues, pk, viewParams, subforms, txId,
                     ifMatch, expectedValues, optimisticLock);
             int status = result.get("httpStatus") instanceof Number n ? n.intValue() : 200;
-            if (status == 200 && s.formService.findForm(id)
+            if (status == 200 && rt.getFormService().findForm(id)
                     .map(f -> DerivedDatasourceConfig.DATASOURCE_ID.equalsIgnoreCase(f.datasourceId())).orElse(false)) {
-                s.datasheetManager.persistActive();
+                rt.persist();
             }
             if (result.get("etag") instanceof String etag && !etag.isBlank()) {
                 ctx.response().putHeader("ETag", etag);
@@ -858,8 +859,8 @@ public class FormRoutes implements RouteModule {
         }
     }
 
-    private void handleDeleteFormRecord(RoutingContext ctx) {
-        if (s.formViewWriteService == null) {
+    private void handleDeleteFormRecord(RoutingContext ctx, DatasheetRuntime rt) {
+        if (rt.getFormViewWriteService() == null) {
             JsonSupport.sendError(ctx, 503, "FormViewWriteService unavailable");
             return;
         }
@@ -891,13 +892,13 @@ public class FormRoutes implements RouteModule {
                     ? JsonSupport.MAPPER.convertValue(body.get("expectedValues"), new TypeReference<>() {})
                     : Map.of();
             boolean optimisticLock = body.path("optimisticLock").asBoolean(false);
-            Map<String, Object> result = s.formViewWriteService.deleteRecord(
+            Map<String, Object> result = rt.getFormViewWriteService().deleteRecord(
                     id, values, originalValues, pk, viewParams, subforms, txId,
                     ifMatch, expectedValues, optimisticLock);
             int status = result.get("httpStatus") instanceof Number n ? n.intValue() : 200;
-            if (status == 200 && s.formService.findForm(id)
+            if (status == 200 && rt.getFormService().findForm(id)
                     .map(f -> DerivedDatasourceConfig.DATASOURCE_ID.equalsIgnoreCase(f.datasourceId())).orElse(false)) {
-                s.datasheetManager.persistActive();
+                rt.persist();
             }
             JsonSupport.sendJson(ctx, status, result);
         } catch (PreconditionFailedException pfe) {

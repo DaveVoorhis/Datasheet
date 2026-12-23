@@ -8,7 +8,7 @@ import {
     migrateDatasourceViewStateKeys,
     showBanner
 } from "./utils.js";
-import { apiJson, fetchTablesForDatasource } from "./api.js";
+import { apiJson, fetchTablesForDatasource, getCurrentDatasheetId } from "./api.js";
 import { collectAllDatasources } from "../shared/datasource-meta.js";
 import { openDsTable, reloadActiveViewRows } from "./views-loader.js";
 import { clearWorkspaceGrid, loadCellInfo } from "./sidebar.js";
@@ -63,7 +63,7 @@ export function updateExposeUriPreview() {
     const name = els.exposeResourceName.value.trim()
         || defaultResourceNameForDatasource(els.exposeDatasourceSelect.value)
         || "resource";
-    const canonicalUri = `ds://${cellId}/resources/${name}`;
+    const canonicalUri = `ds://${cellId}/datasheets/${encodeURIComponent(getCurrentDatasheetId())}/resources/${name}`;
     els.exposeUriPreview.textContent = canonicalUri;
 
     if (els.exposeScopedHint) {

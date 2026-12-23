@@ -193,7 +193,7 @@ public class DatasheetBackupRoutes implements RouteModule {
         try {
             BackupOptions opts = parseBackupOptions(ctx);
             boolean timestamp = !"false".equalsIgnoreCase(ctx.queryParams().get("timestamp"));
-            String resolvedId = "active".equalsIgnoreCase(id) ? s.datasheetManager.getActiveId() : id;
+            String resolvedId = "active".equalsIgnoreCase(id) ? s.datasheetManager.getDefaultDatasheetId() : id;
             String fileName = DatasheetBackupService.buildBackupFileName(resolvedId, timestamp);
             tempZip = Files.createTempFile("ds-backup-dl-", DatasheetBackupService.BACKUP_EXTENSION);
 
@@ -395,7 +395,7 @@ public class DatasheetBackupRoutes implements RouteModule {
             if (remoteUrl == null || remoteUrl.isBlank()) {
                 String peerCellId = RouterSupport.firstText(body, "peerCellId", "cellId");
                 if (peerCellId != null && !peerCellId.isBlank()) {
-                    remoteUrl = s.cellRegistry.resolveBaseUrl(peerCellId.trim())
+                    remoteUrl = s.datasheetManager.resolvePeerBaseUrl(peerCellId.trim(), null)
                             .orElseThrow(() -> new IllegalArgumentException("Unknown peer Cell: " + peerCellId));
                 }
             }

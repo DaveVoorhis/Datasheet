@@ -112,7 +112,7 @@ class PaginationAndFilteringTest {
             }
 
             // 1. Walk forward across all pages (default PK keyset order, limit=10 -> 10, 10, 7)
-            QueryResult page1 = getQueryResult(http, baseUrl + "/api/v1/datasources/inventory/tables/Metrics/rows?limit=10");
+            QueryResult page1 = getQueryResult(http, baseUrl + "/datasheets/default/api/v1/datasources/inventory/tables/Metrics/rows?limit=10");
             assertEquals(10, page1.rowCount());
             assertNotNull(page1.getPageInfo());
             assertEquals(27L, page1.getPageInfo().totalCount());
@@ -120,13 +120,13 @@ class PaginationAndFilteringTest {
             assertTrue(page1.getPageInfo().hasMore());
             assertNotNull(page1.getPageInfo().nextCursor());
 
-            QueryResult page2 = getQueryResult(http, baseUrl + "/api/v1/datasources/inventory/tables/Metrics/rows?limit=10&cursor="
+            QueryResult page2 = getQueryResult(http, baseUrl + "/datasheets/default/api/v1/datasources/inventory/tables/Metrics/rows?limit=10&cursor="
                     + enc(page1.getPageInfo().nextCursor()));
             assertEquals(10, page2.rowCount());
             assertTrue(page2.getPageInfo().hasPrev());
             assertTrue(page2.getPageInfo().hasMore());
 
-            QueryResult page3 = getQueryResult(http, baseUrl + "/api/v1/datasources/inventory/tables/Metrics/rows?limit=10&cursor="
+            QueryResult page3 = getQueryResult(http, baseUrl + "/datasheets/default/api/v1/datasources/inventory/tables/Metrics/rows?limit=10&cursor="
                     + enc(page2.getPageInfo().nextCursor()));
             assertEquals(7, page3.rowCount());
             assertTrue(page3.getPageInfo().hasPrev());
@@ -146,13 +146,13 @@ class PaginationAndFilteringTest {
             assertEquals(List.of(21, 22, 23, 24, 25, 26, 27), p3Ids);
 
             // 2. Walk backward from page 3 -> page 2 -> page 1 via prevCursor
-            QueryResult backTo2 = getQueryResult(http, baseUrl + "/api/v1/datasources/inventory/tables/Metrics/rows?limit=10&cursor="
+            QueryResult backTo2 = getQueryResult(http, baseUrl + "/datasheets/default/api/v1/datasources/inventory/tables/Metrics/rows?limit=10&cursor="
                     + enc(page3.getPageInfo().prevCursor()));
             assertEquals(p2Ids, extractIds(backTo2));
             assertTrue(backTo2.getPageInfo().hasPrev());
             assertTrue(backTo2.getPageInfo().hasMore());
 
-            QueryResult backTo1 = getQueryResult(http, baseUrl + "/api/v1/datasources/inventory/tables/Metrics/rows?limit=10&cursor="
+            QueryResult backTo1 = getQueryResult(http, baseUrl + "/datasheets/default/api/v1/datasources/inventory/tables/Metrics/rows?limit=10&cursor="
                     + enc(backTo2.getPageInfo().prevCursor()));
             assertEquals(p1Ids, extractIds(backTo1));
             assertFalse(backTo1.getPageInfo().hasPrev());
@@ -163,7 +163,7 @@ class PaginationAndFilteringTest {
             List<QueryResult> sortedPages = new ArrayList<>();
             String cursor = null;
             while (true) {
-                String url = baseUrl + "/api/v1/datasources/inventory/tables/Metrics/rows?limit=8&sortBy=score&sortDir=DESC"
+                String url = baseUrl + "/datasheets/default/api/v1/datasources/inventory/tables/Metrics/rows?limit=8&sortBy=score&sortDir=DESC"
                         + (cursor != null ? "&cursor=" + enc(cursor) : "");
                 QueryResult qr = getQueryResult(http, url);
                 sortedPages.add(qr);
@@ -194,31 +194,31 @@ class PaginationAndFilteringTest {
             // Walk backward from last sorted page (which holds NULL scores) to previous page
             QueryResult lastSorted = sortedPages.getLast();
             QueryResult prevSorted = getQueryResult(http, baseUrl
-                    + "/api/v1/datasources/inventory/tables/Metrics/rows?limit=8&sortBy=score&sortDir=DESC&cursor="
+                    + "/datasheets/default/api/v1/datasources/inventory/tables/Metrics/rows?limit=8&sortBy=score&sortDir=DESC&cursor="
                     + enc(lastSorted.getPageInfo().prevCursor()));
             assertEquals(extractIds(sortedPages.get(sortedPages.size() - 2)), extractIds(prevSorted));
 
             // 4. Server-side filter + filterColumn + includeTotal=false
             QueryResult alphaFiltered = getQueryResult(http, baseUrl
-                    + "/api/v1/datasources/inventory/tables/Metrics/rows?limit=5&filter=Alpha&filterColumn=category");
+                    + "/datasheets/default/api/v1/datasources/inventory/tables/Metrics/rows?limit=5&filter=Alpha&filterColumn=category");
             assertEquals(5, alphaFiltered.rowCount());
             assertEquals(9L, alphaFiltered.getPageInfo().totalCount());
             assertTrue(alphaFiltered.getPageInfo().hasMore());
             assertTrue(alphaFiltered.getRows().stream().allMatch(r -> "Alpha".equals(r.get("category"))));
 
             QueryResult noTotal = getQueryResult(http, baseUrl
-                    + "/api/v1/datasources/inventory/tables/Metrics/rows?limit=5&includeTotal=false");
+                    + "/datasheets/default/api/v1/datasources/inventory/tables/Metrics/rows?limit=5&includeTotal=false");
             assertEquals(5, noTotal.rowCount());
             assertNull(noTotal.getPageInfo().totalCount());
 
             // 5. Keyless SQL VIEW falls back cleanly to offset cursor pagination
-            QueryResult viewPage1 = getQueryResult(http, baseUrl + "/api/v1/datasources/inventory/tables/MetricsView/rows?limit=12");
+            QueryResult viewPage1 = getQueryResult(http, baseUrl + "/datasheets/default/api/v1/datasources/inventory/tables/MetricsView/rows?limit=12");
             assertEquals(12, viewPage1.rowCount());
             assertTrue(viewPage1.getPageInfo().hasMore());
             assertFalse(viewPage1.getPageInfo().hasPrev());
             assertEquals(PageCursor.MODE_OFFSET, PageCursor.decode(viewPage1.getPageInfo().nextCursor()).mode());
 
-            QueryResult viewPage2 = getQueryResult(http, baseUrl + "/api/v1/datasources/inventory/tables/MetricsView/rows?limit=12&cursor="
+            QueryResult viewPage2 = getQueryResult(http, baseUrl + "/datasheets/default/api/v1/datasources/inventory/tables/MetricsView/rows?limit=12&cursor="
                     + enc(viewPage1.getPageInfo().nextCursor()));
             assertEquals(12, viewPage2.rowCount());
             assertTrue(viewPage2.getPageInfo().hasPrev());
@@ -313,7 +313,7 @@ class PaginationAndFilteringTest {
                     }
                     """.formatted(upstreamBase);
             HttpResponse<String> mountRes = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/rest"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/rest"))
                             .header("Content-Type", "application/json")
                             .POST(HttpRequest.BodyPublishers.ofString(mountPayload))
                             .build(),
@@ -322,7 +322,7 @@ class PaginationAndFilteringTest {
 
             // 1. In-memory offset cursor pagination + numeric sort DESC + filter on /items
             QueryResult itemsP1 = getQueryResult(http, baseUrl
-                    + "/api/v1/rest/mock-api/resources/Items/rows?limit=4&sortBy=amount&sortDir=DESC&filter=Even&filterColumn=group");
+                    + "/datasheets/default/api/v1/rest/mock-api/resources/Items/rows?limit=4&sortBy=amount&sortDir=DESC&filter=Even&filterColumn=group");
             assertEquals(4, itemsP1.rowCount());
             assertEquals(6L, itemsP1.getPageInfo().totalCount());
             assertTrue(itemsP1.getPageInfo().hasMore());
@@ -330,7 +330,7 @@ class PaginationAndFilteringTest {
             assertEquals(List.of(12, 10, 8, 6), extractIds(itemsP1));
 
             QueryResult itemsP2 = getQueryResult(http, baseUrl
-                    + "/api/v1/rest/mock-api/resources/Items/rows?limit=4&sortBy=amount&sortDir=DESC&filter=Even&filterColumn=group&cursor="
+                    + "/datasheets/default/api/v1/rest/mock-api/resources/Items/rows?limit=4&sortBy=amount&sortDir=DESC&filter=Even&filterColumn=group&cursor="
                     + enc(itemsP1.getPageInfo().nextCursor()));
             assertEquals(2, itemsP2.rowCount());
             assertFalse(itemsP2.getPageInfo().hasMore());
@@ -338,19 +338,19 @@ class PaginationAndFilteringTest {
             assertEquals(List.of(4, 2), extractIds(itemsP2));
 
             // 2. Upstream OpenAI-style remote cursor forwarding (after + has_more + last_id)
-            QueryResult modelsP1 = getQueryResult(http, baseUrl + "/api/v1/rest/mock-api/resources/Models/rows?limit=2");
+            QueryResult modelsP1 = getQueryResult(http, baseUrl + "/datasheets/default/api/v1/rest/mock-api/resources/Models/rows?limit=2");
             assertEquals(2, modelsP1.rowCount());
             assertTrue(modelsP1.getPageInfo().hasMore());
             assertEquals(PageCursor.MODE_REMOTE, PageCursor.decode(modelsP1.getPageInfo().nextCursor()).mode());
             assertEquals(List.of("m-01", "m-02"), modelsP1.getRows().stream().map(r -> String.valueOf(r.get("id"))).toList());
 
-            QueryResult modelsP2 = getQueryResult(http, baseUrl + "/api/v1/rest/mock-api/resources/Models/rows?limit=2&cursor="
+            QueryResult modelsP2 = getQueryResult(http, baseUrl + "/datasheets/default/api/v1/rest/mock-api/resources/Models/rows?limit=2&cursor="
                     + enc(modelsP1.getPageInfo().nextCursor()));
             assertEquals(2, modelsP2.rowCount());
             assertTrue(modelsP2.getPageInfo().hasMore());
             assertEquals(List.of("m-03", "m-04"), modelsP2.getRows().stream().map(r -> String.valueOf(r.get("id"))).toList());
 
-            QueryResult modelsP3 = getQueryResult(http, baseUrl + "/api/v1/rest/mock-api/resources/Models/rows?limit=2&cursor="
+            QueryResult modelsP3 = getQueryResult(http, baseUrl + "/datasheets/default/api/v1/rest/mock-api/resources/Models/rows?limit=2&cursor="
                     + enc(modelsP2.getPageInfo().nextCursor()));
             assertEquals(1, modelsP3.rowCount());
             assertFalse(modelsP3.getPageInfo().hasMore());

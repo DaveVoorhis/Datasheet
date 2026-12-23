@@ -5,6 +5,7 @@ import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.reldb.datasheet.config.CellConfig;
 import org.reldb.datasheet.endpoint.EndpointDefinition;
+import org.reldb.datasheet.store.DatasheetContext;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -493,6 +494,55 @@ public class IamService implements AutoCloseable {
             return true;
         }
         return ruleDecision == Decision.ALLOW;
+    }
+
+    public boolean hasAnyDatasheetReadAccess(IamPrincipal principal, String datasheetId) {
+        if (!authEnabled) {
+            return true;
+        }
+        if (principal == null || !principal.authenticated()) {
+            return false;
+        }
+        if (isUserInactiveIfTracked(principal)) {
+            return false;
+        }
+        String dsId = (datasheetId == null || datasheetId.isBlank()) ? safeActiveDatasheetId() : datasheetId.trim();
+        return DatasheetContext.withDatasheetId(dsId, () -> {
+            Decision explicitDs = evaluatePermissions(principal, IamResourceType.DATASHEET, dsId, "read");
+            if (explicitDs == Decision.DENY) {
+                return false;
+            }
+            if (principal.admin()) {
+                return true;
+            }
+            if (explicitDs == Decision.ALLOW) {
+                return true;
+            }
+            if (matchesClaimPermission(principal, "datasheet", dsId, "read")) {
+                return true;
+            }
+            PolicySnapshot snap = currentSnapshot();
+            long now = System.currentTimeMillis();
+            for (IamPermission perm : snap.permissions()) {
+                if (perm.isExpired(now) || perm.effect() != IamPermission.Effect.ALLOW) {
+                    continue;
+                }
+                if (!"*".equals(perm.datasheetId()) && !perm.datasheetId().equalsIgnoreCase(dsId)) {
+                    continue;
+                }
+                if (matchesPrincipal(principal, perm, snap)) {
+                    return true;
+                }
+            }
+            return !principal.permissions().isEmpty() || !principal.scopes().isEmpty();
+        });
+    }
+
+    public <T> T evaluateForDatasheet(String datasheetId, java.util.function.Supplier<T> supplier) {
+        if (datasheetId == null || datasheetId.isBlank()) {
+            return supplier.get();
+        }
+        return DatasheetContext.withDatasheetId(datasheetId, supplier);
     }
 
     public boolean hasResourcePermission(
@@ -1089,6 +1139,10 @@ public class IamService implements AutoCloseable {
     }
 
     private String safeActiveDatasheetId() {
+        String scoped = DatasheetContext.currentId();
+        if (scoped != null && !scoped.isBlank()) {
+            return scoped;
+        }
         Supplier<String> sup = activeDatasheetIdSupplier;
         if (sup == null) {
             return "default";

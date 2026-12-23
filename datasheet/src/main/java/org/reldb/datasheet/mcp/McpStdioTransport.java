@@ -9,6 +9,7 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Newline-delimited JSON-RPC 2.0 stdio transport for local MCP clients
@@ -23,10 +24,11 @@ public class McpStdioTransport {
     private final McpServerService mcpService;
     private final InputStream in;
     private final PrintStream out;
+    private final AtomicReference<String> selectedDatasheetId = new AtomicReference<>();
 
     public void run() throws IOException {
         log.info("Datasheet MCP stdio transport ready");
-        // Do not close System.in (or caller-owned InputStream) when stdio transport exits.
+        McpServerContext.SessionState sessionState = new McpServerContext.SessionState(selectedDatasheetId, false);
         BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
         while (true) {
             BoundedLine next = readLineBounded(reader);
@@ -41,7 +43,7 @@ public class McpStdioTransport {
             if (trimmed.isEmpty()) {
                 continue;
             }
-            McpServerService.DispatchResult result = mcpService.handleJsonRpc(trimmed);
+            McpServerService.DispatchResult result = mcpService.handleJsonRpc(trimmed, sessionState);
             if (!result.notificationOnly() && result.responseJson() != null) {
                 if (!writeLine(result.responseJson())) {
                     log.warn("MCP stdio output stream reported write error; stopping transport");

@@ -2,7 +2,7 @@ import { actions as appActions } from "./actions.js";
 import { els } from "./dom.js";
 import { state } from "./state.js";
 import { clearBanner, copyText, findExposedForDatasource, formatApiErrorMessage, showBanner } from "./utils.js";
-import { apiJson } from "./api.js";
+import { apiJson, getCurrentDatasheetId } from "./api.js";
 import { saveCurrentViewState } from "./view-state.js";
 import {
     openAppDatasourceTable,
@@ -26,7 +26,7 @@ import {
 import { clearWorkspaceGrid, loadCellInfo } from "./sidebar.js";
 import { openLinkDsModal, updatePeerUrlHint } from "./ds-sharing.js";
 import { openSqlSessionPanel, sqlSessionState } from "./sql-sessions.js";
-import { activateDatasheet } from "./datasheet-workspace.js";
+import { openDatasheet } from "./datasheet-workspace.js";
 
 export function decodeUriSegmentSafe(seg) {
     try {
@@ -78,12 +78,14 @@ export function parseDsUriString(raw) {
 export function getCurrentResourceUri() {
     if (!state.cellInfo) return "";
     const cellId = state.cellInfo.cellId;
+    const dsId = getCurrentDatasheetId();
+    const encDs = encodeURIComponent(dsId);
+    const dsPrefix = `ds://${cellId}/datasheets/${encDs}`;
     if (els.sqlSessionPanel && !els.sqlSessionPanel.classList.contains("hidden") && sqlSessionState.datasourceId) {
-        return `ds://${cellId}/${sqlSessionState.datasourceId}/sql`;
+        return `${dsPrefix}/${sqlSessionState.datasourceId}/sql`;
     }
     if (!state.activeView) {
-        const activeDsId = state.cellInfo.activeDatasheet?.id || "default";
-        return state.cellInfo.activeDatasheet?.uri || `ds://${cellId}/datasheets/${activeDsId}`;
+        return state.cellInfo.datasheet?.uri || dsPrefix;
     }
 
     const { kind, id, table, meta, displayUri } = state.activeView;
@@ -91,36 +93,36 @@ export function getCurrentResourceUri() {
 
     if (kind === "sql") {
         const exposed = findExposedForDatasource(id, table).find(r => r.enabled);
-        return exposed ? `${exposed.resourceUri}/${table}` : `ds://${cellId}/${id}/${table}`;
+        return exposed ? `${exposed.resourceUri}/${table}` : `${dsPrefix}/${id}/${table}`;
     }
     if (kind === "erd") {
-        return `ds://${cellId}/${id}/erd`;
+        return `${dsPrefix}/${id}/erd`;
     }
     if (kind === "derived") {
         const exposed = findExposedForDatasource("views", id).find(r => r.enabled);
-        return exposed ? `${exposed.resourceUri}/${id}` : `ds://${cellId}/views/${id}`;
+        return exposed ? `${exposed.resourceUri}/${id}` : `${dsPrefix}/views/${id}`;
     }
     if (kind === "update") {
-        return `ds://${cellId}/updates/${id}`;
+        return `${dsPrefix}/updates/${id}`;
     }
     if (kind === "rest") {
         const exposed = findExposedForDatasource(`rest:${id}`, meta?.name).find(r => r.enabled);
-        return exposed ? `${exposed.resourceUri}/${meta.name}` : `ds://${cellId}/rest:${id}/${meta?.name || table}`;
+        return exposed ? `${exposed.resourceUri}/${meta.name}` : `${dsPrefix}/rest:${id}/${meta?.name || table}`;
     }
     if (kind === "rest-ops") {
-        return `ds://${cellId}/rest:${id}/Operations`;
+        return `${dsPrefix}/rest:${id}/Operations`;
     }
     if (kind === "endpoints") {
         const exposed = findExposedForDatasource("cell:system", "Endpoints").find(r => r.enabled);
-        return exposed ? `${exposed.resourceUri}/Endpoints` : `ds://${cellId}/cell:system/Endpoints`;
+        return exposed ? `${exposed.resourceUri}/Endpoints` : `${dsPrefix}/cell:system/Endpoints`;
     }
     if (kind === "system") {
         const exposed = findExposedForDatasource("cell:system", table).find(r => r.enabled);
-        return exposed ? `${exposed.resourceUri}/${table}` : `ds://${cellId}/cell:system/${table}`;
+        return exposed ? `${exposed.resourceUri}/${table}` : `${dsPrefix}/cell:system/${table}`;
     }
     if (kind === "git") {
         const exposed = findExposedForDatasource(`git:${id}`, table).find(r => r.enabled);
-        return exposed ? `${exposed.resourceUri}/${table}` : `ds://${cellId}/git:${id}/${table}`;
+        return exposed ? `${exposed.resourceUri}/${table}` : `${dsPrefix}/git:${id}/${table}`;
     }
     if (kind === "ds") {
         if (meta?.resourceUri) {
@@ -128,49 +130,51 @@ export function getCurrentResourceUri() {
             const parsed = parseDsUriString(baseUri);
             if (parsed && table) {
                 const lastSeg = parsed.segments[parsed.segments.length - 1] || "";
-                const isResRoot = parsed.segments.length === 2 && parsed.segments[0].toLowerCase() === "resources";
-                const isDsRoot = parsed.segments.length === 1;
+                const isResRoot = (parsed.segments.length === 2 && parsed.segments[0].toLowerCase() === "resources")
+                    || (parsed.segments.length === 4 && parsed.segments[0].toLowerCase() === "datasheets" && parsed.segments[2].toLowerCase() === "resources");
+                const isDsRoot = parsed.segments.length === 1
+                    || (parsed.segments.length === 3 && parsed.segments[0].toLowerCase() === "datasheets");
                 if ((isResRoot || isDsRoot) && lastSeg.toLowerCase() !== String(table).toLowerCase()) {
                     return `${baseUri}/${table}`;
                 }
             }
             return baseUri;
         }
-        return `ds://${cellId}/ds:${id}/${table}`;
+        return `${dsPrefix}/ds:${id}/${table}`;
     }
     if (kind === "prog") {
         const exposed = findExposedForDatasource(`prog:${id}`, table).find(r => r.enabled);
-        return exposed ? `${exposed.resourceUri}/${table}` : `ds://${cellId}/prog:${id}/${table}`;
+        return exposed ? `${exposed.resourceUri}/${table}` : `${dsPrefix}/prog:${id}/${table}`;
     }
     if (kind === "file") {
         const exposed = findExposedForDatasource(`file:${id}`, table).find(r => r.enabled);
-        return exposed ? `${exposed.resourceUri}/${table}` : `ds://${cellId}/file:${id}/${table}`;
+        return exposed ? `${exposed.resourceUri}/${table}` : `${dsPrefix}/file:${id}/${table}`;
     }
     if (kind === "form") {
-        return `ds://${cellId}/forms/${id}`;
+        return `${dsPrefix}/forms/${id}`;
     }
     if (kind === "form-ds") {
-        return `ds://${cellId}/${id}/${table}`;
+        return `${dsPrefix}/${id}/${table}`;
     }
     if (kind === "app") {
-        return `ds://${cellId}/apps/${id}`;
+        return `${dsPrefix}/apps/${id}`;
     }
     if (kind === "app-ds") {
-        return `ds://${cellId}/${id}/${table}`;
+        return `${dsPrefix}/${id}/${table}`;
     }
     if (kind === "report") {
-        return `ds://${cellId}/reports/${id}`;
+        return `${dsPrefix}/reports/${id}`;
     }
     if (kind === "report-ds") {
-        return `ds://${cellId}/${id}/${table}`;
+        return `${dsPrefix}/${id}/${table}`;
     }
     if (kind === "exposed") {
-        return meta?.resourceUri || `ds://${cellId}/resources/${id}`;
+        return meta?.resourceUri || `${dsPrefix}/resources/${id}`;
     }
     if (kind === "hook") {
-        return `ds://${cellId}/logic/${id}`;
+        return `${dsPrefix}/logic/${id}`;
     }
-    return `ds://${cellId}/datasheets/${state.cellInfo.activeDatasheet?.id || "default"}`;
+    return dsPrefix;
 }
 
 export function setLocationInvalid(invalid) {
@@ -201,7 +205,7 @@ export function syncLocationBar(options = {}) {
         }
         els.dsLocationInput.title = uri;
 
-        const activeDsId = state.cellInfo?.activeDatasheet?.id || "default";
+        const activeDsId = getCurrentDatasheetId();
         const isHome = !state.activeView && !(els.sqlSessionPanel && !els.sqlSessionPanel.classList.contains("hidden"));
         if (recordHistory && !state.isApplyingHistoryNav) {
             const currentEntry = state.navHistoryIndex >= 0 ? state.navHistory[state.navHistoryIndex] : null;
@@ -222,6 +226,8 @@ export function syncLocationBar(options = {}) {
 export function renderLocationDatalist(info) {
     if (!els.dsLocationDatalist || !info || !info.cellId) return;
     const cellId = info.cellId;
+    const dsId = getCurrentDatasheetId();
+    const dsPrefix = `ds://${cellId}/datasheets/${encodeURIComponent(dsId)}`;
     const seen = new Set();
     const frag = document.createDocumentFragment();
     const addOption = (uri, label = "") => {
@@ -234,88 +240,96 @@ export function renderLocationDatalist(info) {
     };
 
     for (const d of info.datasheets || []) {
-        const uri = d.uri || `ds://${cellId}/datasheets/${d.id}`;
-        addOption(uri, `Datasheet: ${d.name || d.id}${d.active ? " (Active)" : ""}`);
+        const uri = d.uri || `ds://${cellId}/datasheets/${encodeURIComponent(d.id)}`;
+        const flags = [];
+        if (d.id === dsId) flags.push("Viewing");
+        if (d.loaded) flags.push("Loaded");
+        if (d.isDefault) flags.push("Default");
+        addOption(uri, `Datasheet: ${d.name || d.id}${flags.length ? ` (${flags.join(", ")})` : ""}`);
     }
     for (const ds of info.datasources || []) {
-        addOption(`ds://${cellId}/${ds.id}/sql`, `SQL Session: ${ds.id}`);
-        addOption(`ds://${cellId}/${ds.id}/erd`, `ERD Diagram: ${ds.id}`);
+        addOption(`${dsPrefix}/${ds.id}/sql`, `SQL Session: ${ds.id}`);
+        addOption(`${dsPrefix}/${ds.id}/erd`, `ERD Diagram: ${ds.id}`);
         for (const table of ds.tables || []) {
-            addOption(`ds://${cellId}/${ds.id}/${table}`, `SQL: ${ds.id} / ${table}`);
+            addOption(`${dsPrefix}/${ds.id}/${table}`, `SQL: ${ds.id} / ${table}`);
         }
     }
     if ((info.derivedDatasources || []).length > 0) {
-        addOption(`ds://${cellId}/views`, "Views");
+        addOption(`${dsPrefix}/views`, "Views");
     }
     for (const d of info.derivedDatasources || []) {
-        addOption(`ds://${cellId}/views/${d.id}`, `View: ${d.id}`);
+        addOption(`${dsPrefix}/views/${d.id}`, `View: ${d.id}`);
     }
     if ((info.updates || []).length > 0) {
-        addOption(`ds://${cellId}/updates`, "Updates");
+        addOption(`${dsPrefix}/updates`, "Updates");
     }
     for (const u of info.updates || []) {
-        addOption(`ds://${cellId}/updates/${u.id}`, `Update (${u.operation || "INSERT"}): ${u.id}`);
+        addOption(`${dsPrefix}/updates/${u.id}`, `Update (${u.operation || "INSERT"}): ${u.id}`);
     }
     if ((info.forms || []).length > 0) {
-        addOption(`ds://${cellId}/forms`, "Forms");
-        addOption(`ds://${cellId}/forms/Forms`, "forms / Forms");
-        addOption(`ds://${cellId}/forms/Form_Columns`, "forms / Form_Columns");
-        addOption(`ds://${cellId}/forms/Form_Rows`, "forms / Form_Rows");
-        addOption(`ds://${cellId}/forms/Form_Cells`, "forms / Form_Cells");
+        addOption(`${dsPrefix}/forms`, "Forms");
+        addOption(`${dsPrefix}/forms/Forms`, "forms / Forms");
+        addOption(`${dsPrefix}/forms/Form_Columns`, "forms / Form_Columns");
+        addOption(`${dsPrefix}/forms/Form_Rows`, "forms / Form_Rows");
+        addOption(`${dsPrefix}/forms/Form_Cells`, "forms / Form_Cells");
     }
     for (const f of info.forms || []) {
-        addOption(`ds://${cellId}/forms/${f.id}`, `Form: ${f.title || f.id}`);
-        addOption(`ds://${cellId}/form:${f.id}/Form`, `form:${f.id} / Form`);
-        addOption(`ds://${cellId}/form:${f.id}/Columns`, `form:${f.id} / Columns`);
-        addOption(`ds://${cellId}/form:${f.id}/Rows`, `form:${f.id} / Rows`);
-        addOption(`ds://${cellId}/form:${f.id}/Cells`, `form:${f.id} / Cells`);
+        addOption(`${dsPrefix}/forms/${f.id}`, `Form: ${f.title || f.id}`);
+        addOption(`${dsPrefix}/form:${f.id}/Form`, `form:${f.id} / Form`);
+        addOption(`${dsPrefix}/form:${f.id}/Columns`, `form:${f.id} / Columns`);
+        addOption(`${dsPrefix}/form:${f.id}/Rows`, `form:${f.id} / Rows`);
+        addOption(`${dsPrefix}/form:${f.id}/Cells`, `form:${f.id} / Cells`);
     }
     if ((info.applications || []).length > 0) {
-        addOption(`ds://${cellId}/applications`, "Applications Catalog");
-        addOption(`ds://${cellId}/applications/Applications`, "applications / Applications");
-        addOption(`ds://${cellId}/applications/Application_Forms`, "applications / Application_Forms");
-        addOption(`ds://${cellId}/applications/Application_Reports`, "applications / Application_Reports");
-        addOption(`ds://${cellId}/applications/Application_Releases`, "applications / Application_Releases");
+        addOption(`${dsPrefix}/applications`, "Applications Catalog");
+        addOption(`${dsPrefix}/applications/Applications`, "applications / Applications");
+        addOption(`${dsPrefix}/applications/Application_Forms`, "applications / Application_Forms");
+        addOption(`${dsPrefix}/applications/Application_Reports`, "applications / Application_Reports");
+        addOption(`${dsPrefix}/applications/Application_Releases`, "applications / Application_Releases");
     }
     for (const a of info.applications || []) {
-        addOption(`ds://${cellId}/apps/${a.id}`, `Application: ${a.name || a.id}`);
-        addOption(`ds://${cellId}/app:${a.id}/Application`, `app:${a.id} / Application`);
-        addOption(`ds://${cellId}/app:${a.id}/Forms`, `app:${a.id} / Forms`);
-        addOption(`ds://${cellId}/app:${a.id}/Reports`, `app:${a.id} / Reports`);
-        addOption(`ds://${cellId}/app:${a.id}/Releases`, `app:${a.id} / Releases`);
+        addOption(`${dsPrefix}/apps/${a.id}`, `Application: ${a.name || a.id}`);
+        addOption(`${dsPrefix}/app:${a.id}/Application`, `app:${a.id} / Application`);
+        addOption(`${dsPrefix}/app:${a.id}/Forms`, `app:${a.id} / Forms`);
+        addOption(`${dsPrefix}/app:${a.id}/Reports`, `app:${a.id} / Reports`);
+        addOption(`${dsPrefix}/app:${a.id}/Releases`, `app:${a.id} / Releases`);
     }
     if ((info.reports || []).length > 0) {
-        addOption(`ds://${cellId}/reports`, "Reports Catalog");
-        addOption(`ds://${cellId}/reports/Reports`, "reports / Reports");
-        addOption(`ds://${cellId}/reports/Report_Columns`, "reports / Report_Columns");
-        addOption(`ds://${cellId}/reports/Report_Breakpoints`, "reports / Report_Breakpoints");
-        addOption(`ds://${cellId}/reports/Report_Sections`, "reports / Report_Sections");
-        addOption(`ds://${cellId}/reports/Report_Charts`, "reports / Report_Charts");
+        addOption(`${dsPrefix}/reports`, "Reports Catalog");
+        addOption(`${dsPrefix}/reports/Reports`, "reports / Reports");
+        addOption(`${dsPrefix}/reports/Report_Columns`, "reports / Report_Columns");
+        addOption(`${dsPrefix}/reports/Report_Breakpoints`, "reports / Report_Breakpoints");
+        addOption(`${dsPrefix}/reports/Report_Sections`, "reports / Report_Sections");
+        addOption(`${dsPrefix}/reports/Report_Charts`, "reports / Report_Charts");
     }
     for (const r of info.reports || []) {
-        addOption(`ds://${cellId}/reports/${r.id}`, `Report: ${r.title || r.id}`);
-        addOption(`ds://${cellId}/report:${r.id}/Report`, `report:${r.id} / Report`);
-        addOption(`ds://${cellId}/report:${r.id}/Columns`, `report:${r.id} / Columns`);
-        addOption(`ds://${cellId}/report:${r.id}/Breakpoints`, `report:${r.id} / Breakpoints`);
-        addOption(`ds://${cellId}/report:${r.id}/Sections`, `report:${r.id} / Sections`);
-        addOption(`ds://${cellId}/report:${r.id}/Charts`, `report:${r.id} / Charts`);
+        addOption(`${dsPrefix}/reports/${r.id}`, `Report: ${r.title || r.id}`);
+        addOption(`${dsPrefix}/report:${r.id}/Report`, `report:${r.id} / Report`);
+        addOption(`${dsPrefix}/report:${r.id}/Columns`, `report:${r.id} / Columns`);
+        addOption(`${dsPrefix}/report:${r.id}/Breakpoints`, `report:${r.id} / Breakpoints`);
+        addOption(`${dsPrefix}/report:${r.id}/Sections`, `report:${r.id} / Sections`);
+        addOption(`${dsPrefix}/report:${r.id}/Charts`, `report:${r.id} / Charts`);
     }
     for (const rs of info.restDatasources || []) {
         for (const res of rs.resources || []) {
-            addOption(`ds://${cellId}/rest:${rs.id}/${res.name}`, `REST: rest:${rs.id} / ${res.name}`);
+            addOption(`${dsPrefix}/rest:${rs.id}/${res.name}`, `REST: rest:${rs.id} / ${res.name}`);
         }
         if ((rs.operations || []).length > 0) {
-            addOption(`ds://${cellId}/rest:${rs.id}/Operations`, `REST Ops: rest:${rs.id} / Operations`);
+            addOption(`${dsPrefix}/rest:${rs.id}/Operations`, `REST Ops: rest:${rs.id} / Operations`);
         }
     }
     for (const ds of info.dsDatasources || []) {
         for (const table of ds.tables || []) {
-            addOption(`ds://${cellId}/ds:${ds.id}/${table}`, `Linked: ds:${ds.id} / ${table}`);
+            addOption(`${dsPrefix}/ds:${ds.id}/${table}`, `Linked: ds:${ds.id} / ${table}`);
             if (ds.resourceUri) {
                 const base = String(ds.resourceUri).split(/[?#]/)[0].replace(/\/+$/, "");
                 const p = parseDsUriString(base);
                 const last = p?.segments?.[p.segments.length - 1] || "";
-                const targetUri = (p && (p.segments.length === 1 || (p.segments.length === 2 && p.segments[0].toLowerCase() === "resources")) && last.toLowerCase() !== table.toLowerCase())
+                const isResRoot = p && ((p.segments.length === 2 && p.segments[0].toLowerCase() === "resources")
+                    || (p.segments.length === 4 && p.segments[0].toLowerCase() === "datasheets" && p.segments[2].toLowerCase() === "resources"));
+                const isDsRoot = p && (p.segments.length === 1
+                    || (p.segments.length === 3 && p.segments[0].toLowerCase() === "datasheets"));
+                const targetUri = ((isResRoot || isDsRoot) && last.toLowerCase() !== table.toLowerCase())
                     ? `${base}/${table}`
                     : base;
                 addOption(targetUri, `Peer ds:// (${ds.id}): ${table}`);
@@ -324,12 +338,12 @@ export function renderLocationDatalist(info) {
     }
     for (const prog of info.programmaticDatasources || []) {
         for (const table of prog.tables || []) {
-            addOption(`ds://${cellId}/prog:${prog.id}/${table}`, `Programmatic: prog:${prog.id} / ${table}`);
+            addOption(`${dsPrefix}/prog:${prog.id}/${table}`, `Programmatic: prog:${prog.id} / ${table}`);
         }
     }
     for (const f of info.fileDatasources || []) {
         for (const table of f.tables || []) {
-            addOption(`ds://${cellId}/file:${f.id}/${table}`, `${f.format || "File"}: file:${f.id} / ${table}`);
+            addOption(`${dsPrefix}/file:${f.id}/${table}`, `${f.format || "File"}: file:${f.id} / ${table}`);
         }
     }
     for (const res of info.exposedResources || []) {
@@ -342,18 +356,18 @@ export function renderLocationDatalist(info) {
     }
     for (const repo of info.gitRepos || []) {
         for (const vTable of ["Commits", "Branches", "Source_Files"]) {
-            addOption(`ds://${cellId}/git:${repo}/${vTable}`, `Git: git:${repo} / ${vTable}`);
+            addOption(`${dsPrefix}/git:${repo}/${vTable}`, `Git: git:${repo} / ${vTable}`);
         }
     }
-    addOption(`ds://${cellId}/cell:system/Endpoints`, "Hosted REST Endpoints");
-    addOption(`ds://${cellId}/endpoints`, "Hosted REST Endpoints (alias)");
+    addOption(`${dsPrefix}/cell:system/Endpoints`, "Hosted REST Endpoints");
+    addOption(`${dsPrefix}/endpoints`, "Hosted REST Endpoints (alias)");
     for (const t of info.systemDatasource?.tables || []) {
-        addOption(`ds://${cellId}/cell:system/${t.name}`, `System: ${t.name}`);
+        addOption(`${dsPrefix}/cell:system/${t.name}`, `System: ${t.name}`);
     }
     for (const h of info.hooks || []) {
         if (!h || !h.hookId) continue;
         const target = `${h.datasourceId || ""}.${h.tableName || ""}${h.columnName ? "." + h.columnName : ""}`;
-        addOption(`ds://${cellId}/logic/${h.hookId}`, `Logic: ${h.pluginName || h.hookId} (${target})`);
+        addOption(`${dsPrefix}/logic/${h.hookId}`, `Logic: ${h.pluginName || h.hookId} (${target})`);
     }
 
     els.dsLocationDatalist.innerHTML = "";
@@ -753,9 +767,10 @@ export async function resolveLocalResourceSegments(selfCellId, rawSegments, quer
         return { ok: Boolean(loaded) };
     }
 
-    const scopedPrefix = scopedDatasheetId ? `ds://${selfCellId}/datasheets/${scopedDatasheetId}` : null;
+    const effectiveDsId = scopedDatasheetId || getCurrentDatasheetId();
+    const scopedPrefix = `ds://${selfCellId}/datasheets/${encodeURIComponent(effectiveDsId)}`;
     const buildScopedDisplayUri = (suffixParts) => (
-        scopedPrefix ? `${scopedPrefix}/${suffixParts.join("/")}` : null
+        `${scopedPrefix}/${suffixParts.join("/")}`
     );
 
     const firstLower = segments[0].toLowerCase();
@@ -820,9 +835,7 @@ export async function resolveLocalResourceSegments(selfCellId, rawSegments, quer
     }
 
     if (firstLower === "endpoints") {
-        const loaded = await openEndpointsGrid({
-            displayUri: buildScopedDisplayUri(["endpoints"])
-        });
+        const loaded = await openEndpointsGrid();
         return { ok: Boolean(loaded) };
     }
 
@@ -964,12 +977,12 @@ export async function navigateLocalDsSegments(selfCellId, rawSegments, queryPara
         }
 
         const innerSegments = rawSegments.slice(2);
-        const currentWsId = info.activeDatasheet?.id || "default";
+        const currentWsId = getCurrentDatasheetId();
 
         if (innerSegments.length === 0) {
             if (ws.id !== currentWsId) {
-                const switched = await activateDatasheet(ws.id, { autoOpenDefault: true });
-                if (!switched) return { ok: false, error: `Failed to activate Datasheet '${ws.id}'.` };
+                const switched = await openDatasheet(ws.id, { autoOpenDefault: true });
+                if (!switched) return { ok: false, error: `Failed to open Datasheet '${ws.id}'.` };
                 return { ok: true };
             }
             if (!state.activeView) {
@@ -985,13 +998,13 @@ export async function navigateLocalDsSegments(selfCellId, rawSegments, queryPara
         }
 
         if (ws.id !== currentWsId) {
-            const switched = await activateDatasheet(ws.id, { autoOpenDefault: false });
-            if (!switched) return { ok: false, error: `Failed to activate Datasheet '${ws.id}'.` };
+            const switched = await openDatasheet(ws.id, { autoOpenDefault: false });
+            if (!switched) return { ok: false, error: `Failed to open Datasheet '${ws.id}'.` };
         }
         return await resolveLocalResourceSegments(selfCellId, innerSegments, queryParams, ws.id);
     }
 
-    return await resolveLocalResourceSegments(selfCellId, rawSegments, queryParams, null);
+    return await resolveLocalResourceSegments(selfCellId, rawSegments, queryParams, getCurrentDatasheetId());
 }
 
 export function findMatchingLinkedDs(cleanUriNoQuery, targetCellId, segments) {
@@ -1139,10 +1152,10 @@ export async function navigateToDsUri(rawUri, options = {}) {
         const isSelf = !selfCellId || parsed.cellId.toLowerCase() === selfCellId.toLowerCase();
 
         if (fromHistory && targetDatasheetId) {
-            const currentWs = state.cellInfo?.activeDatasheet?.id || "default";
+            const currentWs = getCurrentDatasheetId();
             const isDatasheetRoute = isSelf && parsed.segments[0]?.toLowerCase() === "datasheets";
             if (!isDatasheetRoute && targetDatasheetId !== currentWs) {
-                await activateDatasheet(targetDatasheetId, { autoOpenDefault: false });
+                await openDatasheet(targetDatasheetId, { autoOpenDefault: false });
             }
         }
 
@@ -1195,9 +1208,9 @@ export async function navigateHistoryBy(delta) {
     if (entry.isHome) {
         state.isApplyingHistoryNav = true;
         try {
-            const currentWs = state.cellInfo?.activeDatasheet?.id || "default";
+            const currentWs = getCurrentDatasheetId();
             if (entry.datasheetId && entry.datasheetId !== currentWs) {
-                const switched = await activateDatasheet(entry.datasheetId, { autoOpenDefault: false });
+                const switched = await openDatasheet(entry.datasheetId, { autoOpenDefault: false });
                 if (switched) {
                     ok = navigateToWorkspaceHome({ recordHistory: false, clearLastDisplayed: true });
                 }

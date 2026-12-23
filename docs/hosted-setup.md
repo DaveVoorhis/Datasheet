@@ -80,7 +80,7 @@ ExecStart=/usr/bin/java --enable-native-access=ALL-UNNAMED -cp "/opt/datasheet/d
 
 ## Step 2 - Put an HTTPS Reverse Proxy in Front
 
-Keep The Datasheet bound to `127.0.0.1:8080` and terminate TLS at a reverse proxy. Make sure the proxy forwards standard host/protocol headers, upgrades WebSockets for **`/api/v1/ws/grid`**, and disables response buffering for SSE streams (**`/api/v1/stream/events`** and **`/mcp`**).
+Keep The Datasheet bound to `127.0.0.1:8080` and terminate TLS at a reverse proxy. Make sure the proxy forwards standard host/protocol headers, upgrades WebSockets for **`/datasheets/*/ws/grid`**, and disables response buffering for SSE streams (**`/datasheets/*/stream/events`**, **`/mcp`**, and **`/datasheets/*/mcp`**).
 
 ### Option A: Caddy
 
@@ -104,7 +104,7 @@ server {
     ssl_certificate     /etc/letsencrypt/live/datasheet.example.com/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/datasheet.example.com/privkey.pem;
 
-    location /api/v1/ws/grid {
+    location ~ ^/datasheets/[^/]+/ws/grid$ {
         proxy_pass http://127.0.0.1:8080;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
@@ -143,7 +143,7 @@ Set `DATASHEET_PUBLIC_BASE_URL=https://datasheet.example.com` so OAuth/OIDC redi
 
 ## Step 3 - Enable Authentication and Portable IAM
 
-With `DATASHEET_AUTH_ENABLED=true`, requests require a verified session cookie, Bearer JWT, or API token (`dsat_...`) across REST APIs, `/endpoints/*`, `ds://`, WebSocket/SSE, worker callbacks, and MCP.
+With `DATASHEET_AUTH_ENABLED=true`, requests require a verified session cookie, Bearer JWT, or API token (`dsat_...`) across REST APIs, `/datasheets/:dsId/endpoints/*`, `ds://`, WebSocket/SSE, worker callbacks, and MCP.
 
 - **`DATASHEET_BOOTSTRAP_ADMIN`** (`--bootstrap-admin`): Set to an email address (e.g., `alice@example.com`) or `provider:sub` so that user automatically receives the **`cell-admin`** role on first sign-in.
 - **`DATASHEET_IAM_SESSION_SECRET`**: Stable signing secret for browser BFF sessions. Default session lifetimes are **8 hours total** (`DATASHEET_IAM_SESSION_TTL=28800`) and **1 hour idle** (`DATASHEET_IAM_SESSION_IDLE_TTL=3600`).
@@ -196,7 +196,7 @@ Permissions combine:
 To create a least-privilege role covering all forms, reports, and data targets used by a packaged Application, use the one-click generator endpoint:
 
 ```bash
-curl -X POST "https://datasheet.example.com/api/v1/iam/roles/generate-for-application/operations-portal" \
+curl -X POST "https://datasheet.example.com/datasheets/default/api/v1/iam/roles/generate-for-application/operations-portal" \
   -H "Authorization: Bearer $ADMIN_TOKEN"
 ```
 
@@ -289,16 +289,16 @@ End users land directly in the **Application Player** at **`/`**.
 
 ### Hosting Multiple Datasheets Concurrently
 
-A Cell can store and manage multiple **Datasheets**, with **one active Datasheet at a time** shared by everyone connected to that Cell (switching Datasheets requires `cell-admin` and activates the selected Datasheet globally). Within the active Datasheet, multiple users can work concurrently across tables, Views, Forms, Reports, and Applications, scoped by IAM RBAC permissions.
+A single Cell can store, serve, and manage multiple **Datasheets** simultaneously — lazily loaded on first access — under `/datasheets/:dsId/...`, with per-datasheet peer registries, isolated event streams, and browser-local UI switching (each browser tab independently views one Datasheet at a time).
 
-To serve different Datasheets concurrently to different users or teams, run separate Cells (each with its own `--cell-id`, `--port`, and `--data-dir`). Separate Cells can share a single external IAM database (`--iam-db-url`) and exchange live data via `ds://` feeds.
+You can also run separate Cells (each with its own `--cell-id`, `--port`, and `--data-dir`) sharing a single external IAM database (`--iam-db-url`) and exchanging live data via `ds://` feeds.
 
-### Sharing and Linking Across Cells (`ds://`)
+### Sharing and Linking Across Datasheets and Cells (`ds://`)
 
-To connect multiple hosted Cells together:
+To connect datasheets on the same Cell or across multiple hosted Cells:
 
-1. On the source Cell, open a datasource (or click **+ Share** under **APIs & Sharing → Shared via `ds://`**) to expose it as `ds://<cell-id>/resources/<name>`, selecting which tables to include.
-2. On the consuming Cell, click **+ Link** under **Datasources → Linked `ds://`**, enter the source Cell URL/URI, and supply a scoped Bearer token (`dsat_...` or JWT).
+1. On the source datasheet/Cell, open a datasource (or click **+ Share** under **APIs & Sharing → Shared via `ds://`**) to expose it as `ds://<cell-id>/datasheets/<dsId>/resources/<name>`, selecting which tables to include.
+2. On the consuming datasheet/Cell, click **+ Link** under **Datasources → Linked `ds://`**, enter the source URL/URI, and supply a scoped Bearer token (`dsat_...` or JWT) when connecting remotely with IAM enabled.
 3. Exposed tables appear as live `ds:<id>` grids and can be joined in Views, referenced by Forms, or queried by Reports.
 
 For coordinated multi-branch writes across local XA/JDBC databases and remote peer Cells, The Datasheet includes a **2PC / XA transaction coordinator** (`/api/v1/transactions`, header `X-Datasheet-Tx`) backed by a CRC32-verified Write-Ahead Recovery Log at `<dataDir>/tx-wal/2pc-wal.log`.

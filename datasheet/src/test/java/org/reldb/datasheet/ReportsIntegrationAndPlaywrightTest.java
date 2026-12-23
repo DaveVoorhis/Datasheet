@@ -89,8 +89,8 @@ class ReportsIntegrationAndPlaywrightTest {
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
             String mcpUrl = baseUrl + "/mcp";
 
-            // 1. Verify all 8 seeded reports in /api/v1/cell/info & /api/v1/reports
-            JsonNode info = getJson(http, baseUrl + "/api/v1/cell/info");
+            // 1. Verify all 8 seeded reports in /datasheets/default/api/v1/info & /api/v1/reports
+            JsonNode info = getJson(http, baseUrl + "/datasheets/default/api/v1/info");
             List<String> expectedSeededIds = List.of(
                     "inventory-executive-summary",
                     "finance-budget-analysis",
@@ -105,13 +105,13 @@ class ReportsIntegrationAndPlaywrightTest {
             info.path("systemDatasources").forEach(n -> sysIds.add(n.path("id").asText()));
             assertTrue(sysIds.contains("reports"), "systemDatasources=" + sysIds);
 
-            JsonNode listRes = getJson(http, baseUrl + "/api/v1/reports");
+            JsonNode listRes = getJson(http, baseUrl + "/datasheets/default/api/v1/reports");
             Set<String> seededIds = new HashSet<>();
             listRes.path("reports").forEach(r -> seededIds.add(r.path("id").asText()));
             Map<String, Integer> expectedChartCounts = new HashMap<>();
             for (String seededId : expectedSeededIds) {
                 assertTrue(seededIds.contains(seededId), "Missing seeded report: " + seededId);
-                HttpResponse<String> rPreview = postJson(http, baseUrl + "/api/v1/reports/" + seededId + "/preview", Map.of());
+                HttpResponse<String> rPreview = postJson(http, baseUrl + "/datasheets/default/api/v1/reports/" + seededId + "/preview", Map.of());
                 assertEquals(200, rPreview.statusCode(), seededId + ": " + rPreview.body());
                 JsonNode rJson = JsonSupport.MAPPER.readTree(rPreview.body());
                 assertTrue(rJson.path("totalRowCount").asInt() > 0, "Expected rows for " + seededId);
@@ -122,7 +122,7 @@ class ReportsIntegrationAndPlaywrightTest {
             // Verify PDF (all charts drawn within page bounds) & DOCX (strict valid OOXML + all charts) for all 8 demo reports
             for (String reportId : expectedSeededIds) {
                 int expectedCharts = expectedChartCounts.get(reportId);
-                HttpResponse<byte[]> rPdf = getBytes(http, baseUrl + "/api/v1/reports/" + reportId + "/render?format=pdf");
+                HttpResponse<byte[]> rPdf = getBytes(http, baseUrl + "/datasheets/default/api/v1/reports/" + reportId + "/render?format=pdf");
                 assertEquals(200, rPdf.statusCode(), "PDF failed for " + reportId);
                 try (PDDocument doc = Loader.loadPDF(rPdf.body())) {
                     assertTrue(doc.getNumberOfPages() >= 1);
@@ -130,7 +130,7 @@ class ReportsIntegrationAndPlaywrightTest {
                             "Missing or mispositioned charts in PDF for " + reportId);
                 }
 
-                HttpResponse<byte[]> rDocx = getBytes(http, baseUrl + "/api/v1/reports/" + reportId + "/render?format=docx");
+                HttpResponse<byte[]> rDocx = getBytes(http, baseUrl + "/datasheets/default/api/v1/reports/" + reportId + "/render?format=docx");
                 assertEquals(200, rDocx.statusCode(), "DOCX failed for " + reportId);
                 try (XWPFDocument docx = new XWPFDocument(new ByteArrayInputStream(rDocx.body()))) {
                     assertEquals(expectedCharts, docx.getAllPictures().size(),
@@ -147,7 +147,7 @@ class ReportsIntegrationAndPlaywrightTest {
                     "pricing-distribution-stats",
                     "system-governance-catalog")) {
                 HttpResponse<String> rHtml = http.send(
-                        HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/reports/" + reportId + "/render?format=html")).GET().build(),
+                        HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/reports/" + reportId + "/render?format=html")).GET().build(),
                         HttpResponse.BodyHandlers.ofString());
                 assertEquals(200, rHtml.statusCode(), "HTML failed for " + reportId);
                 assertTrue(rHtml.body().contains("Plotly.newPlot"));
@@ -156,7 +156,7 @@ class ReportsIntegrationAndPlaywrightTest {
             // Verify parameterized runtime override narrows 'pricing-distribution-stats' rows
             HttpResponse<String> paramPreview = postJson(
                     http,
-                    baseUrl + "/api/v1/reports/pricing-distribution-stats/preview?param.min_stock=100",
+                    baseUrl + "/datasheets/default/api/v1/reports/pricing-distribution-stats/preview?param.min_stock=100",
                     Map.of());
             assertEquals(200, paramPreview.statusCode(), paramPreview.body());
             JsonNode paramPreviewJson = JsonSupport.MAPPER.readTree(paramPreview.body());
@@ -171,35 +171,35 @@ class ReportsIntegrationAndPlaywrightTest {
             assertTrue(plotlyRes.body().length() > 100_000);
 
             // 3. Preview, render HTML/PDF/DOCX/DOC/JSON, and PNG chart endpoint
-            HttpResponse<String> previewRes = postJson(http, baseUrl + "/api/v1/reports/inventory-executive-summary/preview", Map.of());
+            HttpResponse<String> previewRes = postJson(http, baseUrl + "/datasheets/default/api/v1/reports/inventory-executive-summary/preview", Map.of());
             assertEquals(200, previewRes.statusCode(), previewRes.body());
             JsonNode previewJson = JsonSupport.MAPPER.readTree(previewRes.body());
             assertEquals(4, previewJson.path("totalRowCount").asInt());
 
-            HttpResponse<byte[]> pdfRes = getBytes(http, baseUrl + "/api/v1/reports/inventory-executive-summary/render?format=pdf");
+            HttpResponse<byte[]> pdfRes = getBytes(http, baseUrl + "/datasheets/default/api/v1/reports/inventory-executive-summary/render?format=pdf");
             assertEquals(200, pdfRes.statusCode());
             try (PDDocument pdfDoc = Loader.loadPDF(pdfRes.body())) {
                 assertTrue(pdfDoc.getNumberOfPages() >= 1);
             }
 
-            HttpResponse<byte[]> docxRes = getBytes(http, baseUrl + "/api/v1/reports/finance-budget-analysis/render?format=docx");
+            HttpResponse<byte[]> docxRes = getBytes(http, baseUrl + "/datasheets/default/api/v1/reports/finance-budget-analysis/render?format=docx");
             assertEquals(200, docxRes.statusCode());
             try (XWPFDocument docx = new XWPFDocument(new ByteArrayInputStream(docxRes.body()))) {
                 assertFalse(docx.getAllPictures().isEmpty());
             }
 
             HttpResponse<String> docRes = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/reports/inventory-executive-summary/render?format=doc")).GET().build(),
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/reports/inventory-executive-summary/render?format=doc")).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, docRes.statusCode());
             assertTrue(docRes.body().contains("MIME-Version: 1.0"));
 
-            HttpResponse<byte[]> pngChartRes = getBytes(http, baseUrl + "/api/v1/reports/stock-3d-analytics/charts/stock-scatter3d.png?dark=true");
+            HttpResponse<byte[]> pngChartRes = getBytes(http, baseUrl + "/datasheets/default/api/v1/reports/stock-3d-analytics/charts/stock-scatter3d.png?dark=true");
             assertEquals(200, pngChartRes.statusCode());
             assertTrue(pngChartRes.body().length > 500);
 
             // 4. Generate, create, update, duplicate, rename, and query via catalog/per-report REST routes
-            HttpResponse<String> genRes = postJson(http, baseUrl + "/api/v1/reports/generate", Map.of(
+            HttpResponse<String> genRes = postJson(http, baseUrl + "/datasheets/default/api/v1/reports/generate", Map.of(
                     "id", "rest-generated-report",
                     "title", "Generated REST Report",
                     "datasourceId", "inventory",
@@ -209,32 +209,32 @@ class ReportsIntegrationAndPlaywrightTest {
                     "save", true));
             assertEquals(201, genRes.statusCode(), genRes.body());
 
-            HttpResponse<String> patchRes = patchJson(http, baseUrl + "/api/v1/reports/rest-generated-report", Map.of(
+            HttpResponse<String> patchRes = patchJson(http, baseUrl + "/datasheets/default/api/v1/reports/rest-generated-report", Map.of(
                     "title", "Updated REST Report"));
             assertEquals(200, patchRes.statusCode(), patchRes.body());
 
-            HttpResponse<String> dupRes = postJson(http, baseUrl + "/api/v1/reports/rest-generated-report/duplicate", Map.of(
+            HttpResponse<String> dupRes = postJson(http, baseUrl + "/datasheets/default/api/v1/reports/rest-generated-report/duplicate", Map.of(
                     "newId", "rest-report-copy"));
             assertEquals(201, dupRes.statusCode(), dupRes.body());
 
-            HttpResponse<String> renRes = postJson(http, baseUrl + "/api/v1/reports/rest-report-copy/rename", Map.of(
+            HttpResponse<String> renRes = postJson(http, baseUrl + "/datasheets/default/api/v1/reports/rest-report-copy/rename", Map.of(
                     "newId", "rest-report-renamed"));
             assertEquals(200, renRes.statusCode(), renRes.body());
-            assertEquals(200, deleteReq(http, baseUrl + "/api/v1/reports/rest-report-renamed").statusCode());
+            assertEquals(200, deleteReq(http, baseUrl + "/datasheets/default/api/v1/reports/rest-report-renamed").statusCode());
 
             // 5. Query and mutate reports as datasources + Cross-Source SQL View over reports / Reports
-            JsonNode catRows = getJson(http, baseUrl + "/api/v1/reports/tables/Reports/rows");
+            JsonNode catRows = getJson(http, baseUrl + "/datasheets/default/api/v1/reports/tables/Reports/rows");
             assertTrue(catRows.path("rows").size() >= 4);
-            JsonNode perRptRows = getJson(http, baseUrl + "/api/v1/reports/rest-generated-report/tables/Columns/rows");
+            JsonNode perRptRows = getJson(http, baseUrl + "/datasheets/default/api/v1/reports/rest-generated-report/tables/Columns/rows");
             assertFalse(perRptRows.path("rows").isEmpty());
 
-            HttpResponse<String> viewCreateRes = postJson(http, baseUrl + "/api/v1/views", Map.of(
+            HttpResponse<String> viewCreateRes = postJson(http, baseUrl + "/datasheets/default/api/v1/views", Map.of(
                     "id", "reports-catalog-view",
                     "kind", "CROSS_SOURCE_SQL",
                     "inputs", List.of(Map.of("alias", "rpts", "datasourceId", "reports", "tableName", "Reports")),
                     "sql", "SELECT id, title, datasourceId, tableName FROM rpts ORDER BY id"));
             assertEquals(201, viewCreateRes.statusCode(), viewCreateRes.body());
-            JsonNode viewRows = getJson(http, baseUrl + "/api/v1/views/reports-catalog-view/rows");
+            JsonNode viewRows = getJson(http, baseUrl + "/datasheets/default/api/v1/views/reports-catalog-view/rows");
             assertTrue(viewRows.path("rows").size() >= 4);
 
             // 6. MCP manage_report tool, list_datasources, and query_table
@@ -274,7 +274,7 @@ class ReportsIntegrationAndPlaywrightTest {
              HttpClient http = HttpClient.newHttpClient()) {
             restarted.start();
             String baseUrl = "http://127.0.0.1:" + restarted.getActualPort();
-            JsonNode fetched = getJson(http, baseUrl + "/api/v1/reports/rest-generated-report");
+            JsonNode fetched = getJson(http, baseUrl + "/datasheets/default/api/v1/reports/rest-generated-report");
             assertEquals("Updated REST Report", fetched.path("title").asText());
         }
 
@@ -286,7 +286,7 @@ class ReportsIntegrationAndPlaywrightTest {
             standalone.start();
             String baseUrl = "http://127.0.0.1:" + standalone.getActualPort();
             HttpResponse<String> blocked = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/reports")).GET().build(),
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/reports")).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(403, blocked.statusCode());
             assertTrue(blocked.body().contains("STANDALONE_APP_MODE"));
@@ -347,22 +347,22 @@ class ReportsIntegrationAndPlaywrightTest {
 
                 // 3. Test PDF, DOCX, DOC, and HTML export buttons return HTTP 200
                 Response pdfResp = page.waitForResponse(
-                        r -> r.url().contains("/api/v1/reports/stock-3d-analytics/render") && r.url().contains("format=pdf"),
+                        r -> r.url().contains("/datasheets/default/api/v1/reports/stock-3d-analytics/render") && r.url().contains("format=pdf"),
                         () -> page.locator("#export-report-pdf-btn").click());
                 assertEquals(200, pdfResp.status());
 
                 Response docxResp = page.waitForResponse(
-                        r -> r.url().contains("/api/v1/reports/stock-3d-analytics/render") && r.url().contains("format=docx"),
+                        r -> r.url().contains("/datasheets/default/api/v1/reports/stock-3d-analytics/render") && r.url().contains("format=docx"),
                         () -> page.locator("#export-report-docx-btn").click());
                 assertEquals(200, docxResp.status());
 
                 Response docResp = page.waitForResponse(
-                        r -> r.url().contains("/api/v1/reports/stock-3d-analytics/render") && r.url().contains("format=doc"),
+                        r -> r.url().contains("/datasheets/default/api/v1/reports/stock-3d-analytics/render") && r.url().contains("format=doc"),
                         () -> page.locator("#export-report-doc-btn").click());
                 assertEquals(200, docResp.status());
 
                 Response htmlResp = page.waitForResponse(
-                        r -> r.url().contains("/api/v1/reports/stock-3d-analytics/render") && r.url().contains("format=html"),
+                        r -> r.url().contains("/datasheets/default/api/v1/reports/stock-3d-analytics/render") && r.url().contains("format=html"),
                         () -> page.locator("#export-report-html-btn").click());
                 assertEquals(200, htmlResp.status());
 
@@ -426,27 +426,28 @@ class ReportsIntegrationAndPlaywrightTest {
 
                 // 7. Navigate via Location Bar using ds://<cellId>/reports/inventory-executive-summary
                 Locator locInput = page.locator("#ds-location-input");
-                locInput.fill("ds://pw-rpt-cell/reports/inventory-executive-summary");
+                locInput.fill("ds://pw-rpt-cell/datasheets/default/reports/inventory-executive-summary");
                 page.waitForResponse(
-                        r -> r.url().contains("/api/v1/reports/inventory-executive-summary/preview") && r.status() == 200,
+                        r -> r.url().contains("/datasheets/default/api/v1/reports/inventory-executive-summary/preview") && r.status() == 200,
                         () -> locInput.press("Enter"));
                 awaitCondition(page, "#report-viewer-body .rpt-kpi-card");
                 assertThat(page.locator("#grid-title")).containsText("Inventory Executive Summary");
 
                 // 8. Dual-mode runtime filter: Expression mode + Visual Builder mode round-trip
-                assertThat(page.locator("#report-viewer-meta")).containsText("rows");
-                String unfilteredMeta = page.locator("#report-viewer-meta").textContent();
+                String unfilteredMeta = (String) page.waitForFunction(
+                        "() => { const t = (document.getElementById('report-viewer-meta')?.textContent || '').trim(); return /\\d+ rows · \\d+ charts · inventory\\.Inventory/.test(t) ? t : false; }")
+                        .jsonValue();
                 assertNotNull(unfilteredMeta);
                 assertThat(page.locator("#report-filter-input")).isVisible();
                 assertThat(page.locator("#report-filter-builder-panel")).not().isVisible();
                 page.locator("#report-filter-input").fill("category = 'Hardware'");
                 page.waitForResponse(
-                        r -> r.url().contains("/api/v1/reports/inventory-executive-summary/preview") && r.status() == 200,
+                        r -> r.url().contains("/datasheets/default/api/v1/reports/inventory-executive-summary/preview") && r.status() == 200,
                         () -> page.locator("#report-filter-apply-btn").click());
                 assertThat(page.locator("#report-filter-clear-btn")).isVisible();
                 assertThat(page.locator("#report-viewer-meta")).not().hasText(unfilteredMeta);
                 page.waitForResponse(
-                        r -> r.url().contains("/api/v1/reports/inventory-executive-summary/preview") && r.status() == 200,
+                        r -> r.url().contains("/datasheets/default/api/v1/reports/inventory-executive-summary/preview") && r.status() == 200,
                         () -> page.locator("#report-filter-clear-btn").click());
                 assertThat(page.locator("#report-filter-clear-btn")).not().isVisible();
                 assertThat(page.locator("#report-viewer-meta")).hasText(unfilteredMeta);
@@ -478,7 +479,7 @@ class ReportsIntegrationAndPlaywrightTest {
                         .containsText("category = 'Hardware' AND stock > 10");
 
                 page.waitForResponse(
-                        r -> r.url().contains("/api/v1/reports/inventory-executive-summary/preview") && r.status() == 200,
+                        r -> r.url().contains("/datasheets/default/api/v1/reports/inventory-executive-summary/preview") && r.status() == 200,
                         () -> page.locator("#report-filter-apply-btn").click());
                 assertThat(page.locator("#report-filter-clear-btn")).isVisible();
                 assertThat(page.locator("#report-viewer-body")).containsText("Hardware");
@@ -511,11 +512,11 @@ class ReportsIntegrationAndPlaywrightTest {
                 page.locator("#report-filter-input").fill("category = 'Hardware'");
                 page.locator("#report-filter-mode-builder-btn").click();
                 page.waitForResponse(
-                        r -> r.url().contains("/api/v1/reports/inventory-executive-summary/preview") && r.status() == 200,
+                        r -> r.url().contains("/datasheets/default/api/v1/reports/inventory-executive-summary/preview") && r.status() == 200,
                         () -> page.locator("#report-filter-apply-btn").click());
                 assertThat(page.locator("#report-filter-clear-btn")).isVisible();
                 page.waitForResponse(
-                        r -> r.url().contains("/api/v1/reports/inventory-executive-summary/preview") && r.status() == 200,
+                        r -> r.url().contains("/datasheets/default/api/v1/reports/inventory-executive-summary/preview") && r.status() == 200,
                         () -> page.locator("#report-filter-clear-btn").click());
                 assertThat(page.locator("#report-filter-clear-btn")).not().isVisible();
                 assertThat(page.locator("#report-filter-builder-panel .rpt-fb-rule")).hasCount(1);
@@ -612,19 +613,19 @@ class ReportsIntegrationAndPlaywrightTest {
                 assertThat(page.locator("#grid-title")).containsText("Inventory Grid Layout Report");
 
                 Response gridPdfResp = page.waitForResponse(
-                        r -> r.url().contains("/api/v1/reports/inventory-executive-summary/render") && r.url().contains("format=pdf"),
+                        r -> r.url().contains("/datasheets/default/api/v1/reports/inventory-executive-summary/render") && r.url().contains("format=pdf"),
                         () -> page.locator("#export-report-pdf-btn").click());
                 assertEquals(200, gridPdfResp.status());
                 Response gridDocxResp = page.waitForResponse(
-                        r -> r.url().contains("/api/v1/reports/inventory-executive-summary/render") && r.url().contains("format=docx"),
+                        r -> r.url().contains("/datasheets/default/api/v1/reports/inventory-executive-summary/render") && r.url().contains("format=docx"),
                         () -> page.locator("#export-report-docx-btn").click());
                 assertEquals(200, gridDocxResp.status());
                 Response gridDocResp = page.waitForResponse(
-                        r -> r.url().contains("/api/v1/reports/inventory-executive-summary/render") && r.url().contains("format=doc"),
+                        r -> r.url().contains("/datasheets/default/api/v1/reports/inventory-executive-summary/render") && r.url().contains("format=doc"),
                         () -> page.locator("#export-report-doc-btn").click());
                 assertEquals(200, gridDocResp.status());
                 Response gridHtmlResp = page.waitForResponse(
-                        r -> r.url().contains("/api/v1/reports/inventory-executive-summary/render") && r.url().contains("format=html"),
+                        r -> r.url().contains("/datasheets/default/api/v1/reports/inventory-executive-summary/render") && r.url().contains("format=html"),
                         () -> page.locator("#export-report-html-btn").click());
                 assertEquals(200, gridHtmlResp.status());
 

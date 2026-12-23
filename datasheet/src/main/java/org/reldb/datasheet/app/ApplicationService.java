@@ -45,6 +45,8 @@ public class ApplicationService {
     private final ApplicationCatalog catalog;
     private final FormCatalog formCatalog;
     @Setter
+    private volatile String datasheetId = "default";
+    @Setter
     private volatile ReportCatalog reportCatalog;
 
     public ApplicationService(
@@ -1203,12 +1205,14 @@ public class ApplicationService {
         row.put("reportIds", app.reportIds());
         row.put("showNavigation", app.isShowNavigation());
         row.put("readOnly", app.isReadOnly());
-        row.put("launchPath", "/apps/" + app.id());
-        row.put("uri", CellUri.forApp(cellId, app.id()).toString());
+        String encodedDs = org.reldb.datasheet.util.UrlPathSupport.encodePathSegment(datasheetId);
+        String encodedApp = org.reldb.datasheet.util.UrlPathSupport.encodePathSegment(app.id());
+        row.put("launchPath", "/datasheets/" + encodedDs + "/apps/" + encodedApp);
+        row.put("uri", CellUri.forApp(cellId, datasheetId, app.id()).toString());
         row.put("properties", app.properties().isEmpty() ? null : app.properties());
         row.put("icon", app.icon());
         row.put("iconUrl", app.hasIcon()
-                ? "/api/v1/applications/" + app.id() + "/icon?v=" + ApplicationIconSupport.shortHash(app.icon())
+                ? "/datasheets/" + encodedDs + "/api/v1/applications/" + encodedApp + "/icon?v=" + ApplicationIconSupport.shortHash(app.icon())
                 : null);
         row.put("createdAt", app.createdAt());
         row.put("updatedAt", app.updatedAt());

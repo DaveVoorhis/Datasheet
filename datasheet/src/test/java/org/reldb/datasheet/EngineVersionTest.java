@@ -142,7 +142,7 @@ class EngineVersionTest {
                     List.of(FormCell.widget(0, 0, FormWidget.textInput("x", "X"))), Map.of()));
             setup.getApplicationService().saveApplication(new ApplicationDefinition(
                     "ver-app", "Ver App", null, "1.0.0", "home", List.of("home"), true, false, Map.of()));
-            setup.getDatasheetManager().persistActive();
+            setup.getDatasheetManager().persistAllLoaded();
         }
         try (CellEngineServer standalone = new CellEngineServer(
                 CellConfig.from(new String[]{"--app", "ver-app", "--data-dir", standaloneDir.toString(),

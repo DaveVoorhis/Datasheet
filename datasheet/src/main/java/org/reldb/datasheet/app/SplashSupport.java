@@ -23,6 +23,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Base64;
@@ -95,6 +96,10 @@ public final class SplashSupport {
     }
 
     public static SplashConfig resolveForApplication(ApplicationDefinition app) {
+        return resolveForApplication("default", app);
+    }
+
+    public static SplashConfig resolveForApplication(String datasheetId, ApplicationDefinition app) {
         if (app == null) {
             return resolveForDatasheet();
         }
@@ -126,7 +131,7 @@ public final class SplashSupport {
 
         byte[] iconPng = ApplicationIconSupport.rasterizeAppIconForPwa(
                 app, 256, false, defaultDatasheetIconBytes());
-        String iconUri = resolvePublicAppIconPath(app);
+        String iconUri = resolvePublicAppIconPath(datasheetId, app);
 
         return new SplashConfig(
                 enabled,
@@ -151,14 +156,15 @@ public final class SplashSupport {
     public static SplashConfig resolvePreStartup(CellConfig config, Path seedDir, Properties sysProps) {
         String standaloneAppId = config != null ? config.standaloneAppId() : null;
         if (standaloneAppId != null && !standaloneAppId.isBlank()) {
+            String standaloneDsId = config.standaloneDatasheetId();
             ApplicationDefinition fromData = findAppInDataDir(config.dataDir(), standaloneAppId);
             if (fromData != null) {
-                return resolveForApplication(fromData);
+                return resolveForApplication(standaloneDsId, fromData);
             }
             if (seedDir != null && Files.isDirectory(seedDir)) {
                 ApplicationDefinition fromSeed = findAppInSeedDir(seedDir, standaloneAppId);
                 if (fromSeed != null) {
-                    return resolveForApplication(fromSeed);
+                    return resolveForApplication(standaloneDsId, fromSeed);
                 }
             }
         }
@@ -444,21 +450,24 @@ public final class SplashSupport {
         g.setClip(prevClip);
     }
 
-    static String resolvePublicAppIconPath(ApplicationDefinition app) {
+    static String resolvePublicAppIconPath(String datasheetId, ApplicationDefinition app) {
         if (app == null || !app.hasIcon()) {
             return "/logo.svg";
         }
+        String encodedDs = java.net.URLEncoder.encode(
+                (datasheetId == null || datasheetId.isBlank()) ? "default" : datasheetId.trim(),
+                StandardCharsets.UTF_8).replace("+", "%20");
         String encodedId = java.net.URLEncoder.encode(app.id(), StandardCharsets.UTF_8).replace("+", "%20");
         String version = java.net.URLEncoder.encode(PwaSupport.iconVersionToken(app), StandardCharsets.UTF_8);
         try {
             ApplicationIconSupport.ParsedIcon parsed = ApplicationIconSupport.parseDataUri(app.icon());
             if (ApplicationIconSupport.MIME_SVG.equalsIgnoreCase(parsed.mimeType())) {
-                return "/apps/" + encodedId + "/icon.svg?v=" + version;
+                return "/datasheets/" + encodedDs + "/apps/" + encodedId + "/icon.svg?v=" + version;
             }
         } catch (IllegalArgumentException ignored) {
             // Fall through to raster PNG endpoint
         }
-        return "/apps/" + encodedId + "/icons/icon-192.png?v=" + version;
+        return "/datasheets/" + encodedDs + "/apps/" + encodedId + "/icons/icon-192.png?v=" + version;
     }
 
     static byte[] defaultDatasheetIconBytes() {
@@ -542,14 +551,17 @@ public final class SplashSupport {
         }
         Path datasheetsRoot = dataDir.resolve("datasheets");
         String targetId = "default";
-        Path activeFile = datasheetsRoot.resolve("active.txt");
-        if (Files.isRegularFile(activeFile)) {
-            try {
-                String raw = Files.readString(activeFile, StandardCharsets.UTF_8).trim();
-                if (!raw.isEmpty()) {
-                    targetId = raw;
+        for (String ptrName : List.of("default.txt", "active.txt")) {
+            Path ptrFile = datasheetsRoot.resolve(ptrName);
+            if (Files.isRegularFile(ptrFile)) {
+                try {
+                    String raw = Files.readString(ptrFile, StandardCharsets.UTF_8).trim();
+                    if (!raw.isEmpty()) {
+                        targetId = raw;
+                        break;
+                    }
+                } catch (IOException ignored) {
                 }
-            } catch (IOException ignored) {
             }
         }
         Path manifestFile = datasheetsRoot.resolve(targetId).resolve("manifest.json");

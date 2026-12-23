@@ -88,7 +88,7 @@ class CellEngineLaunchTest {
         Path installedDir = dataDir.resolve("datasheets").resolve("orders-app");
         assertTrue(Files.isRegularFile(installedDir.resolve("manifest.json")));
         assertEquals("seed-db-v1", Files.readString(installedDir.resolve("db/orders.db")));
-        assertEquals("orders-app", Files.readString(dataDir.resolve("datasheets/active.txt")));
+        assertEquals("orders-app", Files.readString(dataDir.resolve("datasheets/default.txt")));
 
         // Subsequent launch must not overwrite user modifications
         Files.writeString(installedDir.resolve("db/orders.db"), "user-modified-db");
@@ -102,12 +102,12 @@ class CellEngineLaunchTest {
         Path dsDir = seedDir.resolve("datasheets").resolve("default");
         Files.createDirectories(dsDir);
         Files.writeString(dsDir.resolve("manifest.json"), "{\"id\":\"default\",\"name\":\"Seeded\"}");
-        Files.writeString(seedDir.resolve("datasheets/active.txt"), "default");
+        Files.writeString(seedDir.resolve("datasheets/default.txt"), "default");
 
         Path dataDir = tempDir.resolve("target-data");
         assertTrue(SeedDataInitializer.seedIfNeeded(dataDir, seedDir));
         assertTrue(Files.isRegularFile(dataDir.resolve("datasheets/default/manifest.json")));
-        assertEquals("default", Files.readString(dataDir.resolve("datasheets/active.txt")));
+        assertEquals("default", Files.readString(dataDir.resolve("datasheets/default.txt")));
         assertFalse(SeedDataInitializer.seedIfNeeded(dataDir, seedDir));
     }
 

@@ -190,7 +190,7 @@ class ErdIntegrationAndPlaywrightTest {
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
 
             // 1. Seeded inventory database (6 tables, 6 FK relationships)
-            JsonNode inv = getJson(http, baseUrl + "/api/v1/datasources/inventory/erd");
+            JsonNode inv = getJson(http, baseUrl + "/datasheets/default/api/v1/datasources/inventory/erd");
             assertEquals("inventory", inv.path("datasourceId").asText());
             assertEquals(6, inv.path("entities").size());
             assertEquals(6, inv.path("relationships").size());
@@ -249,7 +249,7 @@ class ErdIntegrationAndPlaywrightTest {
             assertTrue(findColumn(locEnt, "code").path("unique").asBoolean());
 
             // 2. Seeded finance database (3 tables, 2 FK relationships)
-            JsonNode fin = getJson(http, baseUrl + "/api/v1/datasources/finance/erd");
+            JsonNode fin = getJson(http, baseUrl + "/datasheets/default/api/v1/datasources/finance/erd");
             assertEquals(3, fin.path("entities").size());
             assertEquals(2, fin.path("relationships").size());
             assertNoBoxOverlaps(fin.path("detailedLayout"), "finance-detailed");
@@ -260,10 +260,10 @@ class ErdIntegrationAndPlaywrightTest {
             assertNoEdgesThroughBoxes(fin.path("overviewLayout"), "finance-overview");
 
             // 3. Register complex custom database
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/datasources", Map.of(
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/datasources", Map.of(
                     "id", "complex",
                     "jdbcUrl", "jdbc:sqlite:" + complexDb.toAbsolutePath())).statusCode());
-            JsonNode cx = getJson(http, baseUrl + "/api/v1/datasources/complex/erd");
+            JsonNode cx = getJson(http, baseUrl + "/datasheets/default/api/v1/datasources/complex/erd");
             assertEquals(5, cx.path("stats").path("tableCount").asInt());
             assertEquals(1, cx.path("stats").path("viewCount").asInt());
             assertEquals(6, cx.path("entities").size());
@@ -306,10 +306,10 @@ class ErdIntegrationAndPlaywrightTest {
             assertEquals(2, handoffCount, "Expected two parallel FKs Handoff -> Member");
 
             // 3b. Planar multi-layer diamond schema (Org -> Dept -> Team -> Task, Org -> Project -> Task, Dept -> Project)
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/datasources", Map.of(
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/datasources", Map.of(
                     "id", "diamond",
                     "jdbcUrl", "jdbc:sqlite:" + diamondDb.toAbsolutePath())).statusCode());
-            JsonNode dia = getJson(http, baseUrl + "/api/v1/datasources/diamond/erd");
+            JsonNode dia = getJson(http, baseUrl + "/datasheets/default/api/v1/datasources/diamond/erd");
             assertEquals(5, dia.path("entities").size());
             assertEquals(6, dia.path("relationships").size());
             assertNoBoxOverlaps(dia.path("detailedLayout"), "diamond-detailed");
@@ -320,20 +320,20 @@ class ErdIntegrationAndPlaywrightTest {
             assertNoEdgesThroughBoxes(dia.path("overviewLayout"), "diamond-overview");
 
             // 4. Empty database succeeds across /erd and all 4 export formats
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/datasources", Map.of(
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/datasources", Map.of(
                     "id", "empty_db",
                     "jdbcUrl", "jdbc:sqlite:" + emptyDb.toAbsolutePath())).statusCode());
-            JsonNode emptyErd = getJson(http, baseUrl + "/api/v1/datasources/empty_db/erd");
+            JsonNode emptyErd = getJson(http, baseUrl + "/datasheets/default/api/v1/datasources/empty_db/erd");
             assertEquals(0, emptyErd.path("entities").size());
             assertEquals(0, emptyErd.path("relationships").size());
             for (String fmt : List.of("html", "pdf", "docx", "doc")) {
-                HttpResponse<byte[]> resp = getBytes(http, baseUrl + "/api/v1/datasources/empty_db/erd/export?format=" + fmt + "&mode=detailed");
+                HttpResponse<byte[]> resp = getBytes(http, baseUrl + "/datasheets/default/api/v1/datasources/empty_db/erd/export?format=" + fmt + "&mode=detailed");
                 assertEquals(200, resp.statusCode(), "Empty export failed for " + fmt);
                 assertTrue(resp.body().length > 100);
             }
 
             // 5. Unknown datasource returns 404
-            assertEquals(404, getBytes(http, baseUrl + "/api/v1/datasources/does_not_exist/erd").statusCode());
+            assertEquals(404, getBytes(http, baseUrl + "/datasheets/default/api/v1/datasources/does_not_exist/erd").statusCode());
         }
     }
 
@@ -347,7 +347,7 @@ class ErdIntegrationAndPlaywrightTest {
 
             for (String mode : List.of("detailed", "overview")) {
                 // HTML
-                HttpResponse<String> htmlResp = getString(http, baseUrl + "/api/v1/datasources/inventory/erd/export?format=html&mode=" + mode);
+                HttpResponse<String> htmlResp = getString(http, baseUrl + "/datasheets/default/api/v1/datasources/inventory/erd/export?format=html&mode=" + mode);
                 assertEquals(200, htmlResp.statusCode());
                 assertTrue(htmlResp.headers().firstValue("Content-Type").orElse("").contains("text/html"));
                 assertTrue(htmlResp.headers().firstValue("Content-Disposition").orElse("").contains("inventory-erd-" + mode + ".html"));
@@ -366,7 +366,7 @@ class ErdIntegrationAndPlaywrightTest {
                 }
 
                 // PDF
-                HttpResponse<byte[]> pdfResp = getBytes(http, baseUrl + "/api/v1/datasources/inventory/erd/export?format=pdf&mode=" + mode);
+                HttpResponse<byte[]> pdfResp = getBytes(http, baseUrl + "/datasheets/default/api/v1/datasources/inventory/erd/export?format=pdf&mode=" + mode);
                 assertEquals(200, pdfResp.statusCode());
                 assertTrue(pdfResp.headers().firstValue("Content-Type").orElse("").contains("application/pdf"));
                 try (PDDocument pdf = Loader.loadPDF(pdfResp.body())) {
@@ -383,7 +383,7 @@ class ErdIntegrationAndPlaywrightTest {
                 }
 
                 // DOCX
-                HttpResponse<byte[]> docxResp = getBytes(http, baseUrl + "/api/v1/datasources/inventory/erd/export?format=docx&mode=" + mode);
+                HttpResponse<byte[]> docxResp = getBytes(http, baseUrl + "/datasheets/default/api/v1/datasources/inventory/erd/export?format=docx&mode=" + mode);
                 assertEquals(200, docxResp.statusCode());
                 assertTrue(docxResp.headers().firstValue("Content-Type").orElse("")
                         .contains("application/vnd.openxmlformats-officedocument.wordprocessingml.document"));
@@ -401,7 +401,7 @@ class ErdIntegrationAndPlaywrightTest {
                 assertValidDocxStructure(docxResp.body(), "inventory-" + mode);
 
                 // DOC (RFC 2557 MHTML)
-                HttpResponse<String> docResp = getString(http, baseUrl + "/api/v1/datasources/inventory/erd/export?format=doc&mode=" + mode);
+                HttpResponse<String> docResp = getString(http, baseUrl + "/datasheets/default/api/v1/datasources/inventory/erd/export?format=doc&mode=" + mode);
                 assertEquals(200, docResp.statusCode());
                 assertTrue(docResp.headers().firstValue("Content-Type").orElse("").contains("application/msword"));
                 String mht = docResp.body();
@@ -423,13 +423,13 @@ class ErdIntegrationAndPlaywrightTest {
                     "positions", Map.of(
                             "Inventory", Map.of("x", 920, "y", 40),
                             "Locations", Map.of("x", 40, "y", 400)));
-            HttpResponse<String> customSvgResp = postString(http, baseUrl + "/api/v1/datasources/inventory/erd/export", postPayload);
+            HttpResponse<String> customSvgResp = postString(http, baseUrl + "/datasheets/default/api/v1/datasources/inventory/erd/export", postPayload);
             assertEquals(200, customSvgResp.statusCode());
             assertTrue(customSvgResp.body().contains("<svg "), "Custom SVG response missing svg root");
             assertTrue(customSvgResp.body().contains("data-erd-entity=\"Inventory\""));
 
             for (String fmt : List.of("html", "pdf", "docx", "doc")) {
-                HttpResponse<byte[]> customExport = postBytes(http, baseUrl + "/api/v1/datasources/inventory/erd/export", Map.of(
+                HttpResponse<byte[]> customExport = postBytes(http, baseUrl + "/datasheets/default/api/v1/datasources/inventory/erd/export", Map.of(
                         "format", fmt,
                         "mode", "overview",
                         "positions", Map.of("Inventory", Map.of("x", 600, "y", 100))));
@@ -477,7 +477,7 @@ class ErdIntegrationAndPlaywrightTest {
                     "effect", "ALLOW")).statusCode());
 
             // Limited user sees only Orders and no dangling relationships to restricted tables
-            HttpResponse<String> limitedErd = getAuthString(http, baseUrl + "/api/v1/datasources/inventory/erd", limitedToken);
+            HttpResponse<String> limitedErd = getAuthString(http, baseUrl + "/datasheets/default/api/v1/datasources/inventory/erd", limitedToken);
             assertEquals(200, limitedErd.statusCode(), limitedErd.body());
             JsonNode json = JsonSupport.MAPPER.readTree(limitedErd.body());
             assertEquals(1, json.path("entities").size());
@@ -487,8 +487,8 @@ class ErdIntegrationAndPlaywrightTest {
             assertFalse(limitedErd.body().contains("Suppliers"));
 
             // Unpermitted user receives 403
-            assertEquals(403, getAuthString(http, baseUrl + "/api/v1/datasources/inventory/erd", noneToken).statusCode());
-            assertEquals(403, getAuthString(http, baseUrl + "/api/v1/datasources/inventory/erd/export?format=html", noneToken).statusCode());
+            assertEquals(403, getAuthString(http, baseUrl + "/datasheets/default/api/v1/datasources/inventory/erd", noneToken).statusCode());
+            assertEquals(403, getAuthString(http, baseUrl + "/datasheets/default/api/v1/datasources/inventory/erd/export?format=html", noneToken).statusCode());
         }
     }
 
@@ -535,7 +535,7 @@ class ErdIntegrationAndPlaywrightTest {
                 invErdBtn.click();
                 assertThat(invErdBtn).hasClass(java.util.regex.Pattern.compile(".*\\bactive\\b.*"));
                 assertThat(page.locator("#erd-viewer-view")).isVisible();
-                assertThat(page.locator("#ds-location-input")).hasValue("ds://erd-pw-cell/inventory/erd");
+                assertThat(page.locator("#ds-location-input")).hasValue("ds://erd-pw-cell/datasheets/default/inventory/erd");
                 page.waitForSelector("#erd-svg [data-erd-entity='Inventory']");
                 assertEquals(6, page.locator("#erd-svg [data-erd-entity]").count());
                 assertEquals(6, page.locator("#erd-svg [data-erd-rel]").count());
@@ -691,7 +691,7 @@ class ErdIntegrationAndPlaywrightTest {
                 page.waitForSelector("#erd-svg [data-erd-entity='CostCenters']");
                 assertEquals(3, page.locator("#erd-svg [data-erd-entity]").count());
                 assertEquals(2, page.locator("#erd-svg [data-erd-rel]").count());
-                assertThat(page.locator("#ds-location-input")).hasValue("ds://erd-pw-cell/finance/erd");
+                assertThat(page.locator("#ds-location-input")).hasValue("ds://erd-pw-cell/datasheets/default/finance/erd");
 
                 // 6. Double-clicking entity card opens that SQL table; toolbar ERD button jumps back
                 Locator costCenters = page.locator("#erd-svg [data-erd-entity='CostCenters']");
@@ -703,7 +703,7 @@ class ErdIntegrationAndPlaywrightTest {
                 page.waitForSelector("#erd-svg [data-erd-entity='CostCenters']");
 
                 // 7. Creating a new table with FK updates ERD on refresh
-                assertEquals(201, postJson(http, baseUrl + "/api/v1/datasources/finance/tables", Map.of(
+                assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/datasources/finance/tables", Map.of(
                         "tableName", "AuditNotes",
                         "primaryKey", "id",
                         "columns", List.of(

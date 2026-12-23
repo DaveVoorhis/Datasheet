@@ -51,7 +51,7 @@ class DatabaseAndOpenApiUpgradeTest {
                     "readOnly", false);
 
             // 1. Test connection before registering
-            HttpResponse<String> testResp = sendJson(client, "POST", base + "/api/v1/datasources/test", dsPayload);
+            HttpResponse<String> testResp = sendJson(client, "POST", base + "/datasheets/default/api/v1/datasources/test", dsPayload);
             assertEquals(200, testResp.statusCode());
             JsonNode testJson = JsonSupport.MAPPER.readTree(testResp.body());
             assertTrue(testJson.get("ok").asBoolean());
@@ -59,7 +59,7 @@ class DatabaseAndOpenApiUpgradeTest {
             assertEquals(0, testJson.get("tableCount").asInt());
 
             // 2. Register the additional SQL database
-            HttpResponse<String> regResp = sendJson(client, "POST", base + "/api/v1/datasources", dsPayload);
+            HttpResponse<String> regResp = sendJson(client, "POST", base + "/datasheets/default/api/v1/datasources", dsPayload);
             assertEquals(201, regResp.statusCode());
 
             // 3. Create a brand-new table via declarative DDL endpoint
@@ -72,7 +72,7 @@ class DatabaseAndOpenApiUpgradeTest {
                             Map.of("name", "credit_limit", "datasheetType", "DECIMAL", "primaryKey", false, "nullable", true)
                     ));
             HttpResponse<String> createResp = sendJson(
-                    client, "POST", base + "/api/v1/datasources/analytics-db/tables", tableReq);
+                    client, "POST", base + "/datasheets/default/api/v1/datasources/analytics-db/tables", tableReq);
             assertEquals(201, createResp.statusCode(), createResp.body());
             JsonNode meta = JsonSupport.MAPPER.readTree(createResp.body());
             assertEquals("Customers", meta.get("tableName").asText());
@@ -80,17 +80,17 @@ class DatabaseAndOpenApiUpgradeTest {
 
             // Duplicate table creation returns 400
             HttpResponse<String> dupResp = sendJson(
-                    client, "POST", base + "/api/v1/datasources/analytics-db/tables", tableReq);
+                    client, "POST", base + "/datasheets/default/api/v1/datasources/analytics-db/tables", tableReq);
             assertEquals(400, dupResp.statusCode());
 
             // 4. Insert, read, and delete a row in the newly created table
             HttpResponse<String> insResp = sendJson(
-                    client, "POST", base + "/api/v1/datasources/analytics-db/tables/Customers/rows",
+                    client, "POST", base + "/datasheets/default/api/v1/datasources/analytics-db/tables/Customers/rows",
                     Map.of("email", "ada@example.com", "credit_limit", 2500.0));
             assertEquals(201, insResp.statusCode(), insResp.body());
 
             HttpResponse<String> rowsResp = sendJson(
-                    client, "GET", base + "/api/v1/datasources/analytics-db/tables/Customers/rows", null);
+                    client, "GET", base + "/datasheets/default/api/v1/datasources/analytics-db/tables/Customers/rows", null);
             assertEquals(200, rowsResp.statusCode());
             JsonNode rows = JsonSupport.MAPPER.readTree(rowsResp.body()).get("rows");
             assertEquals(1, rows.size());
@@ -99,7 +99,7 @@ class DatabaseAndOpenApiUpgradeTest {
             String pk = rows.get(0).get("id").asText();
 
             HttpResponse<String> delResp = sendJson(
-                    client, "DELETE", base + "/api/v1/datasources/analytics-db/tables/Customers/rows/" + pk, null);
+                    client, "DELETE", base + "/datasheets/default/api/v1/datasources/analytics-db/tables/Customers/rows/" + pk, null);
             assertEquals(200, delResp.statusCode());
         }
     }
@@ -115,7 +115,7 @@ class DatabaseAndOpenApiUpgradeTest {
             String base = "http://127.0.0.1:" + server.getActualPort();
 
             // 1. Writable SQLite datasource + table with initial row
-            HttpResponse<String> regRw = sendJson(client, "POST", base + "/api/v1/datasources", Map.of(
+            HttpResponse<String> regRw = sendJson(client, "POST", base + "/datasheets/default/api/v1/datasources", Map.of(
                     "id", "rw-db",
                     "jdbcUrl", "jdbc:sqlite:" + sharedDbPath.toAbsolutePath(),
                     "driverClassName", "org.sqlite.JDBC",
@@ -123,7 +123,7 @@ class DatabaseAndOpenApiUpgradeTest {
             assertEquals(201, regRw.statusCode());
 
             HttpResponse<String> createResp = sendJson(
-                    client, "POST", base + "/api/v1/datasources/rw-db/tables", Map.of(
+                    client, "POST", base + "/datasheets/default/api/v1/datasources/rw-db/tables", Map.of(
                             "tableName", "Assets",
                             "columns", List.of(
                                     Map.of("name", "id", "datasheetType", "INTEGER", "primaryKey", true, "autoIncrement", true, "nullable", false),
@@ -132,12 +132,12 @@ class DatabaseAndOpenApiUpgradeTest {
             assertTrue(JsonSupport.MAPPER.readTree(createResp.body()).get("canAddColumns").asBoolean());
 
             assertEquals(201, sendJson(
-                    client, "POST", base + "/api/v1/datasources/rw-db/tables/Assets/rows",
+                    client, "POST", base + "/datasheets/default/api/v1/datasources/rw-db/tables/Assets/rows",
                     Map.of("label", "Server-01")).statusCode());
 
             // 2. Add a nullable TEXT column
             HttpResponse<String> addNotesResp = sendJson(
-                    client, "POST", base + "/api/v1/datasources/rw-db/tables/Assets/columns",
+                    client, "POST", base + "/datasheets/default/api/v1/datasources/rw-db/tables/Assets/columns",
                     Map.of("name", "notes", "datasheetType", "TEXT", "nullable", true));
             assertEquals(201, addNotesResp.statusCode(), addNotesResp.body());
             JsonNode schemaAfterNotes = JsonSupport.MAPPER.readTree(addNotesResp.body());
@@ -146,57 +146,57 @@ class DatabaseAndOpenApiUpgradeTest {
 
             // 3. Add a NOT NULL INTEGER column with default value -> existing rows receive default and can be edited
             HttpResponse<String> addRackResp = sendJson(
-                    client, "POST", base + "/api/v1/datasources/rw-db/tables/Assets/columns",
+                    client, "POST", base + "/datasheets/default/api/v1/datasources/rw-db/tables/Assets/columns",
                     Map.of("name", "rack_unit", "datasheetType", "INTEGER", "nullable", false, "defaultValue", "42"));
             assertEquals(201, addRackResp.statusCode(), addRackResp.body());
             assertEquals(4, JsonSupport.MAPPER.readTree(addRackResp.body()).get("columns").size());
 
             HttpResponse<String> rowsResp = sendJson(
-                    client, "GET", base + "/api/v1/datasources/rw-db/tables/Assets/rows", null);
+                    client, "GET", base + "/datasheets/default/api/v1/datasources/rw-db/tables/Assets/rows", null);
             JsonNode firstRow = JsonSupport.MAPPER.readTree(rowsResp.body()).get("rows").get(0);
             assertEquals(42, firstRow.get("rack_unit").asInt());
 
             // Update the newly added column in an existing row via PATCH
             HttpResponse<String> patchResp = sendJson(
                     client, "PATCH",
-                    base + "/api/v1/datasources/rw-db/tables/Assets/rows/" + firstRow.get("id").asText(),
+                    base + "/datasheets/default/api/v1/datasources/rw-db/tables/Assets/rows/" + firstRow.get("id").asText(),
                     Map.of("notes", "Primary rack", "rack_unit", 12));
             assertEquals(200, patchResp.statusCode(), patchResp.body());
 
             // 4. Validation errors: duplicate column and NOT NULL without default -> 400
             assertEquals(400, sendJson(
-                    client, "POST", base + "/api/v1/datasources/rw-db/tables/Assets/columns",
+                    client, "POST", base + "/datasheets/default/api/v1/datasources/rw-db/tables/Assets/columns",
                     Map.of("name", "notes", "datasheetType", "STRING", "nullable", true)).statusCode());
             assertEquals(400, sendJson(
-                    client, "POST", base + "/api/v1/datasources/rw-db/tables/Assets/columns",
+                    client, "POST", base + "/datasheets/default/api/v1/datasources/rw-db/tables/Assets/columns",
                     Map.of("name", "required_no_default", "datasheetType", "STRING", "nullable", false)).statusCode());
 
             // 5. SQL VIEW reports canAddColumns=false and rejects ALTER with 403
             server.getDataService().executeUpdate("rw-db", "CREATE VIEW ActiveAssets AS SELECT id, label FROM Assets");
             HttpResponse<String> viewSchemaResp = sendJson(
-                    client, "GET", base + "/api/v1/datasources/rw-db/tables/ActiveAssets/schema", null);
+                    client, "GET", base + "/datasheets/default/api/v1/datasources/rw-db/tables/ActiveAssets/schema", null);
             assertEquals(200, viewSchemaResp.statusCode());
             assertFalse(JsonSupport.MAPPER.readTree(viewSchemaResp.body()).get("canAddColumns").asBoolean());
             assertEquals(403, sendJson(
-                    client, "POST", base + "/api/v1/datasources/rw-db/tables/ActiveAssets/columns",
+                    client, "POST", base + "/datasheets/default/api/v1/datasources/rw-db/tables/ActiveAssets/columns",
                     Map.of("name", "extra", "datasheetType", "STRING", "nullable", true)).statusCode());
 
             // 6. Read-only SQL datasource pointing to the same DB reports canAddColumns=false and rejects with 403
-            assertEquals(201, sendJson(client, "POST", base + "/api/v1/datasources", Map.of(
+            assertEquals(201, sendJson(client, "POST", base + "/datasheets/default/api/v1/datasources", Map.of(
                     "id", "ro-db",
                     "jdbcUrl", "jdbc:sqlite:" + sharedDbPath.toAbsolutePath(),
                     "driverClassName", "org.sqlite.JDBC",
                     "readOnly", true)).statusCode());
             HttpResponse<String> roSchemaResp = sendJson(
-                    client, "GET", base + "/api/v1/datasources/ro-db/tables/Assets/schema", null);
+                    client, "GET", base + "/datasheets/default/api/v1/datasources/ro-db/tables/Assets/schema", null);
             assertEquals(200, roSchemaResp.statusCode());
             assertFalse(JsonSupport.MAPPER.readTree(roSchemaResp.body()).get("canAddColumns").asBoolean());
             assertEquals(403, sendJson(
-                    client, "POST", base + "/api/v1/datasources/ro-db/tables/Assets/columns",
+                    client, "POST", base + "/datasheets/default/api/v1/datasources/ro-db/tables/Assets/columns",
                     Map.of("name", "forbidden_col", "datasheetType", "STRING", "nullable", true)).statusCode());
 
             // 7. Virtual grid (Hosted Endpoints) reports canAddColumns=false
-            HttpResponse<String> epSchemaResp = sendJson(client, "GET", base + "/api/v1/endpoints/schema", null);
+            HttpResponse<String> epSchemaResp = sendJson(client, "GET", base + "/datasheets/default/api/v1/endpoints/schema", null);
             assertEquals(200, epSchemaResp.statusCode());
             assertFalse(JsonSupport.MAPPER.readTree(epSchemaResp.body()).get("canAddColumns").asBoolean());
         }
@@ -300,7 +300,7 @@ class DatabaseAndOpenApiUpgradeTest {
 
             // 1. Preview remote YAML spec via specUrl
             HttpResponse<String> previewResp = sendJson(
-                    client, "POST", cellBase + "/api/v1/rest/preview-openapi",
+                    client, "POST", cellBase + "/datasheets/default/api/v1/rest/preview-openapi",
                     Map.of("specUrl", mockBase + "/openapi.yaml"));
             assertEquals(200, previewResp.statusCode(), previewResp.body());
             JsonNode preview = JsonSupport.MAPPER.readTree(previewResp.body());
@@ -310,7 +310,7 @@ class DatabaseAndOpenApiUpgradeTest {
 
             // 2. Import remote YAML spec with ${ENV_VAR} Bearer auth
             HttpResponse<String> importResp = sendJson(
-                    client, "POST", cellBase + "/api/v1/rest/import-openapi",
+                    client, "POST", cellBase + "/datasheets/default/api/v1/rest/import-openapi",
                     Map.of(
                             "id", "openai",
                             "specUrl", mockBase + "/openapi.yaml",
@@ -324,7 +324,7 @@ class DatabaseAndOpenApiUpgradeTest {
 
             // 3. Query Models virtual table — verifies $.data envelope auto-unwrapping + resolved Bearer token
             HttpResponse<String> modelsResp = sendJson(
-                    client, "GET", cellBase + "/api/v1/rest/openai/resources/Models/rows", null);
+                    client, "GET", cellBase + "/datasheets/default/api/v1/rest/openai/resources/Models/rows", null);
             assertEquals(200, modelsResp.statusCode(), modelsResp.body());
             JsonNode modelRows = JsonSupport.MAPPER.readTree(modelsResp.body()).get("rows");
             assertEquals(2, modelRows.size());
@@ -332,7 +332,7 @@ class DatabaseAndOpenApiUpgradeTest {
 
             // 4. Call RPC operation POST /chat/completions via Cell proxy
             HttpResponse<String> chatResp = sendJson(
-                    client, "POST", cellBase + "/api/v1/rest/openai/proxy",
+                    client, "POST", cellBase + "/datasheets/default/api/v1/rest/openai/proxy",
                     Map.of(
                             "method", "POST",
                             "path", "/chat/completions",

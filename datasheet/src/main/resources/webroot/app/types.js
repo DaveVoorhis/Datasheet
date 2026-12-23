@@ -44,7 +44,10 @@
  * @property {string} [engineVersion]
  * @property {string} [sdkVersion]
  * @property {any} [versions]
- * @property {any} [activeDatasheet]
+ * @property {string} [datasheetId]
+ * @property {string} [defaultDatasheetId]
+ * @property {string[]} [loadedDatasheetIds]
+ * @property {any} [datasheet]
  * @property {any[]} [datasources]
  * @property {any[]} [restDatasources]
  * @property {any[]} [dsDatasources]
@@ -103,6 +106,7 @@
 
 /**
  * @typedef {Object} AppState
+ * @property {string|null} currentDatasheetId
  * @property {CellInfo|null} cellInfo
  * @property {ActiveView|null} activeView
  * @property {boolean} showSystemDatasources

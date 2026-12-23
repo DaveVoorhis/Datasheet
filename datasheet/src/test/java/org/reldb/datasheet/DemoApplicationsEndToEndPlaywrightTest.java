@@ -62,7 +62,7 @@ class DemoApplicationsEndToEndPlaywrightTest {
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
-            exerciseOperationsPortal(context, http, baseUrl, "/apps/operations-portal", false);
+            exerciseOperationsPortal(context, http, baseUrl, "/datasheets/default/apps/operations-portal", false);
         }
 
         try (CellEngineServer server = new CellEngineServer(
@@ -75,7 +75,7 @@ class DemoApplicationsEndToEndPlaywrightTest {
 
             // Standalone isolation check: unrelated API blocked
             HttpResponse<String> blocked = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/datasources")).GET().build(),
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/datasources")).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(403, blocked.statusCode(), blocked.body());
             assertTrue(blocked.body().contains("STANDALONE_APP_MODE"), blocked.body());
@@ -349,7 +349,7 @@ class DemoApplicationsEndToEndPlaywrightTest {
              BrowserContext context = browser.newContext(new Browser.NewContextOptions().setViewportSize(1440, 960));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
-            exerciseFinanceConsole(context, http, "http://127.0.0.1:" + server.getActualPort(), "/apps/finance-console", false);
+            exerciseFinanceConsole(context, http, "http://127.0.0.1:" + server.getActualPort(), "/datasheets/default/apps/finance-console", false);
         }
 
         try (CellEngineServer server = new CellEngineServer(
@@ -450,7 +450,7 @@ class DemoApplicationsEndToEndPlaywrightTest {
              BrowserContext context = browser.newContext(new Browser.NewContextOptions().setViewportSize(1440, 960));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
-            exerciseWarehouseKiosk(context, http, "http://127.0.0.1:" + server.getActualPort(), "/apps/warehouse-kiosk", false);
+            exerciseWarehouseKiosk(context, http, "http://127.0.0.1:" + server.getActualPort(), "/datasheets/default/apps/warehouse-kiosk", false);
         }
 
         try (CellEngineServer server = new CellEngineServer(
@@ -462,14 +462,14 @@ class DemoApplicationsEndToEndPlaywrightTest {
             exerciseWarehouseKiosk(context, http, baseUrl, "/", true);
 
             // Backend read-only enforcement checks
-            HttpResponse<String> curEvt = postJson(http, baseUrl + "/api/v1/forms/inventory-manager-cb/events", Map.of(
+            HttpResponse<String> curEvt = postJson(http, baseUrl + "/datasheets/default/api/v1/forms/inventory-manager-cb/events", Map.of(
                     "eventType", "RECORD_CURRENT",
                     "formId", "inventory-manager-cb",
                     "primaryKey", "2",
                     "values", Map.of("id", 2, "stock", 48)));
             assertEquals(200, curEvt.statusCode(), curEvt.body());
 
-            HttpResponse<String> restockEvt = postJson(http, baseUrl + "/api/v1/forms/inventory-manager-cb/events", Map.of(
+            HttpResponse<String> restockEvt = postJson(http, baseUrl + "/datasheets/default/api/v1/forms/inventory-manager-cb/events", Map.of(
                     "eventType", "WIDGET_CLICK",
                     "formId", "inventory-manager-cb",
                     "widgetId", "btnRestock",
@@ -481,7 +481,7 @@ class DemoApplicationsEndToEndPlaywrightTest {
             assertTrue(restockEvt.body().contains("STANDALONE_APP_MODE"), restockEvt.body());
 
             // Confirm stock in DB remained 48
-            JsonNode invRows = getJson(http, baseUrl + "/api/v1/datasources/inventory/tables/Inventory/rows?limit=20").path("rows");
+            JsonNode invRows = getJson(http, baseUrl + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows?limit=20").path("rows");
             int sku1002Stock = -1;
             for (JsonNode row : invRows) {
                 if ("SKU-1002".equals(row.path("sku").asText())) {
@@ -490,12 +490,12 @@ class DemoApplicationsEndToEndPlaywrightTest {
             }
             assertEquals(48, sku1002Stock, "Read-only standalone event must not mutate Inventory.stock");
 
-            HttpResponse<String> execRes = postJson(http, baseUrl + "/api/v1/updates/sync-inventory-from-search/execute",
+            HttpResponse<String> execRes = postJson(http, baseUrl + "/datasheets/default/api/v1/updates/sync-inventory-from-search/execute",
                     Map.of("params", Map.of("min_stock", 20)));
             assertEquals(403, execRes.statusCode(), execRes.body());
             assertTrue(execRes.body().contains("STANDALONE_APP_MODE"), execRes.body());
 
-            HttpResponse<String> previewRes = postJson(http, baseUrl + "/api/v1/updates/sync-inventory-from-search/preview",
+            HttpResponse<String> previewRes = postJson(http, baseUrl + "/datasheets/default/api/v1/updates/sync-inventory-from-search/preview",
                     Map.of("params", Map.of("min_stock", 20)));
             assertEquals(200, previewRes.statusCode(), previewRes.body());
         }
@@ -576,7 +576,7 @@ class DemoApplicationsEndToEndPlaywrightTest {
         try (CellEngineServer server = new CellEngineServer(new CellConfig("qq-hosted-cell", "127.0.0.1", 0, hostedDir, true, null));
              BrowserContext context = browser.newContext(new Browser.NewContextOptions().setViewportSize(1440, 960))) {
             server.start();
-            exerciseQuoteCalculator(context, "http://127.0.0.1:" + server.getActualPort(), "/apps/quote-calculator", false);
+            exerciseQuoteCalculator(context, "http://127.0.0.1:" + server.getActualPort(), "/datasheets/default/apps/quote-calculator", false);
         }
 
         try (CellEngineServer server = new CellEngineServer(
@@ -638,7 +638,7 @@ class DemoApplicationsEndToEndPlaywrightTest {
         try (CellEngineServer server = new CellEngineServer(new CellConfig("wn-hosted-cell", "127.0.0.1", 0, hostedDir, true, null));
              BrowserContext context = browser.newContext(new Browser.NewContextOptions().setViewportSize(1440, 960))) {
             server.start();
-            exerciseWorkNotesDesk(context, "http://127.0.0.1:" + server.getActualPort(), "/apps/work-notes-desk", false);
+            exerciseWorkNotesDesk(context, "http://127.0.0.1:" + server.getActualPort(), "/datasheets/default/apps/work-notes-desk", false);
         }
 
         try (CellEngineServer server = new CellEngineServer(
@@ -723,7 +723,7 @@ class DemoApplicationsEndToEndPlaywrightTest {
 
         for (String fmt : formats) {
             HttpResponse<byte[]> res = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/reports/" + reportId + "/render?format=" + fmt + "&download=true"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/reports/" + reportId + "/render?format=" + fmt + "&download=true"))
                             .GET()
                             .build(),
                     HttpResponse.BodyHandlers.ofByteArray());

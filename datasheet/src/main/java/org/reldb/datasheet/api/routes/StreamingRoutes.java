@@ -7,23 +7,29 @@ import io.vertx.core.http.HttpVersion;
 import io.vertx.ext.web.Router;
 import io.vertx.ext.web.RoutingContext;
 import lombok.RequiredArgsConstructor;
-import org.reldb.datasheet.iam.IamAction;
-import org.reldb.datasheet.iam.IamPrincipal;
-import org.reldb.datasheet.iam.IamResourceType;
-import org.reldb.datasheet.stream.GridChangeEvent;
-import org.reldb.datasheet.stream.GridEventBus;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
 import org.reldb.datasheet.api.JsonSupport;
 import org.reldb.datasheet.api.PayloadCodec;
 import org.reldb.datasheet.api.RouterSupport;
+import org.reldb.datasheet.iam.IamAction;
+import org.reldb.datasheet.iam.IamPrincipal;
+import org.reldb.datasheet.iam.IamResourceType;
+import org.reldb.datasheet.store.DatasheetNotFoundException;
+import org.reldb.datasheet.store.DatasheetRuntime;
+import org.reldb.datasheet.stream.GridChangeEvent;
+import org.reldb.datasheet.stream.GridEventBus;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Route module for Streaming.
+ * Route module for datasheet-scoped SSE, row-editing presence, and WebSocket streams.
+ * Datasheet runtimes are always resolved asynchronously via {@code executeBlocking}
+ * so the Vert.x event loop never blocks during lazy hydration.
  */
 @RequiredArgsConstructor
 public class StreamingRoutes implements RouteModule {
@@ -32,39 +38,38 @@ public class StreamingRoutes implements RouteModule {
 
     @Override
     public void register(Router router) {
-        router.get("/api/v1/stream/events").handler(this::handleSseEvents);
-        router.get("/api/v1/stream/editing").blockingHandler(s.blocking(this::handleGetEditingSnapshot), false);
-        router.post("/api/v1/stream/editing").blockingHandler(s.blocking(this::handleUpdateEditingState), false);
-        router.get("/api/v1/ws/grid").handler(this::handleWebSocketGrid);
+        router.get(RouterSupport.DS_PREFIX + "/stream/events").handler(this::handleSseEvents);
+        router.get(RouterSupport.DS_PREFIX + "/stream/editing").blockingHandler(s.blockingDs(this::handleGetEditingSnapshot), false);
+        router.post(RouterSupport.DS_PREFIX + "/stream/editing").blockingHandler(s.blockingDs(this::handleUpdateEditingState), false);
+        router.get(RouterSupport.DS_PREFIX + "/ws/grid").handler(this::handleWebSocketGrid);
     }
 
-    private void handleGetEditingSnapshot(RoutingContext ctx) {
+    private void handleGetEditingSnapshot(RoutingContext ctx, DatasheetRuntime rt) {
         String rawDs = ctx.queryParams().get("datasourceId");
         String tableName = ctx.queryParams().get("tableName");
         if (rawDs == null || rawDs.isBlank() || tableName == null || tableName.isBlank()) {
             JsonSupport.sendError(ctx, 400, "Query parameters 'datasourceId' and 'tableName' are required");
             return;
         }
-        String canonicalDs = canonicalizeDatasourceId(rawDs);
+        String canonicalDs = canonicalizeDatasourceId(rt, rawDs);
         IamPrincipal principal = currentPrincipal(ctx);
         if (s.iamService != null && s.iamService.isAuthEnabled()
                 && !s.iamService.hasTablePermission(principal, canonicalDs, tableName, "read")) {
             JsonSupport.sendError(ctx, 403, "Forbidden: missing read permission on " + canonicalDs);
             return;
         }
-        String datasheetId = activeDatasheetId();
         Map<String, List<Map<String, Object>>> editingRows = s.rowEditingRegistry != null
-                ? s.rowEditingRegistry.snapshotForTable(datasheetId, canonicalDs, tableName.trim())
+                ? s.rowEditingRegistry.snapshotForTable(rt.getId(), canonicalDs, tableName.trim())
                 : Map.of();
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("datasheetId", datasheetId);
+        out.put("datasheetId", rt.getId());
         out.put("datasourceId", canonicalDs);
         out.put("tableName", tableName.trim());
         out.put("editingRows", editingRows);
         JsonSupport.sendJson(ctx, 200, out);
     }
 
-    private void handleUpdateEditingState(RoutingContext ctx) {
+    private void handleUpdateEditingState(RoutingContext ctx, DatasheetRuntime rt) {
         if (s.rowEditingRegistry == null) {
             JsonSupport.sendJson(ctx, 200, Map.of("status", "ok"));
             return;
@@ -97,7 +102,7 @@ public class StreamingRoutes implements RouteModule {
             JsonSupport.sendError(ctx, 400, "'datasourceId' and 'tableName' are required when rowKeys is non-empty");
             return;
         }
-        String canonicalDs = canonicalizeDatasourceId(rawDs);
+        String canonicalDs = canonicalizeDatasourceId(rt, rawDs);
         IamPrincipal principal = currentPrincipal(ctx);
         if (!rowKeys.isEmpty() && s.iamService != null && s.iamService.isAuthEnabled()
                 && !s.iamService.hasTablePermission(principal, canonicalDs, tableName, "update")) {
@@ -109,7 +114,7 @@ public class StreamingRoutes implements RouteModule {
                 principal.subject(),
                 principal.authenticated(),
                 surface,
-                activeDatasheetId(),
+                rt.getId(),
                 canonicalDs,
                 tableName,
                 rowKeys);
@@ -124,19 +129,14 @@ public class StreamingRoutes implements RouteModule {
         return s.iamService != null ? s.iamService.currentPrincipalOrDefault() : IamPrincipal.ANONYMOUS_LOCAL_ADMIN;
     }
 
-    private String activeDatasheetId() {
-        String id = s.datasheetManager != null ? s.datasheetManager.getActiveId() : null;
-        return (id == null || id.isBlank()) ? "default" : id;
-    }
-
-    private String canonicalizeDatasourceId(String rawDs) {
+    private static String canonicalizeDatasourceId(DatasheetRuntime rt, String rawDs) {
         if (rawDs == null) {
             return "";
         }
         String trimmed = rawDs.trim();
-        if (s.providerRegistry != null && !trimmed.isEmpty()) {
+        if (rt != null && !trimmed.isEmpty()) {
             try {
-                return s.providerRegistry.resolve(trimmed).canonicalizeDatasourceId(trimmed);
+                return rt.getProviderRegistry().resolve(trimmed).canonicalizeDatasourceId(trimmed);
             } catch (Exception ignored) {
             }
         }
@@ -159,18 +159,52 @@ public class StreamingRoutes implements RouteModule {
         return keys;
     }
 
-
     private void handleSseEvents(RoutingContext ctx) {
+        String dsScope;
+        try {
+            dsScope = RouterSupport.resolveDsIdParam(ctx);
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+            return;
+        }
         String dsFilter = ctx.queryParams().get("datasourceId");
         String tableFilter = ctx.queryParams().get("tableName");
         String clientId = ctx.queryParams().get("clientId");
         IamPrincipal principal = ctx.get(RouterSupport.CTX_PRINCIPAL);
-        if (s.iamService != null && s.iamService.isAuthEnabled() && dsFilter != null && !dsFilter.isBlank()) {
-            if (!s.iamService.hasTablePermission(principal, dsFilter, tableFilter == null ? "*" : tableFilter, "read")) {
-                JsonSupport.sendError(ctx, 403, "Forbidden: missing read permission on " + dsFilter);
+
+        ctx.vertx().executeBlocking(() -> {
+            if (!s.datasheetManager.exists(dsScope)) {
+                throw new DatasheetNotFoundException("Datasheet not found: " + dsScope);
+            }
+            if (s.iamService != null && s.iamService.isAuthEnabled() && dsFilter != null && !dsFilter.isBlank()) {
+                boolean allowed = s.iamService.evaluateForDatasheet(dsScope, () ->
+                        s.iamService.hasTablePermission(principal, dsFilter, tableFilter == null ? "*" : tableFilter, "read"));
+                if (!allowed) {
+                    throw new SecurityException("Forbidden: missing read permission on " + dsFilter);
+                }
+            }
+            return dsScope;
+        }, false).onFailure(err -> {
+            if (ctx.response().ended()) {
                 return;
             }
-        }
+            if (err instanceof DatasheetNotFoundException) {
+                JsonSupport.sendError(ctx, 404, err.getMessage());
+            } else if (err instanceof SecurityException) {
+                JsonSupport.sendError(ctx, 403, err.getMessage());
+            } else {
+                JsonSupport.sendError(ctx, 500, err.getMessage());
+            }
+        }).onSuccess(verifiedDsId -> openSseStream(ctx, verifiedDsId, dsFilter, tableFilter, clientId, principal));
+    }
+
+    private void openSseStream(
+            RoutingContext ctx,
+            String dsScope,
+            String dsFilter,
+            String tableFilter,
+            String clientId,
+            IamPrincipal principal) {
         io.vertx.core.Context vertxCtx = ctx.vertx().getOrCreateContext();
         HttpServerResponse resp = ctx.response();
         resp.setChunked(true)
@@ -183,6 +217,7 @@ public class StreamingRoutes implements RouteModule {
         try {
             String connectedJson = JsonSupport.MAPPER.writeValueAsString(Map.of(
                     "cellId", s.config.cellId(),
+                    "datasheetId", dsScope,
                     "status", "CONNECTED"));
             resp.write("event: connected\ndata: " + connectedJson + "\n\n");
         } catch (Exception e) {
@@ -195,8 +230,8 @@ public class StreamingRoutes implements RouteModule {
         }
 
         GridEventBus.Subscription sub = s.eventBus.subscribe(event -> {
-            if (event.matchesFilter(dsFilter, tableFilter)) {
-                if (isEventBlocked(principal, event)) {
+            if (event.matchesFilter(dsScope, dsFilter, tableFilter)) {
+                if (isEventBlocked(dsScope, principal, event)) {
                     return;
                 }
                 vertxCtx.runOnContext(_ -> {
@@ -234,7 +269,7 @@ public class StreamingRoutes implements RouteModule {
         resp.exceptionHandler(_ -> cleanup.run());
     }
 
-    private boolean isEventBlocked(IamPrincipal principal, GridChangeEvent event) {
+    private boolean isEventBlocked(String dsScope, IamPrincipal principal, GridChangeEvent event) {
         if (s.iamService == null || !s.iamService.isAuthEnabled()) {
             return false;
         }
@@ -244,37 +279,75 @@ public class StreamingRoutes implements RouteModule {
         if (event.datasourceId() == null || event.datasourceId().isBlank()) {
             return true;
         }
-        String type = event.eventType() == null ? "" : event.eventType().toUpperCase(java.util.Locale.ROOT);
+        String type = event.eventType() == null ? "" : event.eventType().toUpperCase(Locale.ROOT);
         String tbl = (event.tableName() == null || event.tableName().isBlank()) ? "*" : event.tableName();
-        if (type.startsWith("FORM_")) {
-            return !s.iamService.hasResourcePermission(principal, IamResourceType.FORM, tbl, IamAction.READ);
-        }
-        if (type.startsWith("REPORT_")) {
-            return !s.iamService.hasResourcePermission(principal, IamResourceType.REPORT, tbl, IamAction.READ);
-        }
-        if (type.startsWith("APP_")) {
-            return !s.iamService.hasResourcePermission(principal, IamResourceType.APPLICATION, tbl, IamAction.READ);
-        }
-        if (type.startsWith("UPDATE_")) {
-            return !s.iamService.hasResourcePermission(principal, IamResourceType.UPDATE, tbl, IamAction.READ);
-        }
-        return !s.iamService.hasTablePermission(principal, event.datasourceId(), tbl, "read");
+        return Boolean.FALSE.equals(s.iamService.evaluateForDatasheet(dsScope, () -> {
+            if (type.startsWith("FORM_")) {
+                return s.iamService.hasResourcePermission(principal, IamResourceType.FORM, tbl, IamAction.READ);
+            }
+            if (type.startsWith("REPORT_")) {
+                return s.iamService.hasResourcePermission(principal, IamResourceType.REPORT, tbl, IamAction.READ);
+            }
+            if (type.startsWith("APP_")) {
+                return s.iamService.hasResourcePermission(principal, IamResourceType.APPLICATION, tbl, IamAction.READ);
+            }
+            if (type.startsWith("UPDATE_")) {
+                return s.iamService.hasResourcePermission(principal, IamResourceType.UPDATE, tbl, IamAction.READ);
+            }
+            return s.iamService.hasTablePermission(principal, event.datasourceId(), tbl, "read");
+        }));
     }
 
     private void handleWebSocketGrid(RoutingContext ctx) {
+        String dsScope;
+        try {
+            dsScope = RouterSupport.resolveDsIdParam(ctx);
+        } catch (IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+            return;
+        }
         IamPrincipal principal = ctx.get(RouterSupport.CTX_PRINCIPAL);
         String initialDs = ctx.queryParams().get("datasourceId");
         String initialTable = ctx.queryParams().get("tableName");
         String clientId = ctx.queryParams().get("clientId");
         PayloadCodec.Format initialFormat = PayloadCodec.parseFormat(ctx.queryParams().get("format"));
 
-        if (s.iamService != null && s.iamService.isAuthEnabled() && initialDs != null && !initialDs.isBlank()) {
-            if (!s.iamService.hasTablePermission(principal, initialDs, initialTable == null ? "*" : initialTable, "read")) {
-                JsonSupport.sendError(ctx, 403, "Forbidden: missing read permission on " + initialDs);
+        ctx.request().pause();
+        ctx.vertx().executeBlocking(() -> {
+            if (!s.datasheetManager.exists(dsScope)) {
+                throw new DatasheetNotFoundException("Datasheet not found: " + dsScope);
+            }
+            if (s.iamService != null && s.iamService.isAuthEnabled() && initialDs != null && !initialDs.isBlank()) {
+                boolean allowed = s.iamService.evaluateForDatasheet(dsScope, () ->
+                        s.iamService.hasTablePermission(principal, initialDs, initialTable == null ? "*" : initialTable, "read"));
+                if (!allowed) {
+                    throw new SecurityException("Forbidden: missing read permission on " + initialDs);
+                }
+            }
+            return dsScope;
+        }, false).onFailure(err -> {
+            if (ctx.response().ended()) {
                 return;
             }
-        }
+            if (err instanceof DatasheetNotFoundException) {
+                JsonSupport.sendError(ctx, 404, err.getMessage());
+            } else if (err instanceof SecurityException) {
+                JsonSupport.sendError(ctx, 403, err.getMessage());
+            } else {
+                JsonSupport.sendError(ctx, 500, err.getMessage());
+            }
+        }).onSuccess(verifiedDsId -> openGridWebSocket(
+                ctx, verifiedDsId, principal, initialDs, initialTable, clientId, initialFormat));
+    }
 
+    private void openGridWebSocket(
+            RoutingContext ctx,
+            String dsScope,
+            IamPrincipal principal,
+            String initialDs,
+            String initialTable,
+            String clientId,
+            PayloadCodec.Format initialFormat) {
         AtomicReference<String> dsFilterRef = new AtomicReference<>(initialDs);
         AtomicReference<String> tableFilterRef = new AtomicReference<>(initialTable);
         AtomicReference<PayloadCodec.Format> formatRef = new AtomicReference<>(initialFormat);
@@ -291,11 +364,12 @@ public class StreamingRoutes implements RouteModule {
             sendWsFrame(ws, formatRef.get(), Map.of(
                     "eventType", "CONNECTED",
                     "cellId", s.config.cellId(),
+                    "datasheetId", dsScope,
                     "format", formatRef.get().formatName()));
 
             GridEventBus.Subscription sub = s.eventBus.subscribe(event -> {
-                if (event.matchesFilter(dsFilterRef.get(), tableFilterRef.get())) {
-                    if (isEventBlocked(principal, event)) {
+                if (event.matchesFilter(dsScope, dsFilterRef.get(), tableFilterRef.get())) {
+                    if (isEventBlocked(dsScope, principal, event)) {
                         return;
                     }
                     vertxCtx.runOnContext(_ -> {
@@ -324,7 +398,7 @@ public class StreamingRoutes implements RouteModule {
 
             ws.textMessageHandler(msg -> {
                 lastActivityMs.set(System.currentTimeMillis());
-                handleWsClientMessage(ws, principal, clientId, editingClientIdRef, msg, dsFilterRef, tableFilterRef, formatRef);
+                handleWsClientMessage(ws, dsScope, principal, clientId, editingClientIdRef, msg, dsFilterRef, tableFilterRef, formatRef);
             });
             Runnable onWsClose = () -> {
                 ctx.vertx().cancelTimer(pingTimerId);
@@ -350,6 +424,7 @@ public class StreamingRoutes implements RouteModule {
 
     private void handleWsClientMessage(
             io.vertx.core.http.ServerWebSocket ws,
+            String dsScope,
             IamPrincipal principal,
             String clientId,
             AtomicReference<String> editingClientIdRef,
@@ -369,7 +444,7 @@ public class StreamingRoutes implements RouteModule {
                         s.rowEditingRegistry.touchClient(clientId);
                     }
                 }
-                sendWsFrame(ws, formatRef.get(), Map.of("eventType", "PONG", "cellId", s.config.cellId()));
+                sendWsFrame(ws, formatRef.get(), Map.of("eventType", "PONG", "cellId", s.config.cellId(), "datasheetId", dsScope));
             } else if ("editing".equalsIgnoreCase(type)) {
                 if (s.rowEditingRegistry == null) {
                     return;
@@ -391,12 +466,14 @@ public class StreamingRoutes implements RouteModule {
                     }
                     return;
                 }
-                String canonicalDs = canonicalizeDatasourceId(rawDs);
+                DatasheetRuntime rt = s.datasheetManager.getLoadedRuntime(dsScope);
+                String canonicalDs = canonicalizeDatasourceId(rt, rawDs);
                 IamPrincipal effPrincipal = principal != null
                         ? principal
                         : (s.iamService != null ? s.iamService.currentPrincipalOrDefault() : IamPrincipal.ANONYMOUS_LOCAL_ADMIN);
                 if (!rowKeys.isEmpty() && s.iamService != null && s.iamService.isAuthEnabled()
-                        && !s.iamService.hasTablePermission(effPrincipal, canonicalDs, tableName, "update")) {
+                        && !Boolean.TRUE.equals(s.iamService.evaluateForDatasheet(dsScope, () ->
+                                s.iamService.hasTablePermission(effPrincipal, canonicalDs, tableName, "update")))) {
                     sendWsFrame(ws, formatRef.get(), Map.of(
                             "eventType", "ERROR",
                             "status", 403,
@@ -408,7 +485,7 @@ public class StreamingRoutes implements RouteModule {
                         effPrincipal.subject(),
                         effPrincipal.authenticated(),
                         surface,
-                        activeDatasheetId(),
+                        dsScope,
                         canonicalDs,
                         tableName,
                         rowKeys);
@@ -417,7 +494,9 @@ public class StreamingRoutes implements RouteModule {
                 String newTbl = RouterSupport.textOrNull(node, "tableName");
                 String fmt = RouterSupport.textOrNull(node, "format");
                 if (s.iamService != null && s.iamService.isAuthEnabled() && newDs != null && !newDs.isBlank()) {
-                    if (!s.iamService.hasTablePermission(principal, newDs, newTbl == null ? "*" : newTbl, "read")) {
+                    boolean allowed = Boolean.TRUE.equals(s.iamService.evaluateForDatasheet(dsScope, () ->
+                            s.iamService.hasTablePermission(principal, newDs, newTbl == null ? "*" : newTbl, "read")));
+                    if (!allowed) {
                         sendWsFrame(ws, formatRef.get(), Map.of(
                                 "eventType", "ERROR",
                                 "status", 403,
@@ -436,6 +515,7 @@ public class StreamingRoutes implements RouteModule {
                 }
                 Map<String, Object> ack = new LinkedHashMap<>();
                 ack.put("eventType", "SUBSCRIBED");
+                ack.put("datasheetId", dsScope);
                 ack.put("datasourceId", dsFilterRef.get());
                 ack.put("tableName", tableFilterRef.get());
                 ack.put("format", formatRef.get().formatName());

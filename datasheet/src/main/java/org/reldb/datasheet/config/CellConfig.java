@@ -33,12 +33,42 @@ public record CellConfig(
         String standaloneAppId,
         String corsOrigins,
         String workerSecret,
-        IamStorageConfig iamStorage) {
+        IamStorageConfig iamStorage,
+        String standaloneDatasheetId) {
 
     public CellConfig {
         if (iamStorage == null) {
             iamStorage = IamStorageConfig.defaults();
         }
+        standaloneDatasheetId = blankToNull(standaloneDatasheetId);
+    }
+
+    /**
+     * Backward-compatible 18-argument constructor prior to standalone datasheet scoping.
+     */
+    public CellConfig(
+            String cellId,
+            String host,
+            int port,
+            Path dataDir,
+            boolean bootstrapDemo,
+            String workerBaseUrl,
+            String pythonWorkerBaseUrl,
+            String jsWorkerBaseUrl,
+            boolean authEnabled,
+            String jwtSecret,
+            String jwtPublicKeyPem,
+            String jwksJson,
+            String jwtIssuer,
+            String jwtAudience,
+            String standaloneAppId,
+            String corsOrigins,
+            String workerSecret,
+            IamStorageConfig iamStorage) {
+        this(cellId, host, port, dataDir, bootstrapDemo, workerBaseUrl,
+                pythonWorkerBaseUrl, jsWorkerBaseUrl, authEnabled, jwtSecret,
+                jwtPublicKeyPem, jwksJson, jwtIssuer, jwtAudience,
+                standaloneAppId, corsOrigins, workerSecret, iamStorage, null);
     }
 
     /**
@@ -139,7 +169,8 @@ public record CellConfig(
         return new CellConfig(
                 cellId, host, port, dataDir, bootstrapDemo, workerBaseUrl,
                 pythonWorkerBaseUrl, jsWorkerBaseUrl, authEnabled, jwtSecret,
-                jwtPublicKeyPem, jwksJson, jwtIssuer, jwtAudience, standaloneAppId, corsOrigins, workerSecret, iamStorage);
+                jwtPublicKeyPem, jwksJson, jwtIssuer, jwtAudience, standaloneAppId, corsOrigins, workerSecret,
+                iamStorage, standaloneDatasheetId);
     }
 
     public CellConfig withIamStorage(IamStorageConfig newIamStorage) {
@@ -147,24 +178,29 @@ public record CellConfig(
                 cellId, host, port, dataDir, bootstrapDemo, workerBaseUrl,
                 pythonWorkerBaseUrl, jsWorkerBaseUrl, authEnabled, jwtSecret,
                 jwtPublicKeyPem, jwksJson, jwtIssuer, jwtAudience, standaloneAppId, corsOrigins, workerSecret,
-                newIamStorage == null ? IamStorageConfig.defaults() : newIamStorage);
+                newIamStorage == null ? IamStorageConfig.defaults() : newIamStorage, standaloneDatasheetId);
     }
 
     public CellConfig withHostPort(String newHost, int newPort) {
         return new CellConfig(
                 cellId, newHost, newPort, dataDir, bootstrapDemo, workerBaseUrl,
                 pythonWorkerBaseUrl, jsWorkerBaseUrl, authEnabled, jwtSecret,
-                jwtPublicKeyPem, jwksJson, jwtIssuer, jwtAudience, standaloneAppId, corsOrigins, workerSecret, iamStorage);
+                jwtPublicKeyPem, jwksJson, jwtIssuer, jwtAudience, standaloneAppId, corsOrigins, workerSecret,
+                iamStorage, standaloneDatasheetId);
     }
 
     public CellConfig withStandaloneApp(String newStandaloneAppId) {
+        return withStandaloneApp(newStandaloneAppId, standaloneDatasheetId);
+    }
+
+    public CellConfig withStandaloneApp(String newStandaloneAppId, String newStandaloneDatasheetId) {
         String normalized = blankToNull(newStandaloneAppId);
         return new CellConfig(
                 cellId, host, port, dataDir, bootstrapDemo, workerBaseUrl,
                 pythonWorkerBaseUrl, jsWorkerBaseUrl, authEnabled, jwtSecret,
                 jwtPublicKeyPem, jwksJson, jwtIssuer, jwtAudience,
                 normalized == null ? null : ApplicationDefinition.normalizeId(normalized),
-                corsOrigins, workerSecret, iamStorage);
+                corsOrigins, workerSecret, iamStorage, blankToNull(newStandaloneDatasheetId));
     }
 
     public static CellConfig fromEnvironment() {
@@ -214,6 +250,9 @@ public record CellConfig(
         String rawStandaloneApp = resolve(
                 cliApp, env, sysProps, "DATASHEET_STANDALONE_APP", "datasheet.standalone.app", null);
         String standaloneAppId = rawStandaloneApp == null ? null : ApplicationDefinition.normalizeId(rawStandaloneApp);
+        String cliDs = cli.get("datasheet") != null ? cli.get("datasheet") : cli.get("standalone-datasheet");
+        String standaloneDatasheetId = blankToNull(resolve(
+                cliDs, env, sysProps, "DATASHEET_STANDALONE_DATASHEET", "datasheet.standalone.datasheet", null));
 
         String iamDbUrl = blankToNull(resolve(cli.get("iam-db-url"), env, sysProps,
                 "DATASHEET_IAM_DB_URL", "datasheet.iam.db.url", null));
@@ -263,7 +302,8 @@ public record CellConfig(
                 blankToNull(standaloneAppId),
                 corsOrigins,
                 workerSecret,
-                iamStorage);
+                iamStorage,
+                standaloneDatasheetId);
     }
 
     public record IamMigrationCliOptions(
@@ -526,6 +566,7 @@ public record CellConfig(
             if ("cell-id".equals(key) || "host".equals(key) || "port".equals(key)
                     || "data-dir".equals(key) || "seed-dir".equals(key) || "bootstrap".equals(key)
                     || "app".equals(key) || "standalone-app".equals(key) || "deploy-app".equals(key)
+                    || "datasheet".equals(key) || "standalone-datasheet".equals(key)
                     || "cors-origins".equals(key)
                     || "iam-db-url".equals(key) || "iam-db-user".equals(key) || "iam-db-password".equals(key)
                     || "iam-db-driver".equals(key) || "public-base-url".equals(key) || "bootstrap-admin".equals(key)

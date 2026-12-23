@@ -95,7 +95,7 @@ export function formatApiErrorMessage(data, fallbackStatus = "") {
 }
 
 export function migrateDatasourceViewStateKeys(kinds, oldId, newId) {
-    const wsId = state.cellInfo?.activeDatasheet?.id || "default";
+    const wsId = state.currentDatasheetId || state.cellInfo?.datasheet?.id || state.cellInfo?.datasheetId || "default";
     for (const k of kinds) {
         const prefix = `${wsId}::${k}:${oldId}:`;
         for (const key of Object.keys(state.viewStates || {})) {

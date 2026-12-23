@@ -2,7 +2,6 @@ package org.reldb.datasheet.mcp;
 
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
-import lombok.Setter;
 import org.reldb.datasheet.app.ApplicationPackageService;
 import org.reldb.datasheet.app.ApplicationSchemas;
 import org.reldb.datasheet.app.ApplicationService;
@@ -12,7 +11,6 @@ import org.reldb.datasheet.catalog.JdbcDataService;
 import org.reldb.datasheet.catalog.SchemaIntrospector;
 import org.reldb.datasheet.code.CodeWorkspaceManager;
 import org.reldb.datasheet.config.CellConfig;
-import org.reldb.datasheet.store.DatasheetManager;
 import org.reldb.datasheet.derived.DerivedDataService;
 import org.reldb.datasheet.derived.DerivedDatasourceCatalog;
 import org.reldb.datasheet.endpoint.EndpointDispatcher;
@@ -52,22 +50,26 @@ import org.reldb.datasheet.resource.ExternalDsCatalog;
 import org.reldb.datasheet.resource.ExternalDsDataService;
 import org.reldb.datasheet.rest.RestDataService;
 import org.reldb.datasheet.rest.RestDatasourceCatalog;
+import org.reldb.datasheet.sdk.DatasheetType;
+import org.reldb.datasheet.sdk.TableMetadata;
+import org.reldb.datasheet.store.DatasheetContext;
+import org.reldb.datasheet.store.DatasheetManager;
+import org.reldb.datasheet.store.DatasheetRuntime;
 import org.reldb.datasheet.tx.TransactionCoordinator;
 import org.reldb.datasheet.type.DatasheetTypeService;
 import org.reldb.datasheet.update.UpdateCatalog;
 import org.reldb.datasheet.update.UpdateService;
-import org.reldb.datasheet.sdk.DatasheetType;
-import org.reldb.datasheet.sdk.TableMetadata;
 
 import java.io.Serial;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Shared service container and IAM/schema helper context for modular MCP tool implementations.
+ * Shared Cell-level service container and per-request {@link DatasheetRuntime} delegator
+ * for modular MCP tool implementations.
  */
-@Getter
 @RequiredArgsConstructor
 public class McpServerContext {
 
@@ -86,97 +88,152 @@ public class McpServerContext {
         }
     }
 
-    private final CellConfig config;
-    private final DatasourceCatalog catalog;
-    private final RestDatasourceCatalog restCatalog;
-    private final ExternalDsCatalog externalDsCatalog;
-    private final DerivedDatasourceCatalog derivedCatalog;
-    private final SchemaIntrospector introspector;
-    private final JdbcDataService dataService;
-    private final RestDataService restDataService;
-    private final ExternalDsDataService externalDsDataService;
-    private final DerivedDataService derivedDataService;
-    private final ExposedResourceService exposedResourceService;
-    private final DataProviderRegistry providerRegistry;
-    private final GitRepositoryManager gitManager;
-    private final HookRegistry hookRegistry;
-    private final LogicExecutor logicExecutor;
-    private final GuardedMutationService mutationService;
-    private final EndpointRegistry endpointRegistry;
-    private final EndpointDispatcher endpointDispatcher;
-    private final GitEndpointManifestLoader manifestLoader;
-    private final CellRegistry cellRegistry;
-    private final DatasheetManager datasheetManager;
+    public record SessionState(AtomicReference<String> selectedDatasheetId, boolean fixedDatasheet) {
+        public String currentDatasheetId(DatasheetManager dm) {
+            String sel = selectedDatasheetId == null ? null : selectedDatasheetId.get();
+            return (sel != null && !sel.isBlank()) ? sel : dm.getDefaultDatasheetId();
+        }
+    }
 
-    @Setter private volatile IamService iamService;
-    @Setter private volatile GitArtifactService artifactService;
-    @Setter private volatile WorkerPoolRegistry workerPool;
-    @Setter private volatile TransactionCoordinator txCoordinator;
-    @Setter private volatile LiquibaseMigrationService migrationService;
-    @Setter private volatile DatabaseMigratorService databaseMigratorService;
-    @Setter private volatile LookupRegistry lookupRegistry;
-    @Setter private volatile LookupService lookupService;
-    @Setter private volatile ProgrammaticDatasourceCatalog programmaticCatalog;
-    @Setter private volatile ProgrammaticDataService programmaticDataService;
-    @Setter private volatile FileDatasourceCatalog fileCatalog;
-    @Setter private volatile FileDataService fileDataService;
-    @Setter private volatile DatasheetTypeService typeService;
-    @Setter private volatile FormService formService;
-    @Setter private volatile FormCodeBehindService formCodeBehindService;
-    @Setter private volatile FormViewWriteService formViewWriteService;
-    @Setter private volatile SubformQueryService subformQueryService;
-    @Setter private volatile ApplicationService applicationService;
-    @Setter private volatile ApplicationPackageService applicationPackageService;
-    @Setter private volatile DatasheetBackupService datasheetBackupService;
-    @Setter private volatile CodeWorkspaceManager codeWorkspaceManager;
-    @Setter private volatile ReportService reportService;
-    @Setter private volatile ReportExportService reportExportService;
-    @Setter private volatile ReportCodeBehindService reportCodeBehindService;
-    @Setter private volatile UpdateCatalog updateCatalog;
-    @Setter private volatile UpdateService updateService;
+    private static final ThreadLocal<SessionState> SESSION_STATE = new ThreadLocal<>();
+
+    public static SessionState getSessionState() {
+        return SESSION_STATE.get();
+    }
+
+    public static void setSessionState(SessionState state) {
+        if (state == null) {
+            SESSION_STATE.remove();
+        } else {
+            SESSION_STATE.set(state);
+        }
+    }
+
+    @Getter private final CellConfig config;
+    @Getter private final DatasheetManager datasheetManager;
+    @Getter private final DatasheetBackupService datasheetBackupService;
+    @Getter private final IamService iamService;
+    @Getter private final WorkerPoolRegistry workerPool;
+    @Getter private final TransactionCoordinator txCoordinator;
+
+    public String getCurrentDatasheetId() {
+        String ctxId = DatasheetContext.currentId();
+        if (ctxId != null && !ctxId.isBlank()) {
+            return ctxId;
+        }
+        SessionState session = SESSION_STATE.get();
+        if (session != null) {
+            return session.currentDatasheetId(datasheetManager);
+        }
+        return datasheetManager.getDefaultDatasheetId();
+    }
+
+    public boolean canSwitchSessionDatasheet() {
+        SessionState session = SESSION_STATE.get();
+        return session == null || !session.fixedDatasheet();
+    }
+
+    public void setSessionDatasheetId(String id) {
+        SessionState session = SESSION_STATE.get();
+        if (session != null && session.fixedDatasheet()) {
+            String fixed = session.currentDatasheetId(datasheetManager);
+            if (!fixed.equalsIgnoreCase(id)) {
+                throw new IllegalArgumentException(
+                        "This MCP session is pinned to datasheet '" + fixed + "' and cannot switch to '" + id + "'");
+            }
+            return;
+        }
+        if (session != null && session.selectedDatasheetId() != null) {
+            session.selectedDatasheetId().set(id);
+        }
+    }
+
+    public DatasheetRuntime getRuntime() {
+        DatasheetRuntime rt = DatasheetContext.current();
+        if (rt != null) {
+            return rt;
+        }
+        return datasheetManager.getOrLoadRuntime(getCurrentDatasheetId());
+    }
+
+    // Delegating per-datasheet getters resolved against the bound DatasheetRuntime
+    public DatasourceCatalog getCatalog() { return getRuntime().getCatalog(); }
+    public RestDatasourceCatalog getRestCatalog() { return getRuntime().getRestCatalog(); }
+    public ExternalDsCatalog getExternalDsCatalog() { return getRuntime().getExternalDsCatalog(); }
+    public DerivedDatasourceCatalog getDerivedCatalog() { return getRuntime().getDerivedCatalog(); }
+    public SchemaIntrospector getIntrospector() { return getRuntime().getIntrospector(); }
+    public JdbcDataService getDataService() { return getRuntime().getDataService(); }
+    public RestDataService getRestDataService() { return getRuntime().getRestDataService(); }
+    public ExternalDsDataService getExternalDsDataService() { return getRuntime().getExternalDsDataService(); }
+    public DerivedDataService getDerivedDataService() { return getRuntime().getDerivedDataService(); }
+    public ExposedResourceService getExposedResourceService() { return getRuntime().getExposedResourceService(); }
+    public DataProviderRegistry getProviderRegistry() { return getRuntime().getProviderRegistry(); }
+    public GitRepositoryManager getGitManager() { return getRuntime().getGitManager(); }
+    public HookRegistry getHookRegistry() { return getRuntime().getHookRegistry(); }
+    public LogicExecutor getLogicExecutor() { return getRuntime().getLogicExecutor(); }
+    public GuardedMutationService getMutationService() { return getRuntime().getMutationService(); }
+    public EndpointRegistry getEndpointRegistry() { return getRuntime().getEndpointRegistry(); }
+    public EndpointDispatcher getEndpointDispatcher() { return getRuntime().getEndpointDispatcher(); }
+    public GitEndpointManifestLoader getManifestLoader() { return getRuntime().getManifestLoader(); }
+    public CellRegistry getCellRegistry() { return getRuntime().getCellRegistry(); }
+    public GitArtifactService getArtifactService() { return getRuntime().getGitArtifactService(); }
+    public LiquibaseMigrationService getMigrationService() { return getRuntime().getMigrationService(); }
+    public DatabaseMigratorService getDatabaseMigratorService() { return getRuntime().getDatabaseMigratorService(); }
+    public LookupRegistry getLookupRegistry() { return getRuntime().getLookupRegistry(); }
+    public LookupService getLookupService() { return getRuntime().getLookupService(); }
+    public ProgrammaticDatasourceCatalog getProgrammaticCatalog() { return getRuntime().getProgrammaticCatalog(); }
+    public ProgrammaticDataService getProgrammaticDataService() { return getRuntime().getProgrammaticDataService(); }
+    public FileDatasourceCatalog getFileCatalog() { return getRuntime().getFileCatalog(); }
+    public FileDataService getFileDataService() { return getRuntime().getFileDataService(); }
+    public DatasheetTypeService getTypeService() { return getRuntime().getTypeService(); }
+    public FormService getFormService() { return getRuntime().getFormService(); }
+    public FormCodeBehindService getFormCodeBehindService() { return getRuntime().getFormCodeBehindService(); }
+    public FormViewWriteService getFormViewWriteService() { return getRuntime().getFormViewWriteService(); }
+    public SubformQueryService getSubformQueryService() { return getRuntime().getSubformQueryService(); }
+    public ApplicationService getApplicationService() { return getRuntime().getApplicationService(); }
+    public ApplicationPackageService getApplicationPackageService() { return getRuntime().getApplicationPackageService(); }
+    public CodeWorkspaceManager getCodeWorkspaceManager() { return getRuntime().getCodeWorkspaceManager(); }
+    public ReportService getReportService() { return getRuntime().getReportService(); }
+    public ReportExportService getReportExportService() { return getRuntime().getReportExportService(); }
+    public ReportCodeBehindService getReportCodeBehindService() { return getRuntime().getReportCodeBehindService(); }
+    public UpdateCatalog getUpdateCatalog() { return getRuntime().getUpdateCatalog(); }
+    public UpdateService getUpdateService() { return getRuntime().getUpdateService(); }
 
     public void requireAdmin() {
-        IamService iam = this.iamService;
-        if (iam != null) {
-            iam.requireAdmin();
+        if (iamService != null) {
+            iamService.requireAdmin();
         }
     }
 
     public void requireResourcePermission(IamResourceType type, String resourceId, IamAction action) {
-        IamService iam = this.iamService;
-        if (iam != null) {
-            iam.requireResourcePermission(type, resourceId, action);
+        if (iamService != null) {
+            iamService.requireResourcePermission(type, resourceId, action);
         }
     }
 
     public void requireNotExplicitlyDenied(IamResourceType type, String resourceId, IamAction action) {
-        IamService iam = this.iamService;
-        if (iam != null) {
-            iam.requireNotExplicitlyDenied(type, resourceId, action);
+        if (iamService != null) {
+            iamService.requireNotExplicitlyDenied(type, resourceId, action);
         }
     }
 
     public void requireDatasourcePermission(String datasourceId, IamAction action) {
-        IamService iam = this.iamService;
-        if (iam != null) {
-            iam.requireDatasourcePermission(canonicalizeDatasourceId(datasourceId), action);
+        if (iamService != null) {
+            iamService.requireDatasourcePermission(canonicalizeDatasourceId(datasourceId), action);
         }
     }
 
     public boolean canReadResource(IamResourceType type, String resourceId) {
-        IamService iam = this.iamService;
-        return iam == null || !iam.isAuthEnabled()
-                || iam.hasResourcePermission(iam.currentPrincipalOrDefault(), type, resourceId, IamAction.READ);
+        return iamService == null || !iamService.isAuthEnabled()
+                || iamService.hasResourcePermission(iamService.currentPrincipalOrDefault(), type, resourceId, IamAction.READ);
     }
 
     public boolean isAuthEnabled() {
-        IamService iam = this.iamService;
-        return iam != null && iam.isAuthEnabled();
+        return iamService != null && iamService.isAuthEnabled();
     }
 
     public boolean isAdmin() {
-        IamService iam = this.iamService;
-        return iam == null || !iam.isAuthEnabled() || iam.isAdmin(iam.currentPrincipalOrDefault());
+        return iamService == null || !iamService.isAuthEnabled() || iamService.isAdmin(iamService.currentPrincipalOrDefault());
     }
 
     public String canonicalizeDatasourceId(String dsId) {
@@ -184,7 +241,7 @@ public class McpServerContext {
             return dsId;
         }
         try {
-            GridDataProvider provider = providerRegistry.resolve(dsId);
+            GridDataProvider provider = getProviderRegistry().resolve(dsId);
             return provider.canonicalizeDatasourceId(dsId);
         } catch (Exception ignored) {
             return dsId;
@@ -192,36 +249,32 @@ public class McpServerContext {
     }
 
     public void requireTablePermission(String dsId, String tableName, String action) {
-        IamService iam = this.iamService;
-        if (iam != null) {
+        if (iamService != null) {
             String canonical = canonicalizeDatasourceId(dsId);
-            iam.requireTablePermission(canonical, tableName, action);
+            iamService.requireTablePermission(canonical, tableName, action);
         }
     }
 
     public List<String> filterReadableTables(String dsId, List<String> tables) {
-        IamService iam = this.iamService;
-        if (iam == null || !iam.isAuthEnabled() || tables == null) {
+        if (iamService == null || !iamService.isAuthEnabled() || tables == null) {
             return tables;
         }
-        var principal = iam.currentPrincipalOrDefault();
+        var principal = iamService.currentPrincipalOrDefault();
         String canonical = canonicalizeDatasourceId(dsId);
         return tables.stream()
-                .filter(t -> iam.hasTablePermission(principal, canonical, t, "read"))
+                .filter(t -> iamService.hasTablePermission(principal, canonical, t, "read"))
                 .toList();
     }
 
     public TableMetadata enrichSchema(TableMetadata meta) {
-        LookupService ls = this.lookupService;
-        TableMetadata enriched = ls != null ? ls.enrichSchema(meta) : meta;
-        DatasheetTypeService ts = this.typeService;
-        return ts != null ? ts.enrichSchema(enriched) : enriched;
+        TableMetadata enriched = getLookupService().enrichSchema(meta);
+        return getTypeService().enrichSchema(enriched);
     }
 
     public DatasheetType parseDatasheetType(String raw, String customType) {
-        DatasheetTypeService ts = this.typeService;
+        DatasheetTypeService ts = getTypeService();
         if (raw == null || raw.isBlank()) {
-            if (customType != null && !customType.isBlank() && ts != null) {
+            if (customType != null && !customType.isBlank()) {
                 return ts.resolveBaseType(customType);
             }
             return DatasheetType.STRING;
@@ -232,10 +285,7 @@ public class McpServerContext {
                 return t;
             }
         }
-        if (ts != null) {
-            return ts.resolveBaseType(norm);
-        }
-        return DatasheetType.STRING;
+        return ts.resolveBaseType(norm);
     }
 
     public static boolean shouldPersistCatalogMutation(String dsId) {

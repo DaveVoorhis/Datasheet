@@ -4,27 +4,29 @@ import io.vertx.core.http.HttpMethod;
 import io.vertx.ext.web.Router;
 import io.vertx.ext.web.RoutingContext;
 import lombok.RequiredArgsConstructor;
+import org.reldb.datasheet.api.HttpEtagSupport;
+import org.reldb.datasheet.api.JsonSupport;
+import org.reldb.datasheet.api.PayloadCodec;
+import org.reldb.datasheet.api.RouterSupport;
 import org.reldb.datasheet.endpoint.EndpointDefinition;
 import org.reldb.datasheet.endpoint.EndpointRegistry;
 import org.reldb.datasheet.endpoint.OpenApiGenerator;
 import org.reldb.datasheet.form.EndpointFormGenerator;
 import org.reldb.datasheet.provider.GridDataProvider;
-import org.reldb.datasheet.system.SystemSchemas;
 import org.reldb.datasheet.sdk.EndpointResponse;
 import org.reldb.datasheet.sdk.QueryResult;
 import org.reldb.datasheet.sdk.TableMetadata;
+import org.reldb.datasheet.store.DatasheetRuntime;
+import org.reldb.datasheet.system.SystemSchemas;
+
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import org.reldb.datasheet.api.HttpEtagSupport;
-import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.api.PayloadCodec;
-import org.reldb.datasheet.api.RouterSupport;
 
 /**
- * Route module for SystemAndEndpoint.
+ * Route module for datasheet-scoped {@code cell:system} tables and hosted REST endpoints.
  */
 @RequiredArgsConstructor
 public class SystemAndEndpointRoutes implements RouteModule {
@@ -33,30 +35,30 @@ public class SystemAndEndpointRoutes implements RouteModule {
 
     @Override
     public void register(Router router) {
-        router.get("/api/v1/system/tables").blockingHandler(s.blocking(this::handleListSystemTables), false);
-        router.get("/api/v1/system/tables/:table/schema").blockingHandler(s.blocking(this::handleSystemTableSchema), false);
-        router.get("/api/v1/system/tables/:table/rows").blockingHandler(s.blocking(this::handleListSystemRows), false);
-        router.post("/api/v1/system/tables/:table/rows").blockingHandler(s.blocking(this::handleInsertSystemRow), false);
-        router.patch("/api/v1/system/tables/:table/rows/:pk").blockingHandler(s.blocking(this::handleUpdateSystemRow), false);
-        router.put("/api/v1/system/tables/:table/rows/:pk").blockingHandler(s.blocking(this::handleUpdateSystemRow), false);
-        router.delete("/api/v1/system/tables/:table/rows/:pk").blockingHandler(s.blocking(this::handleDeleteSystemRow), false);
-        router.get("/api/v1/endpoints").blockingHandler(s.blocking(this::handleListEndpoints), false);
-        router.get("/api/v1/endpoints/schema").blockingHandler(s.blocking(this::handleEndpointsSchema), false);
-        router.get("/api/v1/endpoints/rows").blockingHandler(s.blocking(this::handleEndpointsRows), false);
-        router.get("/api/v1/endpoints/openapi.json").blockingHandler(s.blocking(this::handleOpenApi), false);
-        router.post("/api/v1/endpoints/reload/:repo").blockingHandler(s.blocking(this::handleReloadEndpointsManifest), false);
-        router.post("/api/v1/endpoints").blockingHandler(s.blocking(this::handleRegisterEndpoint), false);
-        router.get("/api/v1/endpoints/:endpointId/form-spec").blockingHandler(s.blocking(this::handleEndpointFormSpec), false);
-        router.patch("/api/v1/endpoints/:endpointId").blockingHandler(s.blocking(this::handlePatchEndpoint), false);
-        router.delete("/api/v1/endpoints/:endpointId").blockingHandler(s.blocking(this::handleDeleteEndpoint), false);
-        router.route("/endpoints").blockingHandler(s.blocking(this::handleHostedEndpoint), false);
-        router.route("/endpoints/*").blockingHandler(s.blocking(this::handleHostedEndpoint), false);
+        String p = RouterSupport.DS_PREFIX;
+        router.get(p + "/api/v1/system/tables").blockingHandler(s.blockingDs(this::handleListSystemTables), false);
+        router.get(p + "/api/v1/system/tables/:table/schema").blockingHandler(s.blockingDs(this::handleSystemTableSchema), false);
+        router.get(p + "/api/v1/system/tables/:table/rows").blockingHandler(s.blockingDs(this::handleListSystemRows), false);
+        router.post(p + "/api/v1/system/tables/:table/rows").blockingHandler(s.blockingDs(this::handleInsertSystemRow), false);
+        router.patch(p + "/api/v1/system/tables/:table/rows/:pk").blockingHandler(s.blockingDs(this::handleUpdateSystemRow), false);
+        router.put(p + "/api/v1/system/tables/:table/rows/:pk").blockingHandler(s.blockingDs(this::handleUpdateSystemRow), false);
+        router.delete(p + "/api/v1/system/tables/:table/rows/:pk").blockingHandler(s.blockingDs(this::handleDeleteSystemRow), false);
+        router.get(p + "/api/v1/endpoints").blockingHandler(s.blockingDs(this::handleListEndpoints), false);
+        router.get(p + "/api/v1/endpoints/schema").blockingHandler(s.blockingDs(this::handleEndpointsSchema), false);
+        router.get(p + "/api/v1/endpoints/rows").blockingHandler(s.blockingDs(this::handleEndpointsRows), false);
+        router.get(p + "/api/v1/endpoints/openapi.json").blockingHandler(s.blockingDs(this::handleOpenApi), false);
+        router.post(p + "/api/v1/endpoints/reload/:repo").blockingHandler(s.blockingDs(this::handleReloadEndpointsManifest), false);
+        router.post(p + "/api/v1/endpoints").blockingHandler(s.blockingDs(this::handleRegisterEndpoint), false);
+        router.get(p + "/api/v1/endpoints/:endpointId/form-spec").blockingHandler(s.blockingDs(this::handleEndpointFormSpec), false);
+        router.patch(p + "/api/v1/endpoints/:endpointId").blockingHandler(s.blockingDs(this::handlePatchEndpoint), false);
+        router.delete(p + "/api/v1/endpoints/:endpointId").blockingHandler(s.blockingDs(this::handleDeleteEndpoint), false);
+        router.route(p + "/endpoints").blockingHandler(s.blockingDs(this::handleHostedEndpoint), false);
+        router.route(p + "/endpoints/*").blockingHandler(s.blockingDs(this::handleHostedEndpoint), false);
     }
 
-
-    private void handleListSystemTables(RoutingContext ctx) {
+    private void handleListSystemTables(RoutingContext ctx, DatasheetRuntime rt) {
         try {
-            GridDataProvider provider = s.providerRegistry.resolve(SystemSchemas.SYSTEM_DATASOURCE_ID);
+            GridDataProvider provider = rt.getProviderRegistry().resolve(SystemSchemas.SYSTEM_DATASOURCE_ID);
             List<String> tables = s.filterReadableTables(
                     SystemSchemas.SYSTEM_DATASOURCE_ID,
                     provider.listTables(SystemSchemas.SYSTEM_DATASOURCE_ID));
@@ -69,24 +71,24 @@ public class SystemAndEndpointRoutes implements RouteModule {
         }
     }
 
-    private void handleSystemTableSchema(RoutingContext ctx) {
+    private void handleSystemTableSchema(RoutingContext ctx, DatasheetRuntime rt) {
         String table = ctx.pathParam("table");
         try {
             s.iamService.requireTablePermission(SystemSchemas.SYSTEM_DATASOURCE_ID, table, "read");
-            GridDataProvider provider = s.providerRegistry.resolve(SystemSchemas.SYSTEM_DATASOURCE_ID);
-            TableMetadata meta = s.enrichSchema(provider.inspectTable(SystemSchemas.SYSTEM_DATASOURCE_ID, table));
+            GridDataProvider provider = rt.getProviderRegistry().resolve(SystemSchemas.SYSTEM_DATASOURCE_ID);
+            TableMetadata meta = s.enrichSchema(rt, provider.inspectTable(SystemSchemas.SYSTEM_DATASOURCE_ID, table));
             JsonSupport.sendJsonWithEtag(ctx, 200, meta, "no-cache");
         } catch (Exception e) {
             RouterSupport.sendResourceException(ctx, e, 500);
         }
     }
 
-    private void handleListSystemRows(RoutingContext ctx) {
+    private void handleListSystemRows(RoutingContext ctx, DatasheetRuntime rt) {
         String table = ctx.pathParam("table");
         RouterSupport.RowPageQuery q = RouterSupport.RowPageQuery.from(ctx);
         try {
             s.iamService.requireTablePermission(SystemSchemas.SYSTEM_DATASOURCE_ID, table, "read");
-            GridDataProvider provider = s.providerRegistry.resolve(SystemSchemas.SYSTEM_DATASOURCE_ID);
+            GridDataProvider provider = rt.getProviderRegistry().resolve(SystemSchemas.SYSTEM_DATASOURCE_ID);
             QueryResult result = provider.listRows(
                     SystemSchemas.SYSTEM_DATASOURCE_ID, table, RouterSupport.collectQueryParams(ctx),
                     q.limit(), q.offset(), q.cursor(), q.sortBy(), q.sortDir(),
@@ -97,39 +99,39 @@ public class SystemAndEndpointRoutes implements RouteModule {
         }
     }
 
-    private void handleInsertSystemRow(RoutingContext ctx) {
-        s.executeGuardedInsert(ctx, SystemSchemas.SYSTEM_DATASOURCE_ID, ctx.pathParam("table"));
+    private void handleInsertSystemRow(RoutingContext ctx, DatasheetRuntime rt) {
+        s.executeGuardedInsert(ctx, rt, SystemSchemas.SYSTEM_DATASOURCE_ID, ctx.pathParam("table"));
     }
 
-    private void handleUpdateSystemRow(RoutingContext ctx) {
+    private void handleUpdateSystemRow(RoutingContext ctx, DatasheetRuntime rt) {
         String override = HttpMethod.PUT.equals(ctx.request().method()) ? "PUT" : null;
-        s.executeGuardedUpdate(ctx, SystemSchemas.SYSTEM_DATASOURCE_ID, ctx.pathParam("table"), ctx.pathParam("pk"), override);
+        s.executeGuardedUpdate(ctx, rt, SystemSchemas.SYSTEM_DATASOURCE_ID, ctx.pathParam("table"), ctx.pathParam("pk"), override);
     }
 
-    private void handleDeleteSystemRow(RoutingContext ctx) {
-        s.executeGuardedDelete(ctx, SystemSchemas.SYSTEM_DATASOURCE_ID, ctx.pathParam("table"), ctx.pathParam("pk"));
+    private void handleDeleteSystemRow(RoutingContext ctx, DatasheetRuntime rt) {
+        s.executeGuardedDelete(ctx, rt, SystemSchemas.SYSTEM_DATASOURCE_ID, ctx.pathParam("table"), ctx.pathParam("pk"));
     }
 
-    private void handleListEndpoints(RoutingContext ctx) {
-        JsonSupport.sendJson(ctx, 200, Map.of("endpoints", s.endpointRegistry.listAll()));
+    private void handleListEndpoints(RoutingContext ctx, DatasheetRuntime rt) {
+        JsonSupport.sendJson(ctx, 200, Map.of("endpoints", rt.getEndpointRegistry().listAll()));
     }
 
-    private void handleEndpointsSchema(RoutingContext ctx) {
-        JsonSupport.sendJsonWithEtag(ctx, 200, s.enrichSchema(EndpointRegistry.gridSchema()), "no-cache");
+    private void handleEndpointsSchema(RoutingContext ctx, DatasheetRuntime rt) {
+        JsonSupport.sendJsonWithEtag(ctx, 200, s.enrichSchema(rt, EndpointRegistry.gridSchema()), "no-cache");
     }
 
-    private void handleEndpointsRows(RoutingContext ctx) {
-        JsonSupport.sendJson(ctx, 200, s.endpointRegistry.toGridRows());
+    private void handleEndpointsRows(RoutingContext ctx, DatasheetRuntime rt) {
+        JsonSupport.sendJson(ctx, 200, rt.getEndpointRegistry().toGridRows());
     }
 
-    private void handleRegisterEndpoint(RoutingContext ctx) {
+    private void handleRegisterEndpoint(RoutingContext ctx, DatasheetRuntime rt) {
         try {
             s.iamService.requireAdmin();
             EndpointDefinition def = JsonSupport.readBody(ctx, EndpointDefinition.class);
-            EndpointDefinition saved = s.endpointRegistry.register(def);
-            s.datasheetManager.persistActive();
+            EndpointDefinition saved = rt.getEndpointRegistry().register(def);
+            rt.persist();
             if (s.eventBus != null) {
-                s.eventBus.publish("ENDPOINTS_UPDATED", null, saved.endpointId());
+                s.eventBus.publishForDatasheet(rt.getId(), "ENDPOINTS_UPDATED", null, saved.endpointId());
             }
             JsonSupport.sendJson(ctx, 201, saved);
         } catch (SecurityException e) {
@@ -139,15 +141,15 @@ public class SystemAndEndpointRoutes implements RouteModule {
         }
     }
 
-    private void handlePatchEndpoint(RoutingContext ctx) {
+    private void handlePatchEndpoint(RoutingContext ctx, DatasheetRuntime rt) {
         String endpointId = ctx.pathParam("endpointId");
         try {
             s.iamService.requireAdmin();
             Map<String, Object> updates = JsonSupport.readBodyMap(ctx);
-            EndpointDefinition updated = s.endpointRegistry.patch(endpointId, updates);
-            s.datasheetManager.persistActive();
+            EndpointDefinition updated = rt.getEndpointRegistry().patch(endpointId, updates);
+            rt.persist();
             if (s.eventBus != null) {
-                s.eventBus.publish("ENDPOINTS_UPDATED", null, updated.endpointId());
+                s.eventBus.publishForDatasheet(rt.getId(), "ENDPOINTS_UPDATED", null, updated.endpointId());
             }
             JsonSupport.sendJson(ctx, 200, Map.of("status", "UPDATED", "endpoint", updated));
         } catch (SecurityException e) {
@@ -159,17 +161,17 @@ public class SystemAndEndpointRoutes implements RouteModule {
         }
     }
 
-    private void handleDeleteEndpoint(RoutingContext ctx) {
+    private void handleDeleteEndpoint(RoutingContext ctx, DatasheetRuntime rt) {
         String endpointId = ctx.pathParam("endpointId");
         try {
             s.iamService.requireAdmin();
-            if (!s.endpointRegistry.remove(endpointId)) {
+            if (!rt.getEndpointRegistry().remove(endpointId)) {
                 JsonSupport.sendError(ctx, 404, "Endpoint not found: " + endpointId);
                 return;
             }
-            s.datasheetManager.persistActive();
+            rt.persist();
             if (s.eventBus != null) {
-                s.eventBus.publish("ENDPOINTS_UPDATED", null, endpointId);
+                s.eventBus.publishForDatasheet(rt.getId(), "ENDPOINTS_UPDATED", null, endpointId);
             }
             JsonSupport.sendJson(ctx, 200, Map.of("status", "deleted", "endpointId", endpointId));
         } catch (SecurityException e) {
@@ -177,14 +179,14 @@ public class SystemAndEndpointRoutes implements RouteModule {
         }
     }
 
-    private void handleReloadEndpointsManifest(RoutingContext ctx) {
+    private void handleReloadEndpointsManifest(RoutingContext ctx, DatasheetRuntime rt) {
         String repo = ctx.pathParam("repo");
         try {
             s.iamService.requireAdmin();
-            int loaded = s.manifestLoader.reloadRepo(repo);
-            s.datasheetManager.persistActive();
+            int loaded = rt.getManifestLoader().reloadRepo(repo);
+            rt.persist();
             if (s.eventBus != null) {
-                s.eventBus.publish("ENDPOINTS_UPDATED", "git:" + repo, null);
+                s.eventBus.publishForDatasheet(rt.getId(), "ENDPOINTS_UPDATED", "git:" + repo, null);
             }
             JsonSupport.sendJson(ctx, 200, Map.of("status", "RELOADED", "repo", repo, "endpointsLoaded", loaded));
         } catch (SecurityException e) {
@@ -196,9 +198,9 @@ public class SystemAndEndpointRoutes implements RouteModule {
         }
     }
 
-    private void handleEndpointFormSpec(RoutingContext ctx) {
+    private void handleEndpointFormSpec(RoutingContext ctx, DatasheetRuntime rt) {
         String endpointId = ctx.pathParam("endpointId");
-        var opt = s.endpointRegistry.findById(endpointId);
+        var opt = rt.getEndpointRegistry().findById(endpointId);
         if (opt.isEmpty()) {
             JsonSupport.sendError(ctx, 404, "Endpoint not found: " + endpointId);
             return;
@@ -210,9 +212,9 @@ public class SystemAndEndpointRoutes implements RouteModule {
                 && ep.tableName() != null && !ep.tableName().isBlank()) {
             try {
                 s.iamService.requireTablePermission(ep.datasourceId(), ep.tableName(), "read");
-                GridDataProvider provider = s.providerRegistry.resolve(ep.datasourceId());
+                GridDataProvider provider = rt.getProviderRegistry().resolve(ep.datasourceId());
                 String canonicalDs = provider.canonicalizeDatasourceId(ep.datasourceId());
-                tableMeta = s.enrichSchema(provider.inspectTable(canonicalDs, ep.tableName()));
+                tableMeta = s.enrichSchema(rt, provider.inspectTable(canonicalDs, ep.tableName()));
             } catch (Exception ignored) {
                 // Return descriptor without table column enrichment if table is inaccessible
             }
@@ -220,17 +222,14 @@ public class SystemAndEndpointRoutes implements RouteModule {
         JsonSupport.sendJsonWithEtag(ctx, 200, EndpointFormGenerator.describeHostedEndpoint(ep, tableMeta), "no-cache");
     }
 
-    private void handleOpenApi(RoutingContext ctx) {
+    private void handleOpenApi(RoutingContext ctx, DatasheetRuntime rt) {
         Map<String, Object> spec = OpenApiGenerator.generate(
-                s.config.cellId(), s.resolveRequestBaseUrl(ctx), s.endpointRegistry.listAll());
+                s.config.cellId(), rt.getId(), s.resolveRequestBaseUrl(ctx), rt.getEndpointRegistry().listAll());
         JsonSupport.sendJsonWithEtag(ctx, 200, spec, "no-cache");
     }
 
-    private void handleHostedEndpoint(RoutingContext ctx) {
-        String fullPath = ctx.request().path();
-        String relativePath = fullPath.length() > "/endpoints".length()
-                ? fullPath.substring("/endpoints".length())
-                : "/";
+    private void handleHostedEndpoint(RoutingContext ctx, DatasheetRuntime rt) {
+        String relativePath = stripDatasheetEndpointsPrefix(ctx.request().path());
         String method = ctx.request().method().name();
         String txId = ctx.request().getHeader("X-Datasheet-Tx");
 
@@ -278,7 +277,7 @@ public class SystemAndEndpointRoutes implements RouteModule {
                 ? headers
                 : HttpEtagSupport.copyWithoutHeader(headers, "If-None-Match");
 
-        EndpointResponse response = s.endpointDispatcher.dispatch(
+        EndpointResponse response = rt.getEndpointDispatcher().dispatch(
                 method, relativePath, RouterSupport.collectQueryParams(ctx), dispatchHeaders, parsedBody, rawBody, txId);
 
         boolean isGetOrHead = "GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method);
@@ -314,5 +313,18 @@ public class SystemAndEndpointRoutes implements RouteModule {
         } else {
             JsonSupport.sendJson(ctx, status, response.getBody());
         }
+    }
+
+    public static String stripDatasheetEndpointsPrefix(String fullPath) {
+        if (fullPath == null || fullPath.isBlank()) {
+            return "/";
+        }
+        String marker = "/endpoints";
+        int idx = fullPath.indexOf(marker);
+        if (idx >= 0) {
+            String tail = fullPath.substring(idx + marker.length());
+            return tail.isEmpty() ? "/" : tail;
+        }
+        return fullPath;
     }
 }

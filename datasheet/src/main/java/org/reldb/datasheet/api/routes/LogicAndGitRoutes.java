@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.vertx.ext.web.Router;
 import io.vertx.ext.web.RoutingContext;
 import lombok.RequiredArgsConstructor;
+import org.reldb.datasheet.api.JsonSupport;
+import org.reldb.datasheet.api.RouterSupport;
 import org.reldb.datasheet.endpoint.GitEndpointManifestLoader;
 import org.reldb.datasheet.execution.CompositeLogicExecutor;
 import org.reldb.datasheet.execution.GitArtifactService;
@@ -14,6 +16,8 @@ import org.reldb.datasheet.git.GitGridSchemas;
 import org.reldb.datasheet.sdk.ActionResponse;
 import org.reldb.datasheet.sdk.CellContext;
 import org.reldb.datasheet.sdk.TriggerEvent;
+import org.reldb.datasheet.store.DatasheetRuntime;
+
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -21,11 +25,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.api.RouterSupport;
 
 /**
- * Route module for LogicAndGit.
+ * Route module for Cell-level worker pool management and datasheet-scoped
+ * logic plugins, hooks, artifacts, and Git repositories.
  */
 @RequiredArgsConstructor
 public class LogicAndGitRoutes implements RouteModule {
@@ -34,42 +37,45 @@ public class LogicAndGitRoutes implements RouteModule {
 
     @Override
     public void register(Router router) {
-        router.get("/api/v1/logic/plugins").blockingHandler(s.blocking(this::handleListPlugins), false);
-        router.get("/api/v1/logic/hooks").blockingHandler(s.blocking(this::handleListHooks), false);
-        router.post("/api/v1/logic/hooks").blockingHandler(s.blocking(this::handleRegisterHook), false);
-        router.delete("/api/v1/logic/hooks/:hookId").blockingHandler(s.blocking(this::handleDeleteHook), false);
-        router.post("/api/v1/logic/invoke/:plugin").blockingHandler(s.blocking(this::handleInvokePlugin), false);
-        router.get("/api/v1/logic/artifacts").blockingHandler(s.blocking(this::handleListArtifacts), false);
-        router.post("/api/v1/logic/artifacts/build").blockingHandler(s.blocking(this::handleBuildArtifact), false);
+        // Cell-level worker pool routes
         router.get("/api/v1/logic/workers").blockingHandler(s.blocking(this::handleListWorkers), false);
         router.post("/api/v1/logic/workers").blockingHandler(s.blocking(this::handleRegisterWorker), false);
         router.delete("/api/v1/logic/workers/:id").blockingHandler(s.blocking(this::handleRemoveWorker), false);
-        router.get("/api/v1/logic/repos").blockingHandler(s.blocking(this::handleListRepos), false);
-        router.get("/api/v1/logic/repos/:repo/tables").blockingHandler(s.blocking(this::handleListGitTables), false);
-        router.get("/api/v1/logic/repos/:repo/tables/:table/schema").blockingHandler(s.blocking(this::handleGitTableSchema), false);
-        router.get("/api/v1/logic/repos/:repo/commits").blockingHandler(s.blocking(this::handleListCommits), false);
-        router.get("/api/v1/logic/repos/:repo/branches").blockingHandler(s.blocking(this::handleListBranches), false);
-        router.get("/api/v1/logic/repos/:repo/files").blockingHandler(s.blocking(this::handleListFiles), false);
-        router.put("/api/v1/logic/repos/:repo/files/*").blockingHandler(s.blocking(this::handleUpsertGitFile), false);
+
+        // Datasheet-scoped logic & Git routes
+        String p = RouterSupport.DS_PREFIX;
+        router.get(p + "/api/v1/logic/plugins").blockingHandler(s.blockingDs(this::handleListPlugins), false);
+        router.get(p + "/api/v1/logic/hooks").blockingHandler(s.blockingDs(this::handleListHooks), false);
+        router.post(p + "/api/v1/logic/hooks").blockingHandler(s.blockingDs(this::handleRegisterHook), false);
+        router.delete(p + "/api/v1/logic/hooks/:hookId").blockingHandler(s.blockingDs(this::handleDeleteHook), false);
+        router.post(p + "/api/v1/logic/invoke/:plugin").blockingHandler(s.blockingDs(this::handleInvokePlugin), false);
+        router.get(p + "/api/v1/logic/artifacts").blockingHandler(s.blockingDs(this::handleListArtifacts), false);
+        router.post(p + "/api/v1/logic/artifacts/build").blockingHandler(s.blockingDs(this::handleBuildArtifact), false);
+        router.get(p + "/api/v1/logic/repos").blockingHandler(s.blockingDs(this::handleListRepos), false);
+        router.get(p + "/api/v1/logic/repos/:repo/tables").blockingHandler(s.blockingDs(this::handleListGitTables), false);
+        router.get(p + "/api/v1/logic/repos/:repo/tables/:table/schema").blockingHandler(s.blockingDs(this::handleGitTableSchema), false);
+        router.get(p + "/api/v1/logic/repos/:repo/commits").blockingHandler(s.blockingDs(this::handleListCommits), false);
+        router.get(p + "/api/v1/logic/repos/:repo/branches").blockingHandler(s.blockingDs(this::handleListBranches), false);
+        router.get(p + "/api/v1/logic/repos/:repo/files").blockingHandler(s.blockingDs(this::handleListFiles), false);
+        router.put(p + "/api/v1/logic/repos/:repo/files/*").blockingHandler(s.blockingDs(this::handleUpsertGitFile), false);
     }
 
-
-    private void handleListPlugins(RoutingContext ctx) {
+    private void handleListPlugins(RoutingContext ctx, DatasheetRuntime rt) {
         JsonSupport.sendJson(ctx, 200, Map.of(
-                "plugins", s.logicExecutor.listAvailablePlugins(),
-                "pluginDescriptors", s.logicExecutor.listPluginDescriptors()));
+                "plugins", rt.getLogicExecutor().listAvailablePlugins(),
+                "pluginDescriptors", rt.getLogicExecutor().listPluginDescriptors()));
     }
 
-    private void handleListHooks(RoutingContext ctx) {
-        JsonSupport.sendJson(ctx, 200, Map.of("hooks", s.hookRegistry.listAll()));
+    private void handleListHooks(RoutingContext ctx, DatasheetRuntime rt) {
+        JsonSupport.sendJson(ctx, 200, Map.of("hooks", rt.getHookRegistry().listAll()));
     }
 
-    private void handleRegisterHook(RoutingContext ctx) {
+    private void handleRegisterHook(RoutingContext ctx, DatasheetRuntime rt) {
         try {
             s.iamService.requireAdmin();
             PluginHook hook = JsonSupport.readBody(ctx, PluginHook.class);
-            PluginHook saved = s.hookRegistry.register(hook);
-            s.datasheetManager.persistActive();
+            PluginHook saved = rt.getHookRegistry().register(hook);
+            rt.persist();
             JsonSupport.sendJson(ctx, 201, saved);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
@@ -78,22 +84,22 @@ public class LogicAndGitRoutes implements RouteModule {
         }
     }
 
-    private void handleDeleteHook(RoutingContext ctx) {
+    private void handleDeleteHook(RoutingContext ctx, DatasheetRuntime rt) {
         String hookId = ctx.pathParam("hookId");
         try {
             s.iamService.requireAdmin();
-            if (!s.hookRegistry.remove(hookId)) {
+            if (!rt.getHookRegistry().remove(hookId)) {
                 JsonSupport.sendError(ctx, 404, "Hook not found: " + hookId);
                 return;
             }
-            s.datasheetManager.persistActive();
+            rt.persist();
             JsonSupport.sendJson(ctx, 200, Map.of("status", "deleted", "hookId", hookId));
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         }
     }
 
-    private void handleInvokePlugin(RoutingContext ctx) {
+    private void handleInvokePlugin(RoutingContext ctx, DatasheetRuntime rt) {
         String pluginName = ctx.pathParam("plugin");
         try {
             s.iamService.requirePluginPermission(pluginName, "invoke");
@@ -120,13 +126,13 @@ public class LogicAndGitRoutes implements RouteModule {
             eventNode.remove("loadWorkers");
 
             TriggerEvent event = JsonSupport.MAPPER.treeToValue(eventNode, TriggerEvent.class);
-            CellContext cellContext = s.mutationService.createContext(event.getDatasourceId(), event.getTransactionId());
+            CellContext cellContext = rt.getMutationService().createContext(event.getDatasourceId(), event.getTransactionId());
             ActionResponse response;
-            if (s.logicExecutor instanceof CompositeLogicExecutor composite) {
+            if (rt.getLogicExecutor() instanceof CompositeLogicExecutor composite) {
                 response = composite.executeWithRuntime(
                         requestedRuntime, gitRepo, gitCommitHash, pluginName, event, cellContext);
             } else {
-                response = s.logicExecutor.execute(pluginName, event, cellContext);
+                response = rt.getLogicExecutor().execute(pluginName, event, cellContext);
             }
             JsonSupport.sendJson(ctx, 200, response);
         } catch (SecurityException e) {
@@ -136,11 +142,11 @@ public class LogicAndGitRoutes implements RouteModule {
         }
     }
 
-    private void handleListArtifacts(RoutingContext ctx) {
-        JsonSupport.sendJson(ctx, 200, Map.of("artifacts", s.artifactService.listArtifacts()));
+    private void handleListArtifacts(RoutingContext ctx, DatasheetRuntime rt) {
+        JsonSupport.sendJson(ctx, 200, Map.of("artifacts", rt.getGitArtifactService().listArtifacts()));
     }
 
-    private void handleBuildArtifact(RoutingContext ctx) {
+    private void handleBuildArtifact(RoutingContext ctx, DatasheetRuntime rt) {
         try {
             s.iamService.requireAdmin();
             Map<String, Object> body = JsonSupport.readBodyMap(ctx);
@@ -153,11 +159,11 @@ public class LogicAndGitRoutes implements RouteModule {
             String runtime = body.get("runtime") == null ? null : String.valueOf(body.get("runtime"));
             boolean loadWorkers = !Boolean.FALSE.equals(body.get("loadWorkers"));
 
-            GitArtifactService.BuiltArtifact artifact = s.artifactService.buildArtifact(gitRepo, commit, runtime);
+            GitArtifactService.BuiltArtifact artifact = rt.getGitArtifactService().buildArtifact(gitRepo, commit, runtime);
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("status", "BUILT");
             out.put("artifact", artifact);
-            if (loadWorkers && s.logicExecutor instanceof CompositeLogicExecutor composite) {
+            if (loadWorkers && rt.getLogicExecutor() instanceof CompositeLogicExecutor composite) {
                 out.put("loadResult", composite.loadBuiltArtifact(artifact, runtime));
             }
             JsonSupport.sendJson(ctx, 200, out);
@@ -220,16 +226,16 @@ public class LogicAndGitRoutes implements RouteModule {
         }
     }
 
-    private void handleListRepos(RoutingContext ctx) {
+    private void handleListRepos(RoutingContext ctx, DatasheetRuntime rt) {
         JsonSupport.sendJson(ctx, 200, Map.of(
-                "repos", s.gitManager.listRepositories(),
+                "repos", rt.getGitManager().listRepositories(),
                 "virtualTables", GitGridSchemas.virtualTables()));
     }
 
-    private void handleListGitTables(RoutingContext ctx) {
+    private void handleListGitTables(RoutingContext ctx, DatasheetRuntime rt) {
         String repo = ctx.pathParam("repo");
-        if (s.gitManager.listRepositories().stream().noneMatch(r -> r.equalsIgnoreCase(repo))) {
-            s.sendMissingOrRenamedError(ctx, "GIT", repo, 404, "Unknown Git repository: " + repo);
+        if (rt.getGitManager().listRepositories().stream().noneMatch(r -> r.equalsIgnoreCase(repo))) {
+            s.sendMissingOrRenamedError(ctx, rt, "GIT", repo, 404, "Unknown Git repository: " + repo);
             return;
         }
         JsonSupport.sendJson(ctx, 200, Map.of(
@@ -237,68 +243,68 @@ public class LogicAndGitRoutes implements RouteModule {
                 "tables", GitGridSchemas.virtualTables()));
     }
 
-    private void handleGitTableSchema(RoutingContext ctx) {
+    private void handleGitTableSchema(RoutingContext ctx, DatasheetRuntime rt) {
         String repo = ctx.pathParam("repo");
         String table = ctx.pathParam("table");
         try {
-            if (s.gitManager.listRepositories().stream().noneMatch(r -> r.equalsIgnoreCase(repo))) {
-                s.sendMissingOrRenamedError(ctx, "GIT", repo, 404, "Unknown Git repository: " + repo);
+            if (rt.getGitManager().listRepositories().stream().noneMatch(r -> r.equalsIgnoreCase(repo))) {
+                s.sendMissingOrRenamedError(ctx, rt, "GIT", repo, 404, "Unknown Git repository: " + repo);
                 return;
             }
             s.iamService.requireTablePermission("git:" + repo, table, "read");
-            JsonSupport.sendJsonWithEtag(ctx, 200, s.enrichSchema(GitGridSchemas.schemaFor(repo, table)), "no-cache");
+            JsonSupport.sendJsonWithEtag(ctx, 200, s.enrichSchema(rt, GitGridSchemas.schemaFor(repo, table)), "no-cache");
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
-            s.sendMissingOrRenamedError(ctx, "GIT", repo, 404, e.getMessage());
+            s.sendMissingOrRenamedError(ctx, rt, "GIT", repo, 404, e.getMessage());
         }
     }
 
-    private void handleListCommits(RoutingContext ctx) {
+    private void handleListCommits(RoutingContext ctx, DatasheetRuntime rt) {
         String repo = ctx.pathParam("repo");
         int limit = RouterSupport.parseIntParam(ctx, "limit", 50);
         try {
             s.iamService.requireTablePermission("git:" + repo, "commits", "read");
-            JsonSupport.sendJson(ctx, 200, s.gitManager.listCommits(repo, limit));
+            JsonSupport.sendJson(ctx, 200, rt.getGitManager().listCommits(repo, limit));
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
-            s.sendMissingOrRenamedError(ctx, "GIT", repo, 404, e.getMessage());
+            s.sendMissingOrRenamedError(ctx, rt, "GIT", repo, 404, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, e.getMessage());
         }
     }
 
-    private void handleListBranches(RoutingContext ctx) {
+    private void handleListBranches(RoutingContext ctx, DatasheetRuntime rt) {
         String repo = ctx.pathParam("repo");
         try {
             s.iamService.requireTablePermission("git:" + repo, "branches", "read");
-            JsonSupport.sendJson(ctx, 200, s.gitManager.listBranches(repo));
+            JsonSupport.sendJson(ctx, 200, rt.getGitManager().listBranches(repo));
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
-            s.sendMissingOrRenamedError(ctx, "GIT", repo, 404, e.getMessage());
+            s.sendMissingOrRenamedError(ctx, rt, "GIT", repo, 404, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, e.getMessage());
         }
     }
 
-    private void handleListFiles(RoutingContext ctx) {
+    private void handleListFiles(RoutingContext ctx, DatasheetRuntime rt) {
         String repo = ctx.pathParam("repo");
         String ref = ctx.queryParams().get("ref");
         try {
             s.iamService.requireTablePermission("git:" + repo, "files", "read");
-            JsonSupport.sendJson(ctx, 200, s.gitManager.listFiles(repo, ref));
+            JsonSupport.sendJson(ctx, 200, rt.getGitManager().listFiles(repo, ref));
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
-            s.sendMissingOrRenamedError(ctx, "GIT", repo, 404, e.getMessage());
+            s.sendMissingOrRenamedError(ctx, rt, "GIT", repo, 404, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, e.getMessage());
         }
     }
 
-    private void handleUpsertGitFile(RoutingContext ctx) {
+    private void handleUpsertGitFile(RoutingContext ctx, DatasheetRuntime rt) {
         String repo = ctx.pathParam("repo");
         String rawWildcard = ctx.pathParam("*");
         String filePath = URLDecoder.decode(rawWildcard == null ? "" : rawWildcard, StandardCharsets.UTF_8);
@@ -311,9 +317,9 @@ public class LogicAndGitRoutes implements RouteModule {
             String email = body.get("email") == null ? null : String.valueOf(body.get("email"));
             boolean repinHooks = Boolean.TRUE.equals(body.get("repinHooks"));
 
-            String commitHash = s.gitManager.upsertFileAndCommit(repo, filePath, content, message, author, email);
+            String commitHash = rt.getGitManager().upsertFileAndCommit(repo, filePath, content, message, author, email);
             if (s.eventBus != null) {
-                s.eventBus.publish("GIT_COMMIT", "git:" + repo, filePath);
+                s.eventBus.publishForDatasheet(rt.getId(), "GIT_COMMIT", "git:" + repo, filePath);
             }
             Map<String, Object> response = new LinkedHashMap<>();
             response.put("status", "COMMITTED");
@@ -321,27 +327,26 @@ public class LogicAndGitRoutes implements RouteModule {
             response.put("path", filePath);
             response.put("commitHash", commitHash);
 
-            // Hot-reload canonical code/ workspace or Git-managed endpoints.json
-            if ("code".equalsIgnoreCase(repo) && s.codeWorkspaceManager != null) {
-                int reloaded = s.codeWorkspaceManager.syncAfterExternalGitCommit(filePath);
+            if ("code".equalsIgnoreCase(repo)) {
+                int reloaded = rt.getCodeWorkspaceManager().syncAfterExternalGitCommit(filePath);
                 if (GitEndpointManifestLoader.isManifestPath(filePath)) {
                     response.put("endpointsReloaded", reloaded);
-                    s.datasheetManager.persistActive();
-                } else if (repinHooks && s.artifactService != null && s.hookRegistry != null && isPluginSourcePath(filePath)) {
-                    repinHooksForRepoCommit(repo, commitHash, response);
+                    rt.persist();
+                } else if (repinHooks && isPluginSourcePath(filePath)) {
+                    repinHooksForRepoCommit(rt, repo, commitHash, response);
                 }
             } else if (GitEndpointManifestLoader.isManifestPath(filePath)) {
-                int reloaded = s.manifestLoader.reloadRepo(repo);
+                int reloaded = rt.getManifestLoader().reloadRepo(repo);
                 response.put("endpointsReloaded", reloaded);
-                s.datasheetManager.persistActive();
-            } else if (repinHooks && s.artifactService != null && s.hookRegistry != null && isPluginSourcePath(filePath)) {
-                repinHooksForRepoCommit(repo, commitHash, response);
+                rt.persist();
+            } else if (repinHooks && isPluginSourcePath(filePath)) {
+                repinHooksForRepoCommit(rt, repo, commitHash, response);
             }
             JsonSupport.sendJson(ctx, 200, response);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
-            s.sendMissingOrRenamedError(ctx, "GIT", repo, 400, e.getMessage());
+            s.sendMissingOrRenamedError(ctx, rt, "GIT", repo, 400, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, e.getMessage());
         }
@@ -359,12 +364,12 @@ public class LogicAndGitRoutes implements RouteModule {
                 || lower.endsWith(".mjs");
     }
 
-    private void repinHooksForRepoCommit(String repo, String commitHash, Map<String, Object> response) {
+    private void repinHooksForRepoCommit(DatasheetRuntime rt, String repo, String commitHash, Map<String, Object> response) {
         Map<String, List<PluginHook>> hooksByRuntime = new LinkedHashMap<>();
-        for (PluginHook hook : s.hookRegistry.listAll()) {
+        for (PluginHook hook : rt.getHookRegistry().listAll()) {
             if (hook.gitRepo() != null && hook.gitRepo().equalsIgnoreCase(repo)) {
-                String rt = (hook.runtime() == null || hook.runtime().isBlank()) ? "jvm-inprocess" : hook.runtime();
-                hooksByRuntime.computeIfAbsent(rt, _ -> new ArrayList<>()).add(hook);
+                String hookRt = (hook.runtime() == null || hook.runtime().isBlank()) ? "jvm-inprocess" : hook.runtime();
+                hooksByRuntime.computeIfAbsent(hookRt, _ -> new ArrayList<>()).add(hook);
             }
         }
         List<String> updatedHookIds = new ArrayList<>();
@@ -373,8 +378,8 @@ public class LogicAndGitRoutes implements RouteModule {
             for (Map.Entry<String, List<PluginHook>> entry : hooksByRuntime.entrySet()) {
                 String runtime = entry.getKey();
                 try {
-                    GitArtifactService.BuiltArtifact artifact = s.artifactService.buildArtifact(repo, commitHash, runtime);
-                    if (s.logicExecutor instanceof CompositeLogicExecutor composite) {
+                    GitArtifactService.BuiltArtifact artifact = rt.getGitArtifactService().buildArtifact(repo, commitHash, runtime);
+                    if (rt.getLogicExecutor() instanceof CompositeLogicExecutor composite) {
                         composite.loadBuiltArtifact(artifact, runtime);
                     }
                     List<String> builtNames = artifact.pluginNames() == null ? List.of() : artifact.pluginNames();
@@ -382,7 +387,7 @@ public class LogicAndGitRoutes implements RouteModule {
                         boolean matches = builtNames.stream()
                                 .anyMatch(n -> n != null && n.equalsIgnoreCase(hook.pluginName()));
                         if (matches) {
-                            s.hookRegistry.register(new PluginHook(
+                            rt.getHookRegistry().register(new PluginHook(
                                     hook.hookId(),
                                     hook.datasourceId(),
                                     hook.tableName(),
@@ -401,7 +406,7 @@ public class LogicAndGitRoutes implements RouteModule {
             }
         }
         if (!updatedHookIds.isEmpty()) {
-            s.datasheetManager.persistActive();
+            rt.persist();
         }
         response.put("hooksReloaded", updatedHookIds.size());
         response.put("updatedHookIds", updatedHookIds);

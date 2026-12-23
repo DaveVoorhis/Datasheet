@@ -43,13 +43,13 @@ Options:
   --source-token-file <path>     Read source Bearer token from file
   --target-token <tok>           Bearer token for target Cell
   --target-token-file <path>     Read target Bearer token from file
-  --datasheet <id>               Source datasheet ID (default: active)
+  --datasheet <id>               Source datasheet ID (default: Cell default)
   --all                          Copy/migrate all datasheets on the source Cell
   --target-id <id>               Override destination datasheet ID (single datasheet only)
   --mode <copy|migrate>          copy (default) or migrate (deletes source after verified transfer)
   --relay                        Download locally, verify SHA-256, then upload to target (firewall-safe)
   --overwrite                    Overwrite destination datasheet if ID already exists
-  --activate                     Activate destination datasheet on target Cell
+  --activate                     Mark destination datasheet as the target Cell default
   --include-secrets              Include unredacted credentials in transfer
   --no-databases                 Exclude SQL databases
   --no-external-dbs              Exclude external JDBC database snapshots

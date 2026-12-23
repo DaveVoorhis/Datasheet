@@ -50,51 +50,51 @@ class IamGranularRbacIntegrationTest {
             String base = "http://127.0.0.1:" + server.getActualPort();
 
             // Admin creates a view, form, report, update, and application
-            assertEquals(201, req(http, "POST", base + "/api/v1/datasources/inventory/tables", adminTok,
+            assertEquals(201, req(http, "POST", base + "/datasheets/default/api/v1/datasources/inventory/tables", adminTok,
                     Map.of("tableName", "SecretNotes", "primaryKey", "id",
                             "columns", List.of(Map.of("name", "body", "type", "TEXT")))).statusCode());
 
-            assertEquals(201, req(http, "POST", base + "/api/v1/views", adminTok, Map.of(
+            assertEquals(201, req(http, "POST", base + "/datasheets/default/api/v1/views", adminTok, Map.of(
                     "id", "high-value",
                     "kind", "SQL_QUERY",
                     "sourceDatasourceId", "inventory",
                     "sql", "SELECT * FROM Inventory WHERE price >= 0")).statusCode());
-            assertEquals(201, req(http, "POST", base + "/api/v1/views", adminTok, Map.of(
+            assertEquals(201, req(http, "POST", base + "/datasheets/default/api/v1/views", adminTok, Map.of(
                     "id", "hidden-view",
                     "kind", "SQL_QUERY",
                     "sourceDatasourceId", "inventory",
                     "sql", "SELECT * FROM Inventory")).statusCode());
 
-            assertEquals(201, req(http, "POST", base + "/api/v1/forms", adminTok, Map.of(
+            assertEquals(201, req(http, "POST", base + "/datasheets/default/api/v1/forms", adminTok, Map.of(
                     "id", "inv-form",
                     "title", "Inventory Form",
                     "datasourceId", "inventory",
                     "tableName", "Inventory")).statusCode());
-            assertEquals(201, req(http, "POST", base + "/api/v1/forms", adminTok, Map.of(
+            assertEquals(201, req(http, "POST", base + "/datasheets/default/api/v1/forms", adminTok, Map.of(
                     "id", "secret-form",
                     "title", "Secret Form",
                     "datasourceId", "inventory",
                     "tableName", "SecretNotes")).statusCode());
 
-            assertEquals(201, req(http, "POST", base + "/api/v1/reports", adminTok, Map.of(
+            assertEquals(201, req(http, "POST", base + "/datasheets/default/api/v1/reports", adminTok, Map.of(
                     "id", "inv-report",
                     "title", "Inventory Report",
                     "datasourceId", "inventory",
                     "tableName", "Inventory")).statusCode());
-            assertEquals(201, req(http, "POST", base + "/api/v1/reports", adminTok, Map.of(
+            assertEquals(201, req(http, "POST", base + "/datasheets/default/api/v1/reports", adminTok, Map.of(
                     "id", "secret-report",
                     "title", "Secret Report",
                     "datasourceId", "inventory",
                     "tableName", "SecretNotes")).statusCode());
 
-            assertEquals(201, req(http, "POST", base + "/api/v1/applications", adminTok, Map.of(
+            assertEquals(201, req(http, "POST", base + "/datasheets/default/api/v1/applications", adminTok, Map.of(
                     "id", "ops-app",
                     "name", "Ops App",
                     "homeFormId", "inv-form",
                     "formIds", List.of("inv-form"),
                     "reportIds", List.of("inv-report"))).statusCode());
 
-            assertEquals(201, req(http, "POST", base + "/api/v1/updates", adminTok, Map.of(
+            assertEquals(201, req(http, "POST", base + "/datasheets/default/api/v1/updates", adminTok, Map.of(
                     "id", "inv-sync",
                     "operation", "INSERT",
                     "sourceDatasourceId", "views",
@@ -112,11 +112,11 @@ class IamGranularRbacIntegrationTest {
             grantRole(http, base, adminTok, "analyst", "APPLICATION", "ops-app", List.of("read"), "ALLOW");
 
             // Verify DENY overrides ALLOW on SecretNotes
-            assertEquals(200, req(http, "GET", base + "/api/v1/datasources/inventory/tables/Inventory/rows", aliceTok, null).statusCode());
-            assertEquals(403, req(http, "GET", base + "/api/v1/datasources/inventory/tables/SecretNotes/rows", aliceTok, null).statusCode());
+            assertEquals(200, req(http, "GET", base + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows", aliceTok, null).statusCode());
+            assertEquals(403, req(http, "GET", base + "/datasheets/default/api/v1/datasources/inventory/tables/SecretNotes/rows", aliceTok, null).statusCode());
 
-            // Verify /api/v1/cell/info filtering + capabilities
-            HttpResponse<String> infoRes = req(http, "GET", base + "/api/v1/cell/info", aliceTok, null);
+            // Verify /datasheets/default/api/v1/info filtering + capabilities
+            HttpResponse<String> infoRes = req(http, "GET", base + "/datasheets/default/api/v1/info", aliceTok, null);
             assertEquals(200, infoRes.statusCode(), infoRes.body());
             JsonNode info = JsonSupport.MAPPER.readTree(infoRes.body());
             assertTrue(containsId(info.path("forms"), "inv-form"));
@@ -130,61 +130,61 @@ class IamGranularRbacIntegrationTest {
             assertTrue(info.path("capabilities").path("datasources").path("inventory").toString().contains("write"));
 
             // Verify list endpoints filter too
-            assertFalse(req(http, "GET", base + "/api/v1/forms", aliceTok, null).body().contains("secret-form"));
-            assertFalse(req(http, "GET", base + "/api/v1/reports", aliceTok, null).body().contains("secret-report"));
-            assertFalse(req(http, "GET", base + "/api/v1/views", aliceTok, null).body().contains("hidden-view"));
-            assertEquals(403, req(http, "GET", base + "/api/v1/updates/inv-sync", aliceTok, null).statusCode());
+            assertFalse(req(http, "GET", base + "/datasheets/default/api/v1/forms", aliceTok, null).body().contains("secret-form"));
+            assertFalse(req(http, "GET", base + "/datasheets/default/api/v1/reports", aliceTok, null).body().contains("secret-report"));
+            assertFalse(req(http, "GET", base + "/datasheets/default/api/v1/views", aliceTok, null).body().contains("hidden-view"));
+            assertEquals(403, req(http, "GET", base + "/datasheets/default/api/v1/updates/inv-sync", aliceTok, null).statusCode());
 
             // 2. SQL Session statement-level RBAC for analyst (has DATASOURCE read+write, NOT alter/delete)
-            HttpResponse<String> openSess = req(http, "POST", base + "/api/v1/datasources/inventory/sql-sessions", aliceTok, Map.of());
+            HttpResponse<String> openSess = req(http, "POST", base + "/datasheets/default/api/v1/datasources/inventory/sql-sessions", aliceTok, Map.of());
             assertEquals(201, openSess.statusCode(), openSess.body());
             String sessId = JsonSupport.MAPPER.readTree(openSess.body()).path("sessionId").asText();
-            assertEquals(200, req(http, "POST", base + "/api/v1/datasources/inventory/sql-sessions/" + sessId + "/execute",
+            assertEquals(200, req(http, "POST", base + "/datasheets/default/api/v1/datasources/inventory/sql-sessions/" + sessId + "/execute",
                     aliceTok, Map.of("sql", "SELECT COUNT(*) FROM Inventory")).statusCode());
-            assertEquals(403, req(http, "POST", base + "/api/v1/datasources/inventory/sql-sessions/" + sessId + "/execute",
+            assertEquals(403, req(http, "POST", base + "/datasheets/default/api/v1/datasources/inventory/sql-sessions/" + sessId + "/execute",
                     aliceTok, Map.of("sql", "CREATE TABLE BlockedTbl (id INTEGER PRIMARY KEY)")).statusCode());
-            assertEquals(403, req(http, "POST", base + "/api/v1/datasources/inventory/sql-sessions/" + sessId + "/execute",
+            assertEquals(403, req(http, "POST", base + "/datasheets/default/api/v1/datasources/inventory/sql-sessions/" + sessId + "/execute",
                     aliceTok, Map.of("sql", "DROP TABLE Inventory")).statusCode());
-            assertEquals(403, req(http, "POST", base + "/api/v1/datasources/inventory/sql-sessions/" + sessId + "/execute",
+            assertEquals(403, req(http, "POST", base + "/datasheets/default/api/v1/datasources/inventory/sql-sessions/" + sessId + "/execute",
                     aliceTok, Map.of("sql", "ATTACH DATABASE ':memory:' AS extra")).statusCode());
 
             // Grant DATASOURCE:ALTER -> CREATE succeeds, DROP still denied
             String alterPermId = grantRole(http, base, adminTok, "analyst", "DATASOURCE", "inventory", List.of("alter"), "ALLOW");
-            assertEquals(200, req(http, "POST", base + "/api/v1/datasources/inventory/sql-sessions/" + sessId + "/execute",
+            assertEquals(200, req(http, "POST", base + "/datasheets/default/api/v1/datasources/inventory/sql-sessions/" + sessId + "/execute",
                     aliceTok, Map.of("sql", "CREATE TABLE AllowedTbl (id INTEGER PRIMARY KEY)")).statusCode());
-            assertEquals(403, req(http, "POST", base + "/api/v1/datasources/inventory/sql-sessions/" + sessId + "/execute",
+            assertEquals(403, req(http, "POST", base + "/datasheets/default/api/v1/datasources/inventory/sql-sessions/" + sessId + "/execute",
                     aliceTok, Map.of("sql", "DROP TABLE AllowedTbl")).statusCode());
             // Grant DATASOURCE:DELETE -> DROP succeeds
             String delPermId = grantRole(http, base, adminTok, "analyst", "DATASOURCE", "inventory", List.of("delete"), "ALLOW");
-            assertEquals(200, req(http, "POST", base + "/api/v1/datasources/inventory/sql-sessions/" + sessId + "/execute",
+            assertEquals(200, req(http, "POST", base + "/datasheets/default/api/v1/datasources/inventory/sql-sessions/" + sessId + "/execute",
                     aliceTok, Map.of("sql", "DROP TABLE AllowedTbl")).statusCode());
             // Live revoke immediately denies
             assertEquals(200, req(http, "DELETE", base + "/api/v1/iam/permissions/" + alterPermId, adminTok, null).statusCode());
             assertEquals(200, req(http, "DELETE", base + "/api/v1/iam/permissions/" + delPermId, adminTok, null).statusCode());
-            assertEquals(403, req(http, "POST", base + "/api/v1/datasources/inventory/sql-sessions/" + sessId + "/execute",
+            assertEquals(403, req(http, "POST", base + "/datasheets/default/api/v1/datasources/inventory/sql-sessions/" + sessId + "/execute",
                     aliceTok, Map.of("sql", "CREATE TABLE BlockedAgain (id INTEGER PRIMARY KEY)")).statusCode());
 
             // 3. Control-plane virtual table editing (form:inv-form) allowed for delegated FORM:ALTER user, denied for read-only analyst
             String formBuilderPermId = grantRole(http, base, adminTok, "form-builder", "FORM", "inv-form",
                     List.of("read", "alter", "delete"), "ALLOW");
-            assertEquals(403, req(http, "PUT", base + "/api/v1/forms/inv-form/tables/Form/rows/inv-form",
+            assertEquals(403, req(http, "PUT", base + "/datasheets/default/api/v1/forms/inv-form/tables/Form/rows/inv-form",
                     aliceTok, Map.of("title", "Unauthorized Title")).statusCode());
-            HttpResponse<String> builderUpdate = req(http, "PUT", base + "/api/v1/forms/inv-form/tables/Form/rows/inv-form",
+            HttpResponse<String> builderUpdate = req(http, "PUT", base + "/datasheets/default/api/v1/forms/inv-form/tables/Form/rows/inv-form",
                     builderTok, Map.of("title", "Delegated Title"));
             assertEquals(200, builderUpdate.statusCode(), builderUpdate.body());
 
             // 4. Rename & Delete permission propagation
-            HttpResponse<String> renRes = req(http, "POST", base + "/api/v1/forms/inv-form/rename",
+            HttpResponse<String> renRes = req(http, "POST", base + "/datasheets/default/api/v1/forms/inv-form/rename",
                     builderTok, Map.of("newId", "inv-form-v2"));
             assertEquals(200, renRes.statusCode(), renRes.body());
-            assertEquals(200, req(http, "GET", base + "/api/v1/forms/inv-form-v2", builderTok, null).statusCode());
+            assertEquals(200, req(http, "GET", base + "/datasheets/default/api/v1/forms/inv-form-v2", builderTok, null).statusCode());
             assertTrue(req(http, "GET", base + "/api/v1/iam/permissions?resourceType=FORM", adminTok, null)
                     .body().contains("inv-form-v2"));
             // Rename back so app stays intact, then test delete cleanup on secret-form
-            assertEquals(200, req(http, "POST", base + "/api/v1/forms/inv-form-v2/rename",
+            assertEquals(200, req(http, "POST", base + "/datasheets/default/api/v1/forms/inv-form-v2/rename",
                     builderTok, Map.of("newId", "inv-form")).statusCode());
             String tempPermId = grantRole(http, base, adminTok, "analyst", "FORM", "secret-form", List.of("read"), "ALLOW");
-            assertEquals(200, req(http, "DELETE", base + "/api/v1/forms/secret-form?force=true", adminTok, null).statusCode());
+            assertEquals(200, req(http, "DELETE", base + "/datasheets/default/api/v1/forms/secret-form?force=true", adminTok, null).statusCode());
             assertFalse(req(http, "GET", base + "/api/v1/iam/permissions?resourceType=FORM", adminTok, null)
                     .body().contains(tempPermId));
             assertNotNullOrEmpty(formBuilderPermId);
@@ -204,7 +204,7 @@ class IamGranularRbacIntegrationTest {
                     mcpDelReportDenied.body());
 
             // 6. Generate role from application
-            HttpResponse<String> genRole = req(http, "POST", base + "/api/v1/iam/roles/generate-for-application/ops-app",
+            HttpResponse<String> genRole = req(http, "POST", base + "/datasheets/default/api/v1/iam/roles/generate-for-application/ops-app",
                     adminTok, Map.of("allowWrite", false));
             assertEquals(201, genRole.statusCode(), genRole.body());
             JsonNode genJson = JsonSupport.MAPPER.readTree(genRole.body());
@@ -212,10 +212,10 @@ class IamGranularRbacIntegrationTest {
             assertTrue(genJson.path("permissionsCreated").asInt() >= 4);
 
             // appUserTok (holding role app-ops-app-user) can now load ops-app runtime and read inv-form/inv-report, but not mutate
-            HttpResponse<String> rtRes = req(http, "GET", base + "/api/v1/applications/ops-app/runtime", appUserTok, null);
+            HttpResponse<String> rtRes = req(http, "GET", base + "/datasheets/default/api/v1/applications/ops-app/runtime", appUserTok, null);
             assertEquals(200, rtRes.statusCode(), rtRes.body());
             assertTrue(JsonSupport.MAPPER.readTree(rtRes.body()).path("effectiveReadOnly").asBoolean());
-            assertEquals(403, req(http, "POST", base + "/api/v1/datasources/inventory/tables/Inventory/rows", appUserTok,
+            assertEquals(403, req(http, "POST", base + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows", appUserTok,
                     Map.of("sku", "NO", "name", "Blocked", "category", "X", "price", 1, "stock", 1, "status", "Active")).statusCode());
         }
     }

@@ -3,6 +3,7 @@ package org.reldb.datasheet.resource;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import org.reldb.datasheet.sdk.CellUri;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -11,7 +12,7 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Configuration of an external {@code ds://} resource linked into this Cell
+ * Configuration of an external {@code ds://} resource linked into a Datasheet
  * as a local virtual datasource ({@code ds:<id>}).
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -19,6 +20,7 @@ public record ExternalDsConfig(
         @JsonProperty("id") String id,
         @JsonProperty("resourceUri") String resourceUri,
         @JsonProperty("cellId") String cellId,
+        @JsonProperty("remoteDatasheetId") String remoteDatasheetId,
         @JsonProperty("peerBaseUrl") String peerBaseUrl,
         @JsonProperty("targetKind") String targetKind,
         @JsonProperty("remoteResourceName") String remoteResourceName,
@@ -32,6 +34,16 @@ public record ExternalDsConfig(
 
     @JsonCreator
     public ExternalDsConfig {
+        if ((remoteDatasheetId == null || remoteDatasheetId.isBlank()) && resourceUri != null && !resourceUri.isBlank()) {
+            try {
+                CellUri parsed = CellUri.parse(resourceUri);
+                if (parsed.hasDatasheetScope()) {
+                    remoteDatasheetId = parsed.getDatasheetId();
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        remoteDatasheetId = (remoteDatasheetId == null || remoteDatasheetId.isBlank()) ? "default" : remoteDatasheetId.trim();
         tables = tables == null
                 ? List.of()
                 : tables.stream()
@@ -42,6 +54,27 @@ public record ExternalDsConfig(
         defaultQueryParams = defaultQueryParams == null || defaultQueryParams.isEmpty()
                 ? Collections.emptyMap()
                 : Collections.unmodifiableMap(new LinkedHashMap<>(defaultQueryParams));
+    }
+
+    /**
+     * Backward-compatible 13-arg constructor inferring {@code remoteDatasheetId} from {@code resourceUri}.
+     */
+    public ExternalDsConfig(
+            String id,
+            String resourceUri,
+            String cellId,
+            String peerBaseUrl,
+            String targetKind,
+            String remoteResourceName,
+            String scopedTableName,
+            List<String> tables,
+            Map<String, String> defaultQueryParams,
+            boolean readOnly,
+            boolean remoteReadOnly,
+            boolean allowQuery,
+            String description) {
+        this(id, resourceUri, cellId, null, peerBaseUrl, targetKind, remoteResourceName,
+                scopedTableName, tables, defaultQueryParams, readOnly, remoteReadOnly, allowQuery, description);
     }
 
     public String fullDatasourceId() {

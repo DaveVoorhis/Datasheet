@@ -28,6 +28,7 @@ import java.util.Optional;
 import org.reldb.datasheet.api.HttpEtagSupport;
 import org.reldb.datasheet.api.JsonSupport;
 import org.reldb.datasheet.api.RouterSupport;
+import org.reldb.datasheet.store.DatasheetRuntime;
 import org.reldb.datasheet.iam.IamAction;
 import org.reldb.datasheet.iam.IamResourceType;
 
@@ -41,40 +42,40 @@ public class ReportRoutes implements RouteModule {
 
     @Override
     public void register(Router router) {
-        router.get("/api/v1/reports").blockingHandler(s.blocking(this::handleListReports), false);
-        router.post("/api/v1/reports").blockingHandler(s.blocking(this::handleCreateReport), false);
-        router.post("/api/v1/reports/generate").blockingHandler(s.blocking(this::handleGenerateReport), false);
-        router.post("/api/v1/reports/convert-mode").blockingHandler(s.blocking(this::handleConvertReportMode), false);
-        router.post("/api/v1/reports/preview").blockingHandler(s.blocking(this::handlePreviewAdHocReport), false);
-        router.post("/api/v1/reports/render").blockingHandler(s.blocking(this::handleRenderAdHocReport), false);
-        router.get("/api/v1/reports/code-behind/plugins").blockingHandler(s.blocking(this::handleListReportCodeBehindPlugins), false);
-        router.get("/api/v1/reports/tables").blockingHandler(s.blocking(this::handleListReportCatalogTables), false);
-        router.get("/api/v1/reports/tables/:table/schema").blockingHandler(s.blocking(this::handleReportCatalogSchema), false);
-        router.get("/api/v1/reports/tables/:table/rows").blockingHandler(s.blocking(this::handleListReportCatalogRows), false);
-        router.post("/api/v1/reports/tables/:table/rows").blockingHandler(s.blocking(this::handleInsertReportCatalogRow), false);
-        router.patch("/api/v1/reports/tables/:table/rows/:pk").blockingHandler(s.blocking(this::handleUpdateReportCatalogRow), false);
-        router.put("/api/v1/reports/tables/:table/rows/:pk").blockingHandler(s.blocking(this::handleUpdateReportCatalogRow), false);
-        router.delete("/api/v1/reports/tables/:table/rows/:pk").blockingHandler(s.blocking(this::handleDeleteReportCatalogRow), false);
-        router.get("/api/v1/reports/:id").blockingHandler(s.blocking(this::handleGetReport), false);
-        router.put("/api/v1/reports/:id").blockingHandler(s.blocking(this::handleUpdateReport), false);
-        router.patch("/api/v1/reports/:id").blockingHandler(s.blocking(this::handleUpdateReport), false);
-        router.delete("/api/v1/reports/:id").blockingHandler(s.blocking(this::handleDeleteReport), false);
-        router.post("/api/v1/reports/:id/rename").blockingHandler(s.blocking(this::handleRenameReport), false);
-        router.post("/api/v1/reports/:id/duplicate").blockingHandler(s.blocking(this::handleDuplicateReport), false);
-        router.post("/api/v1/reports/:id/events").blockingHandler(s.blocking(this::handleDispatchReportEvent), false);
-        router.post("/api/v1/reports/:id/code-behind/describe").blockingHandler(s.blocking(this::handleDescribeReportCodeBehind), false);
-        router.post("/api/v1/reports/:id/code-behind/scaffold").blockingHandler(s.blocking(this::handleScaffoldReportCodeBehind), false);
-        router.post("/api/v1/reports/:id/preview").blockingHandler(s.blocking(this::handlePreviewReport), false);
-        router.get("/api/v1/reports/:id/render").blockingHandler(s.blocking(this::handleRenderReport), false);
-        router.post("/api/v1/reports/:id/render").blockingHandler(s.blocking(this::handleRenderReport), false);
-        router.get("/api/v1/reports/:id/charts/:chartId.png").blockingHandler(s.blocking(this::handleRenderReportChartPng), false);
-        router.get("/api/v1/reports/:id/tables").blockingHandler(s.blocking(this::handleListPerReportTables), false);
-        router.get("/api/v1/reports/:id/tables/:table/schema").blockingHandler(s.blocking(this::handlePerReportSchema), false);
-        router.get("/api/v1/reports/:id/tables/:table/rows").blockingHandler(s.blocking(this::handleListPerReportRows), false);
-        router.post("/api/v1/reports/:id/tables/:table/rows").blockingHandler(s.blocking(this::handleInsertPerReportRow), false);
-        router.patch("/api/v1/reports/:id/tables/:table/rows/:pk").blockingHandler(s.blocking(this::handleUpdatePerReportRow), false);
-        router.put("/api/v1/reports/:id/tables/:table/rows/:pk").blockingHandler(s.blocking(this::handleUpdatePerReportRow), false);
-        router.delete("/api/v1/reports/:id/tables/:table/rows/:pk").blockingHandler(s.blocking(this::handleDeletePerReportRow), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/reports").blockingHandler(s.blockingDs(this::handleListReports), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/reports").blockingHandler(s.blockingDs(this::handleCreateReport), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/reports/generate").blockingHandler(s.blockingDs(this::handleGenerateReport), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/reports/convert-mode").blockingHandler(s.blockingDs(this::handleConvertReportMode), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/reports/preview").blockingHandler(s.blockingDs(this::handlePreviewAdHocReport), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/reports/render").blockingHandler(s.blockingDs(this::handleRenderAdHocReport), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/reports/code-behind/plugins").blockingHandler(s.blockingDs(this::handleListReportCodeBehindPlugins), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/reports/tables").blockingHandler(s.blockingDs(this::handleListReportCatalogTables), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/reports/tables/:table/schema").blockingHandler(s.blockingDs(this::handleReportCatalogSchema), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/reports/tables/:table/rows").blockingHandler(s.blockingDs(this::handleListReportCatalogRows), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/reports/tables/:table/rows").blockingHandler(s.blockingDs(this::handleInsertReportCatalogRow), false);
+        router.patch(RouterSupport.DS_PREFIX + "/api/v1/reports/tables/:table/rows/:pk").blockingHandler(s.blockingDs(this::handleUpdateReportCatalogRow), false);
+        router.put(RouterSupport.DS_PREFIX + "/api/v1/reports/tables/:table/rows/:pk").blockingHandler(s.blockingDs(this::handleUpdateReportCatalogRow), false);
+        router.delete(RouterSupport.DS_PREFIX + "/api/v1/reports/tables/:table/rows/:pk").blockingHandler(s.blockingDs(this::handleDeleteReportCatalogRow), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/reports/:id").blockingHandler(s.blockingDs(this::handleGetReport), false);
+        router.put(RouterSupport.DS_PREFIX + "/api/v1/reports/:id").blockingHandler(s.blockingDs(this::handleUpdateReport), false);
+        router.patch(RouterSupport.DS_PREFIX + "/api/v1/reports/:id").blockingHandler(s.blockingDs(this::handleUpdateReport), false);
+        router.delete(RouterSupport.DS_PREFIX + "/api/v1/reports/:id").blockingHandler(s.blockingDs(this::handleDeleteReport), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/reports/:id/rename").blockingHandler(s.blockingDs(this::handleRenameReport), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/reports/:id/duplicate").blockingHandler(s.blockingDs(this::handleDuplicateReport), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/reports/:id/events").blockingHandler(s.blockingDs(this::handleDispatchReportEvent), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/reports/:id/code-behind/describe").blockingHandler(s.blockingDs(this::handleDescribeReportCodeBehind), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/reports/:id/code-behind/scaffold").blockingHandler(s.blockingDs(this::handleScaffoldReportCodeBehind), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/reports/:id/preview").blockingHandler(s.blockingDs(this::handlePreviewReport), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/reports/:id/render").blockingHandler(s.blockingDs(this::handleRenderReport), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/reports/:id/render").blockingHandler(s.blockingDs(this::handleRenderReport), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/reports/:id/charts/:chartId.png").blockingHandler(s.blockingDs(this::handleRenderReportChartPng), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/reports/:id/tables").blockingHandler(s.blockingDs(this::handleListPerReportTables), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/reports/:id/tables/:table/schema").blockingHandler(s.blockingDs(this::handlePerReportSchema), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/reports/:id/tables/:table/rows").blockingHandler(s.blockingDs(this::handleListPerReportRows), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/reports/:id/tables/:table/rows").blockingHandler(s.blockingDs(this::handleInsertPerReportRow), false);
+        router.patch(RouterSupport.DS_PREFIX + "/api/v1/reports/:id/tables/:table/rows/:pk").blockingHandler(s.blockingDs(this::handleUpdatePerReportRow), false);
+        router.put(RouterSupport.DS_PREFIX + "/api/v1/reports/:id/tables/:table/rows/:pk").blockingHandler(s.blockingDs(this::handleUpdatePerReportRow), false);
+        router.delete(RouterSupport.DS_PREFIX + "/api/v1/reports/:id/tables/:table/rows/:pk").blockingHandler(s.blockingDs(this::handleDeletePerReportRow), false);
         router.get("/vendor/plotly.min.js").blockingHandler(s.blocking(this::handleServePlotlyJs), false);
     }
 
@@ -112,19 +113,19 @@ public class ReportRoutes implements RouteModule {
         }
     }
 
-    private void handleListReports(RoutingContext ctx) {
-        if (s.reportService == null) {
+    private void handleListReports(RoutingContext ctx, DatasheetRuntime rt) {
+        if (rt.getReportService() == null) {
             JsonSupport.sendError(ctx, 503, "ReportService unavailable");
             return;
         }
-        List<Map<String, Object>> filtered = s.buildReportSummaries().stream()
+        List<Map<String, Object>> filtered = s.buildReportSummaries(rt).stream()
                 .filter(r -> s.canReadResource(IamResourceType.REPORT, String.valueOf(r.get("id"))))
                 .toList();
         JsonSupport.sendJson(ctx, 200, Map.of("reports", filtered));
     }
 
-    private void handleGetReport(RoutingContext ctx) {
-        if (s.reportService == null) {
+    private void handleGetReport(RoutingContext ctx, DatasheetRuntime rt) {
+        if (rt.getReportService() == null) {
             JsonSupport.sendError(ctx, 503, "ReportService unavailable");
             return;
         }
@@ -135,13 +136,13 @@ public class ReportRoutes implements RouteModule {
             JsonSupport.sendError(ctx, 403, e.getMessage());
             return;
         }
-        s.reportService.findReport(id).ifPresentOrElse(
-                report -> JsonSupport.sendJsonWithEtag(ctx, 200, s.toReportSummary(report), "no-cache"),
+        rt.getReportService().findReport(id).ifPresentOrElse(
+                report -> JsonSupport.sendJsonWithEtag(ctx, 200, s.toReportSummary(rt, report), "no-cache"),
                 () -> JsonSupport.sendError(ctx, 404, "Report not found: " + id));
     }
 
-    private void handleCreateReport(RoutingContext ctx) {
-        if (s.reportService == null) {
+    private void handleCreateReport(RoutingContext ctx, DatasheetRuntime rt) {
+        if (rt.getReportService() == null) {
             JsonSupport.sendError(ctx, 503, "ReportService unavailable");
             return;
         }
@@ -150,16 +151,16 @@ public class ReportRoutes implements RouteModule {
             JsonNode body = JsonSupport.readBodyTree(ctx);
             boolean overwrite = body.path("overwrite").asBoolean(false);
             ReportDefinition incoming = JsonSupport.MAPPER.treeToValue(body, ReportDefinition.class);
-            if (s.reportService.findReport(incoming.id()).isPresent() && !overwrite) {
+            if (rt.getReportService().findReport(incoming.id()).isPresent() && !overwrite) {
                 JsonSupport.sendError(ctx, 400, "Report already exists: " + incoming.id());
                 return;
             }
-            ReportDefinition saved = s.reportService.saveReport(incoming);
-            s.datasheetManager.persistActive();
+            ReportDefinition saved = rt.getReportService().saveReport(incoming);
+            rt.persist();
             if (s.eventBus != null) {
-                s.eventBus.publish("REPORT_SAVED", ReportSchemas.REPORTS_DATASOURCE_ID, saved.id());
+                s.eventBus.publishForDatasheet(rt.getId(), "REPORT_SAVED", ReportSchemas.REPORTS_DATASOURCE_ID, saved.id());
             }
-            Map<String, Object> summary = s.toReportSummary(saved);
+            Map<String, Object> summary = s.toReportSummary(rt, saved);
             ctx.response().putHeader("ETag", HttpEtagSupport.strongEtagForJson(summary));
             JsonSupport.sendJson(ctx, 201, Map.of("status", "created", "report", summary));
         } catch (SecurityException e) {
@@ -169,24 +170,24 @@ public class ReportRoutes implements RouteModule {
         }
     }
 
-    private void handleUpdateReport(RoutingContext ctx) {
-        if (s.reportService == null) {
+    private void handleUpdateReport(RoutingContext ctx, DatasheetRuntime rt) {
+        if (rt.getReportService() == null) {
             JsonSupport.sendError(ctx, 503, "ReportService unavailable");
             return;
         }
         String id = ctx.pathParam("id");
         try {
             s.iamService.requireResourcePermission(IamResourceType.REPORT, id, IamAction.ALTER);
-            Optional<ReportDefinition> existingOpt = s.reportService.findReport(id);
+            Optional<ReportDefinition> existingOpt = rt.getReportService().findReport(id);
             if (HttpEtagSupport.hasIfMatch(ctx)) {
                 String currentEtag = existingOpt
-                        .map(r -> HttpEtagSupport.strongEtagForJson(s.toReportSummary(r)))
+                        .map(r -> HttpEtagSupport.strongEtagForJson(s.toReportSummary(rt, r)))
                         .orElse(null);
                 if (HttpEtagSupport.sendPreconditionFailedIfMismatch(ctx, currentEtag, "report '" + id + "'")) {
                     return;
                 }
             }
-            ReportDefinition existing = existingOpt.orElseGet(() -> s.reportService.getReport(id));
+            ReportDefinition existing = existingOpt.orElseGet(() -> rt.getReportService().getReport(id));
             JsonNode body = JsonSupport.readBodyTree(ctx);
             ObjectNode merged = JsonSupport.MAPPER.valueToTree(existing);
             if (body.isObject()) {
@@ -200,16 +201,16 @@ public class ReportRoutes implements RouteModule {
             }
             merged.put("id", existing.id());
             ReportDefinition incoming = JsonSupport.MAPPER.treeToValue(merged, ReportDefinition.class);
-            ReportDefinition saved = s.reportService.saveReport(incoming);
+            ReportDefinition saved = rt.getReportService().saveReport(incoming);
             String newId = RouterSupport.firstText(body, "newId");
             if (newId != null && !ReportDefinition.normalizeId(newId).equals(saved.id())) {
-                saved = s.reportService.renameReport(saved.id(), newId);
+                saved = rt.getReportService().renameReport(saved.id(), newId);
             }
-            s.datasheetManager.persistActive();
+            rt.persist();
             if (s.eventBus != null) {
-                s.eventBus.publish("REPORT_SAVED", ReportSchemas.REPORTS_DATASOURCE_ID, saved.id());
+                s.eventBus.publishForDatasheet(rt.getId(), "REPORT_SAVED", ReportSchemas.REPORTS_DATASOURCE_ID, saved.id());
             }
-            Map<String, Object> summary = s.toReportSummary(saved);
+            Map<String, Object> summary = s.toReportSummary(rt, saved);
             ctx.response().putHeader("ETag", HttpEtagSupport.strongEtagForJson(summary));
             JsonSupport.sendJson(ctx, 200, Map.of("status", "updated", "report", summary));
         } catch (SecurityException e) {
@@ -222,8 +223,8 @@ public class ReportRoutes implements RouteModule {
         }
     }
 
-    private void handleDeleteReport(RoutingContext ctx) {
-        if (s.reportService == null) {
+    private void handleDeleteReport(RoutingContext ctx, DatasheetRuntime rt) {
+        if (rt.getReportService() == null) {
             JsonSupport.sendError(ctx, 503, "ReportService unavailable");
             return;
         }
@@ -231,21 +232,21 @@ public class ReportRoutes implements RouteModule {
         try {
             s.iamService.requireResourcePermission(IamResourceType.REPORT, id, IamAction.DELETE);
             if (HttpEtagSupport.hasIfMatch(ctx)) {
-                String currentEtag = s.reportService.findReport(id)
-                        .map(r -> HttpEtagSupport.strongEtagForJson(s.toReportSummary(r)))
+                String currentEtag = rt.getReportService().findReport(id)
+                        .map(r -> HttpEtagSupport.strongEtagForJson(s.toReportSummary(rt, r)))
                         .orElse(null);
                 if (HttpEtagSupport.sendPreconditionFailedIfMismatch(ctx, currentEtag, "report '" + id + "'")) {
                     return;
                 }
             }
-            if (!s.reportService.deleteReport(id)) {
+            if (!rt.getReportService().deleteReport(id)) {
                 JsonSupport.sendError(ctx, 404, "Report not found: " + id);
                 return;
             }
-            s.iamService.cleanupDeletedResourcePermissions(s.datasheetManager.getActiveId(), IamResourceType.REPORT, ReportDefinition.normalizeId(id));
-            s.datasheetManager.persistActive();
+            s.iamService.cleanupDeletedResourcePermissions(rt.getId(), IamResourceType.REPORT, ReportDefinition.normalizeId(id));
+            rt.persist();
             if (s.eventBus != null) {
-                s.eventBus.publish("REPORT_DELETED", ReportSchemas.REPORTS_DATASOURCE_ID, ReportDefinition.normalizeId(id));
+                s.eventBus.publishForDatasheet(rt.getId(), "REPORT_DELETED", ReportSchemas.REPORTS_DATASOURCE_ID, ReportDefinition.normalizeId(id));
             }
             JsonSupport.sendJson(ctx, 200, Map.of("status", "deleted", "id", ReportDefinition.normalizeId(id)));
         } catch (SecurityException e) {
@@ -253,8 +254,8 @@ public class ReportRoutes implements RouteModule {
         }
     }
 
-    private void handleRenameReport(RoutingContext ctx) {
-        if (s.reportService == null) {
+    private void handleRenameReport(RoutingContext ctx, DatasheetRuntime rt) {
+        if (rt.getReportService() == null) {
             JsonSupport.sendError(ctx, 503, "ReportService unavailable");
             return;
         }
@@ -267,16 +268,16 @@ public class ReportRoutes implements RouteModule {
                 JsonSupport.sendError(ctx, 400, "Missing required 'newId'");
                 return;
             }
-            ReportDefinition renamed = s.reportService.renameReport(oldId, newId);
-            s.datasheetManager.persistActive();
+            ReportDefinition renamed = rt.getReportService().renameReport(oldId, newId);
+            rt.persist();
             if (s.eventBus != null) {
-                s.eventBus.publish("REPORT_RENAMED", ReportSchemas.REPORTS_DATASOURCE_ID, renamed.id());
+                s.eventBus.publishForDatasheet(rt.getId(), "REPORT_RENAMED", ReportSchemas.REPORTS_DATASOURCE_ID, renamed.id());
             }
             JsonSupport.sendJson(ctx, 200, Map.of(
                     "status", "renamed",
                     "oldId", ReportDefinition.normalizeId(oldId),
                     "newId", renamed.id(),
-                    "report", s.toReportSummary(renamed)));
+                    "report", s.toReportSummary(rt, renamed)));
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
@@ -287,8 +288,8 @@ public class ReportRoutes implements RouteModule {
         }
     }
 
-    private void handleDuplicateReport(RoutingContext ctx) {
-        if (s.reportService == null) {
+    private void handleDuplicateReport(RoutingContext ctx, DatasheetRuntime rt) {
+        if (rt.getReportService() == null) {
             JsonSupport.sendError(ctx, 503, "ReportService unavailable");
             return;
         }
@@ -303,12 +304,12 @@ public class ReportRoutes implements RouteModule {
                 return;
             }
             String title = RouterSupport.firstText(body, "title", "newTitle");
-            ReportDefinition duplicated = s.reportService.duplicateReport(sourceId, newId, title);
-            s.datasheetManager.persistActive();
+            ReportDefinition duplicated = rt.getReportService().duplicateReport(sourceId, newId, title);
+            rt.persist();
             if (s.eventBus != null) {
-                s.eventBus.publish("REPORT_SAVED", ReportSchemas.REPORTS_DATASOURCE_ID, duplicated.id());
+                s.eventBus.publishForDatasheet(rt.getId(), "REPORT_SAVED", ReportSchemas.REPORTS_DATASOURCE_ID, duplicated.id());
             }
-            JsonSupport.sendJson(ctx, 201, Map.of("status", "created", "report", s.toReportSummary(duplicated)));
+            JsonSupport.sendJson(ctx, 201, Map.of("status", "created", "report", s.toReportSummary(rt, duplicated)));
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
@@ -319,8 +320,8 @@ public class ReportRoutes implements RouteModule {
         }
     }
 
-    private void handleGenerateReport(RoutingContext ctx) {
-        if (s.reportService == null) {
+    private void handleGenerateReport(RoutingContext ctx, DatasheetRuntime rt) {
+        if (rt.getReportService() == null) {
             JsonSupport.sendError(ctx, 503, "ReportService unavailable");
             return;
         }
@@ -340,23 +341,23 @@ public class ReportRoutes implements RouteModule {
             boolean save = body.path("save").asBoolean(false);
             boolean overwrite = body.path("overwrite").asBoolean(false);
 
-            ReportDefinition generated = s.reportService.generateReportFromTable(
+            ReportDefinition generated = rt.getReportService().generateReportFromTable(
                     reportId, title, dsId, tableName, groupBy, includeCharts, false);
             if (!save) {
-                JsonSupport.sendJson(ctx, 200, Map.of("status", "generated", "report", s.toReportSummary(generated)));
+                JsonSupport.sendJson(ctx, 200, Map.of("status", "generated", "report", s.toReportSummary(rt, generated)));
                 return;
             }
             s.iamService.requireResourcePermission(IamResourceType.REPORT, generated.id(), IamAction.ALTER);
-            if (s.reportService.findReport(generated.id()).isPresent() && !overwrite) {
+            if (rt.getReportService().findReport(generated.id()).isPresent() && !overwrite) {
                 JsonSupport.sendError(ctx, 400, "Report already exists: " + generated.id());
                 return;
             }
-            ReportDefinition saved = s.reportService.saveReport(generated);
-            s.datasheetManager.persistActive();
+            ReportDefinition saved = rt.getReportService().saveReport(generated);
+            rt.persist();
             if (s.eventBus != null) {
-                s.eventBus.publish("REPORT_SAVED", ReportSchemas.REPORTS_DATASOURCE_ID, saved.id());
+                s.eventBus.publishForDatasheet(rt.getId(), "REPORT_SAVED", ReportSchemas.REPORTS_DATASOURCE_ID, saved.id());
             }
-            Map<String, Object> summary = s.toReportSummary(saved);
+            Map<String, Object> summary = s.toReportSummary(rt, saved);
             ctx.response().putHeader("ETag", HttpEtagSupport.strongEtagForJson(summary));
             JsonSupport.sendJson(ctx, 201, Map.of("status", "created", "report", summary));
         } catch (SecurityException e) {
@@ -368,20 +369,20 @@ public class ReportRoutes implements RouteModule {
         }
     }
 
-    private void handlePreviewReport(RoutingContext ctx) {
-        if (s.reportService == null || s.reportExportService == null) {
+    private void handlePreviewReport(RoutingContext ctx, DatasheetRuntime rt) {
+        if (rt.getReportService() == null || rt.getReportExportService() == null) {
             JsonSupport.sendError(ctx, 503, "ReportExportService unavailable");
             return;
         }
         String id = ctx.pathParam("id");
         try {
             s.iamService.requireResourcePermission(IamResourceType.REPORT, id, IamAction.READ);
-            ReportDefinition report = s.reportService.getReport(id);
+            ReportDefinition report = rt.getReportService().getReport(id);
             JsonNode body = readOptionalBodyTree(ctx);
             Map<String, String> viewParams = collectReportViewParams(ctx, body);
             String filter = firstNonBlank(ctx.queryParams().get("filter"), RouterSupport.textOrNull(body, "filter"));
             boolean dark = parseDarkFlag(ctx, body);
-            EvaluatedReport evaluated = s.reportExportService.preview(report, viewParams, filter, dark);
+            EvaluatedReport evaluated = rt.getReportExportService().preview(report, viewParams, filter, dark);
             JsonSupport.sendJson(ctx, 200, evaluated);
         } catch (MissingViewParametersException e) {
             RouterSupport.sendMissingViewParametersError(ctx, e);
@@ -395,8 +396,8 @@ public class ReportRoutes implements RouteModule {
         }
     }
 
-    private void handlePreviewAdHocReport(RoutingContext ctx) {
-        if (s.reportExportService == null) {
+    private void handlePreviewAdHocReport(RoutingContext ctx, DatasheetRuntime rt) {
+        if (rt.getReportExportService() == null) {
             JsonSupport.sendError(ctx, 503, "ReportExportService unavailable");
             return;
         }
@@ -406,7 +407,7 @@ public class ReportRoutes implements RouteModule {
             Map<String, String> viewParams = collectReportViewParams(ctx, body);
             String filter = firstNonBlank(ctx.queryParams().get("filter"), RouterSupport.textOrNull(body, "filter"));
             boolean dark = parseDarkFlag(ctx, body);
-            EvaluatedReport evaluated = s.reportExportService.preview(report, viewParams, filter, dark);
+            EvaluatedReport evaluated = rt.getReportExportService().preview(report, viewParams, filter, dark);
             JsonSupport.sendJson(ctx, 200, evaluated);
         } catch (MissingViewParametersException e) {
             RouterSupport.sendMissingViewParametersError(ctx, e);
@@ -419,17 +420,17 @@ public class ReportRoutes implements RouteModule {
         }
     }
 
-    private void handleRenderReport(RoutingContext ctx) {
-        if (s.reportService == null || s.reportExportService == null) {
+    private void handleRenderReport(RoutingContext ctx, DatasheetRuntime rt) {
+        if (rt.getReportService() == null || rt.getReportExportService() == null) {
             JsonSupport.sendError(ctx, 503, "ReportExportService unavailable");
             return;
         }
         String id = ctx.pathParam("id");
         try {
             s.iamService.requireResourcePermission(IamResourceType.REPORT, id, IamAction.READ);
-            ReportDefinition report = s.reportService.getReport(id);
+            ReportDefinition report = rt.getReportService().getReport(id);
             JsonNode body = readOptionalBodyTree(ctx);
-            sendRenderedReportResponse(ctx, report, body);
+            sendRenderedReportResponse(ctx, rt, report, body);
         } catch (MissingViewParametersException e) {
             RouterSupport.sendMissingViewParametersError(ctx, e);
         } catch (SecurityException e) {
@@ -442,15 +443,15 @@ public class ReportRoutes implements RouteModule {
         }
     }
 
-    private void handleRenderAdHocReport(RoutingContext ctx) {
-        if (s.reportExportService == null) {
+    private void handleRenderAdHocReport(RoutingContext ctx, DatasheetRuntime rt) {
+        if (rt.getReportExportService() == null) {
             JsonSupport.sendError(ctx, 503, "ReportExportService unavailable");
             return;
         }
         try {
             JsonNode body = JsonSupport.readBodyTree(ctx);
             ReportDefinition report = extractReportFromBody(body);
-            sendRenderedReportResponse(ctx, report, body);
+            sendRenderedReportResponse(ctx, rt, report, body);
         } catch (MissingViewParametersException e) {
             RouterSupport.sendMissingViewParametersError(ctx, e);
         } catch (SecurityException e) {
@@ -462,7 +463,7 @@ public class ReportRoutes implements RouteModule {
         }
     }
 
-    private void sendRenderedReportResponse(RoutingContext ctx, ReportDefinition report, JsonNode body) throws Exception {
+    private void sendRenderedReportResponse(RoutingContext ctx, DatasheetRuntime rt, ReportDefinition report, JsonNode body) throws Exception {
         String rawFormat = firstNonBlank(ctx.queryParams().get("format"), RouterSupport.textOrNull(body, "format"));
         ReportOutputFormat format = rawFormat == null ? ReportOutputFormat.HTML : ReportOutputFormat.parse(rawFormat);
         Map<String, String> viewParams = collectReportViewParams(ctx, body);
@@ -481,7 +482,7 @@ public class ReportRoutes implements RouteModule {
 
         ReportExportService.ExportOptions options = new ReportExportService.ExportOptions(
                 interactive, embedPlotly, "/vendor/plotly.min.js", dark);
-        ReportExportService.RenderedReport rendered = s.reportExportService.executeAndRender(
+        ReportExportService.RenderedReport rendered = rt.getReportExportService().executeAndRender(
                 report, format, viewParams, filter, options);
 
         if (format == ReportOutputFormat.JSON && !download) {
@@ -498,8 +499,8 @@ public class ReportRoutes implements RouteModule {
         ctx.response().end(Buffer.buffer(bytes));
     }
 
-    private void handleRenderReportChartPng(RoutingContext ctx) {
-        if (s.reportService == null || s.reportExportService == null) {
+    private void handleRenderReportChartPng(RoutingContext ctx, DatasheetRuntime rt) {
+        if (rt.getReportService() == null || rt.getReportExportService() == null) {
             JsonSupport.sendError(ctx, 503, "ReportExportService unavailable");
             return;
         }
@@ -507,11 +508,11 @@ public class ReportRoutes implements RouteModule {
         String chartId = ctx.pathParam("chartId");
         try {
             s.iamService.requireResourcePermission(IamResourceType.REPORT, id, IamAction.READ);
-            ReportDefinition report = s.reportService.getReport(id);
+            ReportDefinition report = rt.getReportService().getReport(id);
             Map<String, String> viewParams = collectReportViewParams(ctx, null);
             String filter = ctx.queryParams().get("filter");
             boolean dark = parseDarkFlag(ctx, null);
-            byte[] png = s.reportExportService.renderChartPng(report, chartId, viewParams, filter, dark);
+            byte[] png = rt.getReportExportService().renderChartPng(report, chartId, viewParams, filter, dark);
             HttpEtagSupport.sendBytesWithEtag(ctx, "image/png", png, null, "no-cache");
         } catch (MissingViewParametersException e) {
             RouterSupport.sendMissingViewParametersError(ctx, e);
@@ -524,40 +525,40 @@ public class ReportRoutes implements RouteModule {
         }
     }
 
-    private void handleListReportCatalogTables(RoutingContext ctx) {
+    private void handleListReportCatalogTables(RoutingContext ctx, DatasheetRuntime rt) {
         JsonSupport.sendJson(ctx, 200, Map.of("tables", ReportSchemas.catalogTables()));
     }
 
-    private void handleReportCatalogSchema(RoutingContext ctx) {
-        s.handleVirtualSchema(ctx, ReportSchemas.REPORTS_DATASOURCE_ID, ctx.pathParam("table"));
+    private void handleReportCatalogSchema(RoutingContext ctx, DatasheetRuntime rt) {
+        s.handleVirtualSchema(ctx, rt, ReportSchemas.REPORTS_DATASOURCE_ID, ctx.pathParam("table"));
     }
 
-    private void handleListReportCatalogRows(RoutingContext ctx) {
-        s.handleVirtualRows(ctx, ReportSchemas.REPORTS_DATASOURCE_ID, ctx.pathParam("table"));
+    private void handleListReportCatalogRows(RoutingContext ctx, DatasheetRuntime rt) {
+        s.handleVirtualRows(ctx, rt, ReportSchemas.REPORTS_DATASOURCE_ID, ctx.pathParam("table"));
     }
 
-    private void handleInsertReportCatalogRow(RoutingContext ctx) {
-        s.executeGuardedInsert(ctx, ReportSchemas.REPORTS_DATASOURCE_ID, ctx.pathParam("table"));
+    private void handleInsertReportCatalogRow(RoutingContext ctx, DatasheetRuntime rt) {
+        s.executeGuardedInsert(ctx, rt, ReportSchemas.REPORTS_DATASOURCE_ID, ctx.pathParam("table"));
     }
 
-    private void handleUpdateReportCatalogRow(RoutingContext ctx) {
+    private void handleUpdateReportCatalogRow(RoutingContext ctx, DatasheetRuntime rt) {
         String override = HttpMethod.PUT.equals(ctx.request().method()) ? "PUT" : null;
-        s.executeGuardedUpdate(ctx, ReportSchemas.REPORTS_DATASOURCE_ID, ctx.pathParam("table"), ctx.pathParam("pk"), override);
+        s.executeGuardedUpdate(ctx, rt, ReportSchemas.REPORTS_DATASOURCE_ID, ctx.pathParam("table"), ctx.pathParam("pk"), override);
     }
 
-    private void handleDeleteReportCatalogRow(RoutingContext ctx) {
-        s.executeGuardedDelete(ctx, ReportSchemas.REPORTS_DATASOURCE_ID, ctx.pathParam("table"), ctx.pathParam("pk"));
+    private void handleDeleteReportCatalogRow(RoutingContext ctx, DatasheetRuntime rt) {
+        s.executeGuardedDelete(ctx, rt, ReportSchemas.REPORTS_DATASOURCE_ID, ctx.pathParam("table"), ctx.pathParam("pk"));
     }
 
-    private void handleListPerReportTables(RoutingContext ctx) {
-        if (s.reportService == null) {
+    private void handleListPerReportTables(RoutingContext ctx, DatasheetRuntime rt) {
+        if (rt.getReportService() == null) {
             JsonSupport.sendError(ctx, 503, "ReportService unavailable");
             return;
         }
         String dsId = ReportSchemas.REPORT_PREFIX + ReportDefinition.normalizeId(ctx.pathParam("id"));
         try {
             s.iamService.requireResourcePermission(IamResourceType.REPORT, ctx.pathParam("id"), IamAction.READ);
-            JsonSupport.sendJson(ctx, 200, Map.of("tables", s.reportService.listTables(dsId)));
+            JsonSupport.sendJson(ctx, 200, Map.of("tables", rt.getReportService().listTables(dsId)));
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
@@ -565,42 +566,42 @@ public class ReportRoutes implements RouteModule {
         }
     }
 
-    private void handlePerReportSchema(RoutingContext ctx) {
+    private void handlePerReportSchema(RoutingContext ctx, DatasheetRuntime rt) {
         String dsId = ReportSchemas.REPORT_PREFIX + ReportDefinition.normalizeId(ctx.pathParam("id"));
-        s.handleVirtualSchema(ctx, dsId, ctx.pathParam("table"));
+        s.handleVirtualSchema(ctx, rt, dsId, ctx.pathParam("table"));
     }
 
-    private void handleListPerReportRows(RoutingContext ctx) {
+    private void handleListPerReportRows(RoutingContext ctx, DatasheetRuntime rt) {
         String dsId = ReportSchemas.REPORT_PREFIX + ReportDefinition.normalizeId(ctx.pathParam("id"));
-        s.handleVirtualRows(ctx, dsId, ctx.pathParam("table"));
+        s.handleVirtualRows(ctx, rt, dsId, ctx.pathParam("table"));
     }
 
-    private void handleInsertPerReportRow(RoutingContext ctx) {
+    private void handleInsertPerReportRow(RoutingContext ctx, DatasheetRuntime rt) {
         String dsId = ReportSchemas.REPORT_PREFIX + ReportDefinition.normalizeId(ctx.pathParam("id"));
-        s.executeGuardedInsert(ctx, dsId, ctx.pathParam("table"));
+        s.executeGuardedInsert(ctx, rt, dsId, ctx.pathParam("table"));
     }
 
-    private void handleUpdatePerReportRow(RoutingContext ctx) {
+    private void handleUpdatePerReportRow(RoutingContext ctx, DatasheetRuntime rt) {
         String dsId = ReportSchemas.REPORT_PREFIX + ReportDefinition.normalizeId(ctx.pathParam("id"));
         String override = HttpMethod.PUT.equals(ctx.request().method()) ? "PUT" : null;
-        s.executeGuardedUpdate(ctx, dsId, ctx.pathParam("table"), ctx.pathParam("pk"), override);
+        s.executeGuardedUpdate(ctx, rt, dsId, ctx.pathParam("table"), ctx.pathParam("pk"), override);
     }
 
-    private void handleDeletePerReportRow(RoutingContext ctx) {
+    private void handleDeletePerReportRow(RoutingContext ctx, DatasheetRuntime rt) {
         String dsId = ReportSchemas.REPORT_PREFIX + ReportDefinition.normalizeId(ctx.pathParam("id"));
-        s.executeGuardedDelete(ctx, dsId, ctx.pathParam("table"), ctx.pathParam("pk"));
+        s.executeGuardedDelete(ctx, rt, dsId, ctx.pathParam("table"), ctx.pathParam("pk"));
     }
 
-    private void handleListReportCodeBehindPlugins(RoutingContext ctx) {
-        if (s.reportCodeBehindService == null) {
+    private void handleListReportCodeBehindPlugins(RoutingContext ctx, DatasheetRuntime rt) {
+        if (rt.getReportCodeBehindService() == null) {
             JsonSupport.sendError(ctx, 503, "ReportCodeBehindService unavailable");
             return;
         }
-        JsonSupport.sendJson(ctx, 200, Map.of("plugins", s.reportCodeBehindService.listAvailableReportPlugins()));
+        JsonSupport.sendJson(ctx, 200, Map.of("plugins", rt.getReportCodeBehindService().listAvailableReportPlugins()));
     }
 
-    private void handleDispatchReportEvent(RoutingContext ctx) {
-        if (s.reportCodeBehindService == null) {
+    private void handleDispatchReportEvent(RoutingContext ctx, DatasheetRuntime rt) {
+        if (rt.getReportCodeBehindService() == null) {
             JsonSupport.sendError(ctx, 503, "ReportCodeBehindService unavailable");
             return;
         }
@@ -611,7 +612,7 @@ public class ReportRoutes implements RouteModule {
                     ? JsonSupport.MAPPER.treeToValue(body, ReportEventRequest.class)
                     : ReportEventRequest.builder().build();
             s.iamService.requireResourcePermission(IamResourceType.REPORT, id, IamAction.READ);
-            ReportEventResponse resp = s.reportCodeBehindService.dispatchEvent(id, req);
+            ReportEventResponse resp = rt.getReportCodeBehindService().dispatchEvent(id, req);
             JsonSupport.sendJson(ctx, resp.isSuccess() ? 200 : resp.getStatusCode(), resp);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
@@ -623,14 +624,14 @@ public class ReportRoutes implements RouteModule {
         }
     }
 
-    private void handleDescribeReportCodeBehind(RoutingContext ctx) {
-        if (s.reportCodeBehindService == null) {
+    private void handleDescribeReportCodeBehind(RoutingContext ctx, DatasheetRuntime rt) {
+        if (rt.getReportCodeBehindService() == null) {
             JsonSupport.sendError(ctx, 503, "ReportCodeBehindService unavailable");
             return;
         }
         String id = ctx.pathParam("id");
         try {
-            ReportDefinition report = s.reportService.getReport(id);
+            ReportDefinition report = rt.getReportService().getReport(id);
             JsonNode body = readOptionalBodyTree(ctx);
             var cb = report.codeBehind();
             String pluginName = RouterSupport.firstText(body, "pluginName");
@@ -641,7 +642,7 @@ public class ReportRoutes implements RouteModule {
             if (gitRepo == null && cb != null) gitRepo = cb.gitRepo();
             String gitCommit = RouterSupport.firstText(body, "gitCommitHash");
             if (gitCommit == null && cb != null) gitCommit = cb.gitCommitHash();
-            ReportEventResponse resp = s.reportCodeBehindService.describePlugin(pluginName, runtime, gitRepo, gitCommit);
+            ReportEventResponse resp = rt.getReportCodeBehindService().describePlugin(pluginName, runtime, gitRepo, gitCommit);
             JsonSupport.sendJson(ctx, resp.isSuccess() ? 200 : resp.getStatusCode(), resp);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
@@ -653,15 +654,15 @@ public class ReportRoutes implements RouteModule {
         }
     }
 
-    private void handleScaffoldReportCodeBehind(RoutingContext ctx) {
-        if (s.reportCodeBehindService == null) {
+    private void handleScaffoldReportCodeBehind(RoutingContext ctx, DatasheetRuntime rt) {
+        if (rt.getReportCodeBehindService() == null) {
             JsonSupport.sendError(ctx, 503, "ReportCodeBehindService unavailable");
             return;
         }
         String id = ctx.pathParam("id");
         try {
             s.iamService.requireResourcePermission(IamResourceType.REPORT, id, IamAction.ALTER);
-            ReportDefinition report = s.reportService.getReport(id);
+            ReportDefinition report = rt.getReportService().getReport(id);
             JsonNode body = readOptionalBodyTree(ctx);
             String language = RouterSupport.textOrNull(body, "language");
             String pluginName = RouterSupport.textOrNull(body, "pluginName");
@@ -669,7 +670,7 @@ public class ReportRoutes implements RouteModule {
             String filePath = RouterSupport.textOrNull(body, "filePath");
             boolean commitToGit = body.path("commitToGit").asBoolean(false);
             boolean buildArtifact = body.path("buildArtifact").asBoolean(false);
-            Map<String, Object> result = s.reportCodeBehindService.scaffoldCodeBehind(
+            Map<String, Object> result = rt.getReportCodeBehindService().scaffoldCodeBehind(
                     report, language, pluginName, gitRepo, filePath, commitToGit, buildArtifact);
             JsonSupport.sendJson(ctx, 200, result);
         } catch (SecurityException e) {
@@ -682,7 +683,7 @@ public class ReportRoutes implements RouteModule {
         }
     }
 
-    private void handleConvertReportMode(RoutingContext ctx) {
+    private void handleConvertReportMode(RoutingContext ctx, DatasheetRuntime rt) {
         try {
             JsonNode body = JsonSupport.readBodyTree(ctx);
             String targetModeRaw = RouterSupport.textOrNull(body, "targetMode");
@@ -696,13 +697,13 @@ public class ReportRoutes implements RouteModule {
                         .withGridLayout(grid)
                         .withDefinitionMode(ReportDefinitionMode.GRID);
                 JsonSupport.sendJson(ctx, 200, Map.of(
-                        "report", s.toReportSummary(converted),
+                        "report", s.toReportSummary(rt, converted),
                         "gridLayout", grid,
                         "warnings", List.of()));
             } else {
                 ReportGridLayoutConverter.ConversionResult res = ReportGridLayoutConverter.toStructured(incoming);
                 Map<String, Object> out = new LinkedHashMap<>();
-                out.put("report", s.toReportSummary(res.report()));
+                out.put("report", s.toReportSummary(rt, res.report()));
                 out.put("gridLayout", res.report().gridLayout());
                 out.put("warnings", res.warnings());
                 JsonSupport.sendJson(ctx, 200, out);

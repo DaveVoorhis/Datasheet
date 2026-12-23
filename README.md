@@ -4,7 +4,7 @@
 
 Three governing principles shape the design:
 
-1. **Uniform Cell Architecture & Hosted Datasheets:** Every host—whether an individual workstation or shared server—runs the exact same **Cell Engine**, hosting one or more **Datasheets** and exposing the same **Cell API**, **MCP server**, and **Grid UI** (or the locked **Application Player** in `--app` standalone mode). Resources are addressed uniformly with `ds://<cell-id>/<resource>` URIs, and each Datasheet persists its local workspace assets (`manifest.json`, `db/`, `files/`, `code/`, `derived/`, and `migrations/`) alongside any external datasources it connects to.
+1. **Uniform Cell Architecture & Multi-Active Hosted Datasheets:** Every host—whether an individual workstation or shared server—runs the exact same **Cell Engine**, hosting multiple simultaneously active, lazily loaded **Datasheets** and exposing the same **Cell API**, **MCP server**, and **Grid UI** (or the locked **Application Player** in `--app` standalone mode). All datasheet-scoped HTTP routes live under `/datasheets/:dsId/...`, resources are addressed with full `ds://<cell-id>/datasheets/<dsId>/<resource>` URIs, peers are configured per-datasheet, and each Datasheet persists its local workspace assets (`manifest.json`, `db/`, `files/`, `code/`, `derived/`, and `migrations/`) alongside any external datasources it connects to.
 2. **Unified Virtual Grid Layer:** Eleven `GridDataProvider` implementations unify relational SQL, Git repositories, external REST APIs, linked `ds://` feeds, programmatic plugins, CSV/TXT/Excel files, Views, Forms, Applications, Summary Reports, and `cell:system` registries behind one schema, cursor pagination, and mutation model.
 3. **Code, Routes & Version Control as First-Class Data:** Executable polyglot logic and hosted REST route manifests (`endpoints.json`) live in the workspace's canonical `code/` Git repository (`git:code`), with live hot-reload and immutable commit-pinned artifacts.
 
@@ -47,13 +47,13 @@ Run headless without opening a browser using `--noopen --daemon`. Set `DATASHEET
 Examples of `ds://` URIs:
 
 - `ds://local-cell/datasheets/default`
-- `ds://local-cell/inventory/Inventory` and `ds://local-cell/inventory/sql`
-- `ds://local-cell/inventory/erd`
-- `ds://local-cell/prog:fx-rates/ExchangeRates` and `ds://local-cell/file:sales/sales`
-- `ds://local-cell/views/low-stock-alerts` and `ds://local-cell/rest:inventory-api/Items`
-- `ds://local-cell/forms/order-entry-master-detail`, `ds://local-cell/apps/operations-portal`, `ds://local-cell/reports/inventory-executive-summary`
-- `ds://local-cell/applications/Applications`, `ds://local-cell/app:operations-portal/Forms`, `ds://local-cell/report:inventory-executive-summary/Charts`
-- `ds://local-cell/types/EMAIL`, `ds://local-cell/resources/inventory-feed`, and `ds://local-cell/endpoints/quotes/SKU-1001?qty=4`
+- `ds://local-cell/datasheets/default/inventory/Inventory` and `ds://local-cell/datasheets/default/inventory/sql`
+- `ds://local-cell/datasheets/default/inventory/erd`
+- `ds://local-cell/datasheets/default/prog:fx-rates/ExchangeRates` and `ds://local-cell/datasheets/default/file:sales/sales`
+- `ds://local-cell/datasheets/default/views/low-stock-alerts` and `ds://local-cell/datasheets/default/rest:inventory-api/Items`
+- `ds://local-cell/datasheets/default/forms/order-entry-master-detail`, `ds://local-cell/datasheets/default/apps/operations-portal`, `ds://local-cell/datasheets/default/reports/inventory-executive-summary`
+- `ds://local-cell/datasheets/default/applications/Applications`, `ds://local-cell/datasheets/default/app:operations-portal/Forms`, `ds://local-cell/datasheets/default/report:inventory-executive-summary/Charts`
+- `ds://local-cell/datasheets/default/types/EMAIL`, `ds://local-cell/datasheets/default/resources/inventory-feed`, and `ds://local-cell/datasheets/default/endpoints/quotes/SKU-1001?qty=4`
 
 ## Repository Layout
 
@@ -167,121 +167,122 @@ For building standalone distributable archives and packaged applications (custom
 
 - **SQL Databases & Liquibase Migrations:** Connect SQLite, PostgreSQL, MySQL, MariaDB, Oracle, Sybase, or SQL Server (including read-only mode and `${DB_URL}`/`${DB_USERNAME}`/`${DB_PASSWORD}`/`${<DATASOURCE_ID>_*}` env placeholders). Automatic or selective table inclusion, dropdown-based single/composite FK builders, Liquibase `DATABASECHANGELOG` history, pre-drop data archival on revert, reversion pruning, changelog export, and deployment.
 - **Column Lookups & Custom Types:** Attach `STATIC`, `TABLE`, or `CODE` lookups (taking precedence over automatic `FOREIGN_KEY` lookups). Built-in `UUID` validates case-insensitively, normalizes to lowercase, and supports auto-generated UUID v4 primary keys; register declarative or programmatic `DatasheetTypePlugin` types (JVM, Python, Node.js, or Git commits) and share/link them via `ds://<cell-id>/types/<name>`.
-- **Entity-Relationship Diagrams (`ds://<cell-id>/<db>/erd`):** Inspect per-database schema diagrams inline with **Detailed** and **Overview** modes, draggable table layout, Light/Dark themes, and export to **HTML**, **PDF**, **DOCX**, **DOC**, or **SVG** via `/api/v1/datasources/:id/erd/export`.
-- **Interactive SQL Sessions (`ds://<cell-id>/<db>/sql`):** Open stateful non-pooled JDBC sessions to run ad-hoc queries, DDL/DML, or multi-statement scripts (`Cmd/Ctrl+Enter`) with statement result tabs, sortable/filterable/reorderable grids, CSV export, history, temp tables, and explicit `Commit`/`Rollback`.
+- **Entity-Relationship Diagrams (`ds://<cell-id>/datasheets/<dsId>/<db>/erd`):** Inspect per-database schema diagrams inline with **Detailed** and **Overview** modes, draggable table layout, Light/Dark themes, and export to **HTML**, **PDF**, **DOCX**, **DOC**, or **SVG** via `/datasheets/:dsId/api/v1/datasources/:id/erd/export`.
+- **Interactive SQL Sessions (`ds://<cell-id>/datasheets/<dsId>/<db>/sql`):** Open stateful non-pooled JDBC sessions to run ad-hoc queries, DDL/DML, or multi-statement scripts (`Cmd/Ctrl+Enter`) with statement result tabs, sortable/filterable/reorderable grids, CSV export, history, temp tables, and explicit `Commit`/`Rollback`.
 
 ### Forms, Applications & Summary Reports
 
-- **Grid-Based Forms (`ds://<cell-id>/forms/<name>`):** Design spreadsheet-grid layouts (23 widget types, merged cells, formulas, conditional rules, multi-line popup editor) backed by `forms` and `form:<id>` virtual datasources. Supports:
+- **Grid-Based Forms (`ds://<cell-id>/datasheets/<dsId>/forms/<name>`):** Design spreadsheet-grid layouts (23 widget types, merged cells, formulas, conditional rules, multi-line popup editor) backed by `forms` and `form:<id>` virtual datasources. Supports:
   - *Master-Detail Subforms:* `FOREIGN_KEY`, `FIELD_MAPPING`, and zero-eval `PREDICATE` (`$parent.<attr>`, `PARENT('attr')`) filtering with live parent refresh and **Test Restriction**.
   - *Polyglot Code-Behind:* Attach Java, Python, or Node.js `FormCodeBehindPlugin` handlers (`form_Open`, `form_Current`, `form_BeforeInsert`, `form_BeforeUpdate`, `<field>_Change`, `<widget>_Click`) with scaffolding and dynamic widget patches.
   - *Parametric View Write Targets:* Bind forms to parameterized Views with inline parameter inputs, auto-detected writable base tables, and guarded record saves/deletes.
   - *Field-Level Lookups:* Inherit datasource/FK lookups or override per field (`AUTO`, `NONE`, `STATIC`, `TABLE`, `CODE`).
-  - *Endpoint-Calling Forms:* Generate callable forms from hosted `/endpoints/*` routes or external REST operations (`POST /api/v1/forms/generate-endpoint`, MCP `manage_form` `generate_from_endpoint`) wired to `CALL_ENDPOINT` actions.
-- **Standalone & Deployable Applications (`ds://<cell-id>/apps/<app-id>`):** Package `homeFormId`, navigable `formIds`/`reportIds`, SemVer releases, and uploaded or auto-generated SVG/PNG/ICO icons. Served by the stripped **Application Player** (`app.html` + `app-runner.js`) at `/apps/<appId>` or `/` in `--app` standalone mode (with HTTP `403 STANDALONE_APP_MODE` blocking workbench/design/MCP routes), installable as **Progressive Web Apps** (manifests, rasterized `any`/`maskable` PNG icons, and scoped Service Workers), and exportable as `.dsapp.zip` bundles, runnable standalone ZIPs, remote pushes, or native installers (`deploy/buildProduct.sh --app-bundle`). Exposed as `applications` and `app:<id>` system datasources.
-- **Summary Reports (`ds://<cell-id>/reports/<id>`):** Build multi-band reports with token headers/footers, computed columns, multi-level breakpoints and subtotals, KPI summary bars, Markdown narratives, secondary dataset tables, and **22 chart types** (16 2D via JFreeChart + 6 3D via perspective Java2D, plus interactive offline Plotly.js in previews/HTML). Export to **PDF**, **DOCX**, **DOC**, interactive/standalone **HTML**, or **JSON**, and query/edit definitions via `reports` and `report:<id>` system datasources.
+  - *Endpoint-Calling Forms:* Generate callable forms from hosted `/datasheets/:dsId/endpoints/*` routes or external REST operations (`POST /datasheets/:dsId/api/v1/forms/generate-endpoint`, MCP `manage_form` `generate_from_endpoint`) wired to `CALL_ENDPOINT` actions.
+- **Standalone & Deployable Applications (`ds://<cell-id>/datasheets/<dsId>/apps/<app-id>`):** Package `homeFormId`, navigable `formIds`/`reportIds`, SemVer releases, and uploaded or auto-generated SVG/PNG/ICO icons. Served by the stripped **Application Player** (`app.html` + `app-runner.js`) at `/datasheets/:dsId/apps/<appId>` or `/` in `--app` standalone mode (with HTTP `403 STANDALONE_APP_MODE` blocking workbench/design/MCP routes), installable as **Progressive Web Apps** (manifests, rasterized `any`/`maskable` PNG icons, and scoped Service Workers), and exportable as `.dsapp.zip` bundles, runnable standalone ZIPs, remote pushes, or native installers (`deploy/buildProduct.sh --app-bundle`). Exposed as `applications` and `app:<id>` system datasources.
+- **Summary Reports (`ds://<cell-id>/datasheets/<dsId>/reports/<id>`):** Build multi-band reports with token headers/footers, computed columns, multi-level breakpoints and subtotals, KPI summary bars, Markdown narratives, secondary dataset tables, and **22 chart types** (16 2D via JFreeChart + 6 3D via perspective Java2D, plus interactive offline Plotly.js in previews/HTML). Export to **PDF**, **DOCX**, **DOC**, interactive/standalone **HTML**, or **JSON**, and query/edit definitions via `reports` and `report:<id>` system datasources.
 
 ### Code Workspace, Logic & Hosted APIs
 
 - **Unified `code/` Workspace & CodeMirror Workbench:** All executable datasheet logic (`java/`, `python/`, `js/`, tests, and `endpoints.json`) lives in one canonical IDE-buildable `code/` Git repository (`git:code`) with offline-materialized `.sdk/` assets, `LIVE` file watching and hot-reload, conflict-safe CRUD, two-gear Java builds (fast SDK-only `javac` + Maven/IDE deps), scaffolding, deliberate Git commits, and loopback-only **Open in IDE**.
 - **Polyglot Runtimes & Local Workers:** Run Java (`jvm-inprocess` or `jvm-container`), Python, and Node.js plugins pinned to Git commits (`<repo>@<commitHash>`). Local Python and Node.js workers launch automatically on loopback when installed (`DATASHEET_LOCAL_WORKERS=true`) and no external worker pool is configured.
-- **Hosted REST Endpoints & Try Endpoint:** Manage `PLUGIN`, `SQL`, and `TABLE_RESOURCE` routes under `/endpoints/*` (hot-reloaded from `endpoints.json`), generate live **OpenAPI** specs at `/api/v1/endpoints/openapi.json`, test endpoints or generate callable forms from **Try Endpoint**, and inspect internal registries via `cell:system` (`Endpoints`, `Hooks`, `Plugins`, `Types`, `Datasources`, `Datasheets`, `Rest_Operations`, `Exposed_Resources`, `Peers`, `Transactions`).
+- **Hosted REST Endpoints & Try Endpoint:** Manage `PLUGIN`, `SQL`, and `TABLE_RESOURCE` routes under `/datasheets/:dsId/endpoints/*` (hot-reloaded from `endpoints.json`), generate live **OpenAPI** specs at `/datasheets/:dsId/api/v1/endpoints/openapi.json`, test endpoints or generate callable forms from **Try Endpoint**, and inspect internal registries via `cell:system` (`Endpoints`, `Hooks`, `Plugins`, `Types`, `Datasources`, `Datasheets`, `Rest_Operations`, `Exposed_Resources`, `Peers`, `Transactions`).
 
 ### Realtime Sync, Security & Transactions
 
-- **Live Streaming & Heartbeat:** Changes push over WebSocket `/api/v1/ws/grid` (with SSE `/api/v1/stream/events` fallback) alongside a lightweight `ping`/`PONG` and `204` `GET /api/v1/heartbeat` monitor that preserves unsaved edits during disconnects.
+- **Live Streaming & Heartbeat:** Changes push per-datasheet over WebSocket `/datasheets/:dsId/ws/grid` (with SSE `/datasheets/:dsId/stream/events` fallback) alongside a lightweight `ping`/`PONG` and `204` `GET /api/v1/heartbeat` monitor that preserves unsaved edits during disconnects.
 - **Binary Wire Protocols:** Data, query, and endpoint routes negotiate JSON, **CBOR** (`application/cbor`), and **MessagePack** (`application/msgpack`) via `Content-Type`, `Accept`, or `?format=cbor|msgpack`.
-- **Offline IAM / JWT & RBAC:** When `DATASHEET_AUTH_ENABLED=true`, requests require verified Bearer JWTs (`HS*`, `RS*`, `ES*` via shared secret, PEM, or offline JWKS) evaluated against `<dataDir>/iam-policies.json` across REST, `/endpoints/*`, `ds://`, WS/SSE, worker callbacks, and MCP.
+- **Offline IAM / JWT & RBAC:** When `DATASHEET_AUTH_ENABLED=true`, requests require verified Bearer JWTs (`HS*`, `RS*`, `ES*` via shared secret, PEM, or offline JWKS) evaluated against `<dataDir>/iam-policies.json` across REST, `/datasheets/:dsId/endpoints/*`, `ds://`, WS/SSE, worker callbacks, and MCP.
 - **Distributed 2PC / XA:** Coordinate multi-branch transactions (`X-Datasheet-Tx`) across local `XADataSource` / JDBC connections and remote peer Cells with automatic Phase 1 abort rollback, a durable CRC32-verified Write-Ahead Recovery Log (`<dataDir>/tx-wal/2pc-wal.log`), automatic startup and periodic in-doubt recovery (`XAResource.recover()` replay and presumed abort across coordinator and participant crashes), and WAL inspection/recovery/compaction endpoints (`/api/v1/transactions/wal`, `/api/v1/transactions/recover`, `/api/v1/transactions/wal/compact`).
 
 ## Example `curl` Commands
 
 ```bash
-# Cell version, identity, active datasheet, datasources, endpoints, and plugins
+# Cell version, identity, default/loaded datasheets, and datasheet-scoped info
 curl http://localhost:8080/api/v1/version
 curl http://localhost:8080/api/v1/cell/info
 curl http://localhost:8080/api/v1/datasheets
+curl http://localhost:8080/datasheets/default/api/v1/info
 
 # Unified table schema and hook-guarded mutation (>20% price hike rejected with HTTP 422)
-curl http://localhost:8080/api/v1/datasources/inventory/tables/Inventory/schema
-curl -i -X PATCH http://localhost:8080/api/v1/datasources/inventory/tables/Inventory/rows/1 \
+curl http://localhost:8080/datasheets/default/api/v1/datasources/inventory/tables/Inventory/schema
+curl -i -X PATCH http://localhost:8080/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows/1 \
   -H "Content-Type: application/json" \
   -d '{"price": 99.99}'
 
 # Binary CBOR / MessagePack encoding
-curl -s "http://localhost:8080/api/v1/datasources/inventory/tables/Inventory/rows?format=cbor" --output rows.cbor
-curl -s -H "Accept: application/msgpack" http://localhost:8080/api/v1/datasources/inventory/tables/Inventory/rows --output rows.mpk
+curl -s "http://localhost:8080/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows?format=cbor" --output rows.cbor
+curl -s -H "Accept: application/msgpack" http://localhost:8080/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows --output rows.mpk
 
 # Hosted REST endpoints (PLUGIN, SQL, TABLE_RESOURCE) and OpenAPI spec
-curl "http://localhost:8080/endpoints/quotes/SKU-1001?qty=4&discount=0.10"
-curl -i -X PATCH http://localhost:8080/endpoints/quotes/SKU-1001/price \
+curl "http://localhost:8080/datasheets/default/endpoints/quotes/SKU-1001?qty=4&discount=0.10"
+curl -i -X PATCH http://localhost:8080/datasheets/default/endpoints/quotes/SKU-1001/price \
   -H "Content-Type: application/json" \
   -d '{"price": 99.99}'
-curl "http://localhost:8080/endpoints/inventory/low-stock?threshold=50"
-curl http://localhost:8080/endpoints/inventory/items
-curl http://localhost:8080/api/v1/endpoints/openapi.json
+curl "http://localhost:8080/datasheets/default/endpoints/inventory/low-stock?threshold=50"
+curl http://localhost:8080/datasheets/default/endpoints/inventory/items
+curl http://localhost:8080/datasheets/default/api/v1/endpoints/openapi.json
 
 # Code workspace, Git commits, and commit-pinned artifact builds
-curl http://localhost:8080/api/v1/code/workspace
-curl http://localhost:8080/api/v1/logic/repos/code/commits
-curl -X POST http://localhost:8080/api/v1/logic/artifacts/build \
+curl http://localhost:8080/datasheets/default/api/v1/code/workspace
+curl http://localhost:8080/datasheets/default/api/v1/logic/repos/code/commits
+curl -X POST http://localhost:8080/datasheets/default/api/v1/logic/artifacts/build \
   -H "Content-Type: application/json" \
   -d '{"gitRepo": "code", "commitHash": "HEAD", "runtime": "jvm-inprocess", "loadWorkers": true}'
 
 # Database ERD model and export (html, pdf, docx, doc, svg)
-curl http://localhost:8080/api/v1/datasources/inventory/erd
-curl -s "http://localhost:8080/api/v1/datasources/inventory/erd/export?format=svg&mode=detailed" --output inventory-erd.svg
+curl http://localhost:8080/datasheets/default/api/v1/datasources/inventory/erd
+curl -s "http://localhost:8080/datasheets/default/api/v1/datasources/inventory/erd/export?format=svg&mode=detailed" --output inventory-erd.svg
 
-# Live SSE events and lightweight 204 heartbeat
-curl -N "http://localhost:8080/api/v1/stream/events"
+# Live SSE events (per-datasheet) and lightweight 204 heartbeat
+curl -N "http://localhost:8080/datasheets/default/stream/events"
 curl -i http://localhost:8080/api/v1/heartbeat
 
 # Interactive SQL session
-SID=$(curl -s -X POST http://localhost:8080/api/v1/datasources/inventory/sql-sessions -H "Content-Type: application/json" -d '{}' | jq -r .sessionId)
-curl -X POST "http://localhost:8080/api/v1/datasources/inventory/sql-sessions/$SID/execute" \
+SID=$(curl -s -X POST http://localhost:8080/datasheets/default/api/v1/datasources/inventory/sql-sessions -H "Content-Type: application/json" -d '{}' | jq -r .sessionId)
+curl -X POST "http://localhost:8080/datasheets/default/api/v1/datasources/inventory/sql-sessions/$SID/execute" \
   -H "Content-Type: application/json" \
   -d '{"sql": "SELECT sku, name, price FROM Inventory ORDER BY price DESC"}'
 
 # Distributed 2PC across local XA/JDBC branches & peer Cells
 TX_ID=$(curl -s -X POST http://localhost:8080/api/v1/transactions -H "Content-Type: application/json" -d '{}' | jq -r .txId)
 curl -X POST "http://localhost:8080/api/v1/transactions/$TX_ID/enlist" -H "Content-Type: application/json" -d '{"participantUri": "ds://peer-cell"}'
-curl -X POST http://localhost:8080/api/v1/datasources/inventory/tables/Inventory/rows \
+curl -X POST http://localhost:8080/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows \
   -H "Content-Type: application/json" -H "X-Datasheet-Tx: $TX_ID" \
   -d '{"sku":"SKU-2PC","name":"Distributed Item","category":"Hardware","price":50,"stock":10,"status":"Active"}'
 curl -X POST "http://localhost:8080/api/v1/transactions/$TX_ID/prepare" -H "Content-Type: application/json" -d '{}'
 curl -X POST "http://localhost:8080/api/v1/transactions/$TX_ID/commit" -H "Content-Type: application/json" -d '{}'
 
 # External REST, programmatic, and file datasources
-curl -X POST http://localhost:8080/api/v1/rest \
+curl -X POST http://localhost:8080/datasheets/default/api/v1/rest \
   -H "Content-Type: application/json" \
   -d '{"id":"jsonplaceholder","baseUrl":"https://jsonplaceholder.typicode.com","resources":[{"name":"Posts","listPath":"/posts","itemPath":"/posts/{id}","primaryKeyField":"id"}]}'
-curl "http://localhost:8080/api/v1/rest/jsonplaceholder/resources/Posts/rows?limit=5"
-curl http://localhost:8080/api/v1/programmatic/fx-rates/tables/ExchangeRates/rows
-curl -X POST http://localhost:8080/api/v1/programmatic/work-notes/tables/WorkNotes/rows \
+curl "http://localhost:8080/datasheets/default/api/v1/rest/jsonplaceholder/resources/Posts/rows?limit=5"
+curl http://localhost:8080/datasheets/default/api/v1/programmatic/fx-rates/tables/ExchangeRates/rows
+curl -X POST http://localhost:8080/datasheets/default/api/v1/programmatic/work-notes/tables/WorkNotes/rows \
   -H "Content-Type: application/json" \
   -d '{"title": "Inspect FK orders", "owner": "alice", "priority": "HIGH", "completed": false}'
-curl -X POST http://localhost:8080/api/v1/files \
+curl -X POST http://localhost:8080/datasheets/default/api/v1/files \
   -H "Content-Type: application/json" \
   -d '{"id": "notes-txt", "filePath": "files/notes.txt", "createIfMissing": true}'
-curl http://localhost:8080/api/v1/files/notes-txt/tables/notes/rows
+curl http://localhost:8080/datasheets/default/api/v1/files/notes-txt/tables/notes/rows
 
 # Rename a datasource (SQL, REST, DS, PROGRAMMATIC, FILE, VIEW, or GIT) and inspect recorded renames
-curl -X POST http://localhost:8080/api/v1/datasources/inventory/rename \
+curl -X POST http://localhost:8080/datasheets/default/api/v1/datasources/inventory/rename \
   -H "Content-Type: application/json" \
   -d '{"newId": "inventory-db"}'
-curl http://localhost:8080/api/v1/datasources/renames
+curl http://localhost:8080/datasheets/default/api/v1/datasources/renames
 
 # Expose a ds:// resource and inspect cell:system tables
-curl -X POST http://localhost:8080/api/v1/resources \
+curl -X POST http://localhost:8080/datasheets/default/api/v1/resources \
   -H "Content-Type: application/json" \
   -d '{"datasourceId": "inventory-db", "resourceName": "inventory-feed", "includedTables": ["Inventory"]}'
-curl http://localhost:8080/api/v1/system/tables
+curl http://localhost:8080/datasheets/default/api/v1/system/tables
 
 # Parameterized View
-curl -X POST http://localhost:8080/api/v1/views \
+curl -X POST http://localhost:8080/datasheets/default/api/v1/views \
   -H "Content-Type: application/json" \
   -d '{"id":"stock-by-category","kind":"SQL_QUERY","sourceDatasourceId":"inventory-db","sql":"SELECT sku, name, stock FROM Inventory WHERE category = :category AND stock <= :max_stock","parameters":[{"name":"category","type":"STRING","required":true},{"name":"max_stock","type":"INTEGER","required":true,"defaultValue":"100"}]}'
-curl -X POST http://localhost:8080/api/v1/views/stock-by-category/invoke \
+curl -X POST http://localhost:8080/datasheets/default/api/v1/views/stock-by-category/invoke \
   -H "Content-Type: application/json" \
   -d '{"paramValues": {"category": "Hardware", "max_stock": 50}}'
 
@@ -381,7 +382,7 @@ java -jar datasheet/target/datasheet-<version>-all.jar --mcp-stdio
   - *Code Workspace, Logic, Git & 2PC (6):* `manage_code_workspace`, `manage_plugin_hook`, `git_file`, `build_git_artifact`, `manage_workers`, `manage_transactions`
   - *Forms (1):* `manage_form` (`list`, `get`, `create`, `update`, `rename`, `duplicate`, `delete`, `generate_from_table`, `generate_from_endpoint`, `related_tables`, `query_subform`, `suggest_write_targets`, `list_code_behind_plugins`, `invoke_event`, `scaffold_code_behind`, `save_record`, `delete_record`)
   - *Applications & Summary Reports (2):* `manage_application` (`list`, `get`, `create`, `update`, `rename`, `duplicate`, `delete`, `release`, `list_releases`, `set_icon`, `generate_icon`, `clear_icon`, `export_bundle`, `export_standalone`, `deploy`, `deploy_remote`) and `manage_report` (`list`, `get`, `create`, `update`, `rename`, `duplicate`, `delete`, `generate_from_table`, `preview`, `render`)
-- **MCP Resources & Templates (`ds://`):** `ds://<cellId>/info`, `ds://<cellId>/datasheet`, `ds://<cellId>/endpoints/openapi.json`, `ds://<cellId>/datasheets/{datasheetId}`, `ds://<cellId>/{datasourceId}/{tableName}/(schema|rows)`, `ds://<cellId>/views/{viewName}/(schema|rows)`, `ds://<cellId>/reports/{reportId}`, and `ds://<cellId>/git:{repo}/files/{+path}`.
+- **MCP Resources & Templates (`ds://`):** `ds://<cellId>/info`, `ds://<cellId>/datasheets/{datasheetId}`, `ds://<cellId>/datasheets/{datasheetId}/endpoints/openapi.json`, `ds://<cellId>/datasheets/{datasheetId}/{datasourceId}/{tableName}/(schema|rows)`, `ds://<cellId>/datasheets/{datasheetId}/views/{viewName}/(schema|rows)`, `ds://<cellId>/datasheets/{datasheetId}/reports/{reportId}`, and `ds://<cellId>/datasheets/{datasheetId}/git:{repo}/files/{+path}`. (Fixed-datasheet MCP endpoints are served at `/datasheets/:dsId/mcp`, `/datasheets/:dsId/mcp/sse`, and `/datasheets/:dsId/mcp/messages`.)
 - **MCP Prompts:** `design-datasheet`, `analyze-datasheet`, and `expose-datasheet-api`.
 
 ## Running Cell Logic in Polyglot Containers
@@ -460,12 +461,12 @@ JDBC URLs/credentials (`${DB_URL}`, `${DB_USERNAME}`, `${DB_PASSWORD}`, and data
 |  +--------------------+   +------------------------+   +--------------------------------+  |
 |  | CellRouter         |-->| IamService             |-->| GuardedMutationService         |  |
 |  | (18 RouteModules)  |   | (Offline JWT/JWKS/PEM  |   | & HookRegistry                 |  |
-|  |  /api/v1/*         |   |  + RBAC Policies)      |   +---------------+----------------+  |
-|  |  /apps/:appId      |   +------------------------+                   |                   |
-|  |  /endpoints/*      |                                                v                   |
-|  |  /api/v1/ws/grid   |   +------------------------+   +--------------------------------+  |
-|  |  /api/v1/stream    |   | GridEventBus           |   | CompositeLogicExecutor         |  |
-|  |  /mcp, /mcp/sse    |   | (WS + SSE Push,        |   | - InProcess (URLClassLoader)   |  |
+|  |  /datasheets/:dsId/api/v1/*    |   +------------------------+                   |                   |
+|  |  /datasheets/:dsId/apps/:appId |   | IamService             |-->| GuardedMutationService         |  |
+|  |  /datasheets/:dsId/endpoints/* |   | (Offline JWT/JWKS/PEM  |   | & HookRegistry                 |  |
+|  |  /datasheets/:dsId/ws/grid     |   |  + RBAC Policies)      |   +---------------+----------------+  |
+|  |  /datasheets/:dsId/stream      |   +------------------------+                   |                   |
+|  |  /mcp, /datasheets/:dsId/mcp   |                                                v                   |
 |  +---------+----------+   |  CBOR/MsgPack codec)   |   | - ContainerLogicExecutor       |  |
 |            |              +------------------------+   | - CodeWorkspaceManager         |  |
 |  +---------+----------+                                |   & GitArtifactService         |  |

@@ -37,8 +37,8 @@ public record ExposedDatasourceResource(
         createdAt = createdAt == null ? Instant.now() : createdAt;
     }
 
-    public String uriForCell(String cellId) {
-        return CellUri.forResource(cellId, resourceName).toString();
+    public String uriForCell(String cellId, String datasheetId) {
+        return CellUri.forResource(cellId, datasheetId, resourceName).toString();
     }
 
     public boolean isTableIncluded(String tableName) {

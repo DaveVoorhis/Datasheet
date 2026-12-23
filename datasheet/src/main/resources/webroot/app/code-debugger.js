@@ -1,5 +1,5 @@
 import { actions as appActions } from "./actions.js";
-import { apiJson } from "./api.js";
+import { apiJson, dsUrl } from "./api.js";
 import { els, getWorkspacePanels } from "./dom.js";
 import { readStorage, readStorageJson, writeStorage } from "./storage.js";
 import { state } from "./state.js";
@@ -128,7 +128,7 @@ function ensureDebugWebSocket() {
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
     const params = new URLSearchParams();
     if (state.authToken) params.set("token", state.authToken);
-    const url = `${proto}//${window.location.host}/api/v1/ws/code/debug${params.toString() ? "?" + params.toString() : ""}`;
+    const url = `${proto}//${window.location.host}${dsUrl(`/api/v1/ws/code/debug${params.toString() ? "?" + params.toString() : ""}`)}`;
     try {
         const ws = new WebSocket(url);
         dbgState.ws = ws;

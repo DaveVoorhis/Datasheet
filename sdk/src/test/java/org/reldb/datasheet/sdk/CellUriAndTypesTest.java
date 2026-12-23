@@ -13,14 +13,18 @@ class CellUriAndTypesTest {
 
     @Test
     void parsesAndConstructsTypeUris() {
-        CellUri uri = CellUri.forType("finance-cell", "email");
-        assertEquals("ds://finance-cell/types/EMAIL", uri.toString());
+        CellUri uri = CellUri.forType("finance-cell", "ledger", "email");
+        assertEquals("ds://finance-cell/datasheets/ledger/types/EMAIL", uri.toString());
+        assertTrue(uri.hasDatasheetScope());
+        assertEquals("ledger", uri.getDatasheetId());
         assertTrue(uri.isTypeUri());
         assertEquals("EMAIL", uri.getTypeName());
 
-        CellUri parsed = CellUri.parse("ds://finance-cell/types/CURRENCY");
+        CellUri parsed = CellUri.parse("ds://finance-cell/datasheets/ledger/types/CURRENCY");
+        assertTrue(parsed.hasDatasheetScope());
         assertTrue(parsed.isTypeUri());
         assertEquals("finance-cell", parsed.getCellId());
+        assertEquals("ledger", parsed.getDatasheetId());
         assertEquals("CURRENCY", parsed.getTypeName());
     }
 
@@ -77,10 +81,10 @@ class CellUriAndTypesTest {
         assertTrue(desc.isValid());
         assertEquals("CODE", desc.getDefinition().name());
 
-        DatasheetTypeDefinition sharedDef = def.withShareMetadata(true, "c1", "ds://c1/types/CODE");
+        DatasheetTypeDefinition sharedDef = def.withShareMetadata(true, "c1", "ds://c1/datasheets/default/types/CODE");
         DatasheetTypeResponse singleDesc = DatasheetTypeResponse.describe(sharedDef);
         assertTrue(singleDesc.getDefinition().shareable());
-        assertEquals("ds://c1/types/CODE", singleDesc.getDefinition().sourceUri());
+        assertEquals("ds://c1/datasheets/default/types/CODE", singleDesc.getDefinition().sourceUri());
 
         DatasheetTypeResponse fmt = plugin.handleType(DatasheetTypeRequest.builder()
                 .operation(DatasheetTypeRequest.Operation.FORMAT)

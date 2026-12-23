@@ -14,35 +14,35 @@ enum RemoteTargetKind {
 
     RESOURCE("RESOURCE") {
         @Override
-        String schemaUrl(String baseUrl, String remoteName, String tableName) {
-            return baseUrl + "/api/v1/resources/" + encode(remoteName) + "/tables/" + encode(tableName) + "/schema";
+        String schemaUrl(String dsBaseUrl, String remoteName, String tableName) {
+            return dsBaseUrl + "/api/v1/resources/" + encode(remoteName) + "/tables/" + encode(tableName) + "/schema";
         }
 
         @Override
-        String rowsUrl(String baseUrl, String remoteName, String tableName) {
-            return baseUrl + "/api/v1/resources/" + encode(remoteName) + "/tables/" + encode(tableName) + "/rows";
+        String rowsUrl(String dsBaseUrl, String remoteName, String tableName) {
+            return dsBaseUrl + "/api/v1/resources/" + encode(remoteName) + "/tables/" + encode(tableName) + "/rows";
         }
 
         @Override
-        String tablesUrl(String baseUrl, String remoteName) {
-            return baseUrl + "/api/v1/resources/" + encode(remoteName) + "/tables";
+        String tablesUrl(String dsBaseUrl, String remoteName) {
+            return dsBaseUrl + "/api/v1/resources/" + encode(remoteName) + "/tables";
         }
     },
 
     REST("REST") {
         @Override
-        String schemaUrl(String baseUrl, String remoteName, String tableName) {
-            return baseUrl + "/api/v1/rest/" + encode(remoteName) + "/resources/" + encode(tableName) + "/schema";
+        String schemaUrl(String dsBaseUrl, String remoteName, String tableName) {
+            return dsBaseUrl + "/api/v1/rest/" + encode(remoteName) + "/resources/" + encode(tableName) + "/schema";
         }
 
         @Override
-        String rowsUrl(String baseUrl, String remoteName, String tableName) {
-            return baseUrl + "/api/v1/rest/" + encode(remoteName) + "/resources/" + encode(tableName) + "/rows";
+        String rowsUrl(String dsBaseUrl, String remoteName, String tableName) {
+            return dsBaseUrl + "/api/v1/rest/" + encode(remoteName) + "/resources/" + encode(tableName) + "/rows";
         }
 
         @Override
-        String tablesUrl(String baseUrl, String remoteName) {
-            return baseUrl + "/api/v1/rest/" + encode(remoteName) + "/resources";
+        String tablesUrl(String dsBaseUrl, String remoteName) {
+            return dsBaseUrl + "/api/v1/rest/" + encode(remoteName) + "/resources";
         }
 
         @Override
@@ -53,78 +53,78 @@ enum RemoteTargetKind {
 
     SQL_TABLE("TABLE") {
         @Override
-        String schemaUrl(String baseUrl, String remoteName, String tableName) {
-            return baseUrl + "/api/v1/datasources/" + encode(remoteName) + "/tables/" + encode(tableName) + "/schema";
+        String schemaUrl(String dsBaseUrl, String remoteName, String tableName) {
+            return dsBaseUrl + "/api/v1/datasources/" + encode(remoteName) + "/tables/" + encode(tableName) + "/schema";
         }
 
         @Override
-        String rowsUrl(String baseUrl, String remoteName, String tableName) {
-            return baseUrl + "/api/v1/datasources/" + encode(remoteName) + "/tables/" + encode(tableName) + "/rows";
+        String rowsUrl(String dsBaseUrl, String remoteName, String tableName) {
+            return dsBaseUrl + "/api/v1/datasources/" + encode(remoteName) + "/tables/" + encode(tableName) + "/rows";
         }
     },
 
     VIEW("VIEW") {
         @Override
-        String schemaUrl(String baseUrl, String remoteName, String tableName) {
-            return baseUrl + "/api/v1/views/" + encode(tableName) + "/schema";
+        String schemaUrl(String dsBaseUrl, String remoteName, String tableName) {
+            return dsBaseUrl + "/api/v1/views/" + encode(tableName) + "/schema";
         }
 
         @Override
-        String rowsUrl(String baseUrl, String remoteName, String tableName) {
-            return baseUrl + "/api/v1/views/" + encode(tableName) + "/rows";
+        String rowsUrl(String dsBaseUrl, String remoteName, String tableName) {
+            return dsBaseUrl + "/api/v1/views/" + encode(tableName) + "/rows";
         }
 
         @Override
-        String tablesUrl(String baseUrl, String remoteName) {
-            return baseUrl + "/api/v1/views";
+        String tablesUrl(String dsBaseUrl, String remoteName) {
+            return dsBaseUrl + "/api/v1/views";
         }
     },
 
     GIT_TABLE("TABLE") {
         @Override
-        String schemaUrl(String baseUrl, String remoteName, String tableName) {
-            return baseUrl + "/api/v1/logic/repos/" + encode(repoName(remoteName))
+        String schemaUrl(String dsBaseUrl, String remoteName, String tableName) {
+            return dsBaseUrl + "/api/v1/logic/repos/" + encode(repoName(remoteName))
                     + "/tables/" + encode(tableName) + "/schema";
         }
 
         @Override
-        String rowsUrl(String baseUrl, String remoteName, String tableName) {
+        String rowsUrl(String dsBaseUrl, String remoteName, String tableName) {
             String repo = encode(repoName(remoteName));
             if (GitGridSchemas.TABLE_COMMITS.equalsIgnoreCase(tableName)) {
-                return baseUrl + "/api/v1/logic/repos/" + repo + "/commits";
+                return dsBaseUrl + "/api/v1/logic/repos/" + repo + "/commits";
             }
             if (GitGridSchemas.TABLE_BRANCHES.equalsIgnoreCase(tableName)) {
-                return baseUrl + "/api/v1/logic/repos/" + repo + "/branches";
+                return dsBaseUrl + "/api/v1/logic/repos/" + repo + "/branches";
             }
             if (GitGridSchemas.TABLE_SOURCE_FILES.equalsIgnoreCase(tableName)) {
-                return baseUrl + "/api/v1/logic/repos/" + repo + "/files";
+                return dsBaseUrl + "/api/v1/logic/repos/" + repo + "/files";
             }
             throw new IllegalArgumentException("Unknown Git virtual table: " + tableName);
         }
 
         @Override
-        String gitFileUrl(String baseUrl, String remoteName, String filePath) {
-            return baseUrl + "/api/v1/logic/repos/" + encode(repoName(remoteName))
+        String gitFileUrl(String dsBaseUrl, String remoteName, String filePath) {
+            return dsBaseUrl + "/api/v1/logic/repos/" + encode(repoName(remoteName))
                     + "/files/" + encodePathSegments(filePath);
         }
     },
 
     FILE("FILE") {
         @Override
-        String schemaUrl(String baseUrl, String remoteName, String tableName) {
-            return baseUrl + "/api/v1/files/" + encode(fileId(remoteName))
+        String schemaUrl(String dsBaseUrl, String remoteName, String tableName) {
+            return dsBaseUrl + "/api/v1/files/" + encode(fileId(remoteName))
                     + "/tables/" + encode(tableName) + "/schema";
         }
 
         @Override
-        String rowsUrl(String baseUrl, String remoteName, String tableName) {
-            return baseUrl + "/api/v1/files/" + encode(fileId(remoteName))
+        String rowsUrl(String dsBaseUrl, String remoteName, String tableName) {
+            return dsBaseUrl + "/api/v1/files/" + encode(fileId(remoteName))
                     + "/tables/" + encode(tableName) + "/rows";
         }
 
         @Override
-        String tablesUrl(String baseUrl, String remoteName) {
-            return baseUrl + "/api/v1/files/" + encode(fileId(remoteName)) + "/tables";
+        String tablesUrl(String dsBaseUrl, String remoteName) {
+            return dsBaseUrl + "/api/v1/files/" + encode(fileId(remoteName)) + "/tables";
         }
     };
 
@@ -138,11 +138,17 @@ enum RemoteTargetKind {
         return wireName;
     }
 
-    abstract String schemaUrl(String baseUrl, String remoteName, String tableName);
+    static String datasheetBaseUrl(String baseUrl, String remoteDatasheetId) {
+        String trimmed = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
+        String dsId = (remoteDatasheetId == null || remoteDatasheetId.isBlank()) ? "default" : remoteDatasheetId.trim();
+        return trimmed + "/datasheets/" + encode(dsId);
+    }
 
-    abstract String rowsUrl(String baseUrl, String remoteName, String tableName);
+    abstract String schemaUrl(String dsBaseUrl, String remoteName, String tableName);
 
-    String tablesUrl(String baseUrl, String remoteName) {
+    abstract String rowsUrl(String dsBaseUrl, String remoteName, String tableName);
+
+    String tablesUrl(String dsBaseUrl, String remoteName) {
         return null;
     }
 
@@ -150,7 +156,7 @@ enum RemoteTargetKind {
         return "tables";
     }
 
-    String gitFileUrl(String baseUrl, String remoteName, String filePath) {
+    String gitFileUrl(String dsBaseUrl, String remoteName, String filePath) {
         throw new UnsupportedOperationException("Not a Git table target");
     }
 

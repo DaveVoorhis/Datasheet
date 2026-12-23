@@ -61,18 +61,18 @@ class FormsIntegrationAndPlaywrightTest {
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
-            baselineFormCount = getJson(http, baseUrl + "/api/v1/forms").path("forms").size();
+            baselineFormCount = getJson(http, baseUrl + "/datasheets/default/api/v1/forms").path("forms").size();
             assertTrue(baselineFormCount >= 11, "Expected seeded demo forms, got " + baselineFormCount);
 
             // Create predefined subform via /api/v1/forms/tables/Forms/rows
-            HttpResponse<String> createSub = postJson(http, baseUrl + "/api/v1/forms/tables/Forms/rows", Map.of(
+            HttpResponse<String> createSub = postJson(http, baseUrl + "/datasheets/default/api/v1/forms/tables/Forms/rows", Map.of(
                     "id", "note-subform",
                     "title", "Quick Note",
                     "rowCount", 1,
                     "columnCount", 1));
             assertEquals(201, createSub.statusCode(), createSub.body());
 
-            HttpResponse<String> addWidget = postJson(http, baseUrl + "/api/v1/forms/note-subform/tables/Cells/rows", Map.of(
+            HttpResponse<String> addWidget = postJson(http, baseUrl + "/datasheets/default/api/v1/forms/note-subform/tables/Cells/rows", Map.of(
                     "rowIndex", 0,
                     "columnIndex", 0,
                     "contentKind", "WIDGET",
@@ -82,7 +82,7 @@ class FormsIntegrationAndPlaywrightTest {
             assertEquals(201, addWidget.statusCode(), addWidget.body());
 
             // Create parent form via /api/v1/forms
-            HttpResponse<String> createParent = postJson(http, baseUrl + "/api/v1/forms", Map.of(
+            HttpResponse<String> createParent = postJson(http, baseUrl + "/datasheets/default/api/v1/forms", Map.of(
                     "id", "item-editor",
                     "title", "Item Editor",
                     "datasourceId", "inventory",
@@ -106,11 +106,11 @@ class FormsIntegrationAndPlaywrightTest {
             assertEquals(201, createParent.statusCode(), createParent.body());
 
             // Verify /api/v1/cell/info and cell:system/Datasources include forms
-            JsonNode info = getJson(http, baseUrl + "/api/v1/cell/info");
+            JsonNode info = getJson(http, baseUrl + "/datasheets/default/api/v1/info");
             assertEquals(baselineFormCount + 2, info.path("forms").size());
 
             HttpResponse<String> sysDs = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/system/tables/Datasources/rows")).GET().build(),
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/system/tables/Datasources/rows")).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertTrue(sysDs.body().contains("\"id\":\"forms\""));
             assertTrue(sysDs.body().contains("\"id\":\"form:item-editor\""));
@@ -122,10 +122,10 @@ class FormsIntegrationAndPlaywrightTest {
             restarted.start();
             String baseUrl = "http://127.0.0.1:" + restarted.getActualPort();
 
-            JsonNode formsList = getJson(http, baseUrl + "/api/v1/forms");
+            JsonNode formsList = getJson(http, baseUrl + "/datasheets/default/api/v1/forms");
             assertEquals(baselineFormCount + 2, formsList.path("forms").size());
 
-            JsonNode cells = getJson(http, baseUrl + "/api/v1/forms/item-editor/tables/Cells/rows");
+            JsonNode cells = getJson(http, baseUrl + "/datasheets/default/api/v1/forms/item-editor/tables/Cells/rows");
             assertEquals(3, cells.path("rows").size());
         }
     }
@@ -370,7 +370,7 @@ class FormsIntegrationAndPlaywrightTest {
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
 
             // 1. Discover related tables for inventory / Orders -> inbound OrderItems and outbound Locations
-            JsonNode rel = getJson(http, baseUrl + "/api/v1/forms/related-tables?datasourceId=inventory&tableName=Orders");
+            JsonNode rel = getJson(http, baseUrl + "/datasheets/default/api/v1/forms/related-tables?datasourceId=inventory&tableName=Orders");
             assertEquals(1, rel.path("relatedTables").size());
             assertEquals("OrderItems", rel.path("relatedTables").get(0).path("tableName").asText());
             assertEquals("order_id", rel.path("relatedTables").get(0).path("fieldMappings").path("id").asText());
@@ -386,7 +386,7 @@ class FormsIntegrationAndPlaywrightTest {
             assertEquals(3, rel.path("relationships").size());
 
             // 2. Generate form preview (save=false) then save=true
-            HttpResponse<String> genPreview = postJson(http, baseUrl + "/api/v1/forms/generate", Map.of(
+            HttpResponse<String> genPreview = postJson(http, baseUrl + "/datasheets/default/api/v1/forms/generate", Map.of(
                     "datasourceId", "inventory",
                     "tableName", "Orders",
                     "layout", "COMPACT_2COL",
@@ -395,7 +395,7 @@ class FormsIntegrationAndPlaywrightTest {
             JsonNode previewJson = JsonSupport.MAPPER.readTree(genPreview.body());
             assertEquals("orders-form", previewJson.path("form").path("id").asText());
 
-            HttpResponse<String> genSaved = postJson(http, baseUrl + "/api/v1/forms/generate", Map.of(
+            HttpResponse<String> genSaved = postJson(http, baseUrl + "/datasheets/default/api/v1/forms/generate", Map.of(
                     "id", "orders-entry",
                     "title", "Orders Entry",
                     "datasourceId", "inventory",
@@ -405,7 +405,7 @@ class FormsIntegrationAndPlaywrightTest {
             assertEquals(201, genSaved.statusCode(), genSaved.body());
 
             // 3. Duplicate form
-            HttpResponse<String> dupResp = postJson(http, baseUrl + "/api/v1/forms/orders-entry/duplicate", Map.of(
+            HttpResponse<String> dupResp = postJson(http, baseUrl + "/datasheets/default/api/v1/forms/orders-entry/duplicate", Map.of(
                     "newId", "orders-entry-v2",
                     "title", "Orders Entry V2"));
             assertEquals(201, dupResp.statusCode(), dupResp.body());
@@ -414,7 +414,7 @@ class FormsIntegrationAndPlaywrightTest {
             assertEquals("Orders Entry V2", dupJson.path("form").path("title").asText());
 
             // 4. Rename SQL datasource inventory -> warehouse updates form bindings
-            HttpResponse<String> renameResp = postJson(http, baseUrl + "/api/v1/datasources/rename", Map.of(
+            HttpResponse<String> renameResp = postJson(http, baseUrl + "/datasheets/default/api/v1/datasources/rename", Map.of(
                     "kind", "SQL",
                     "oldId", "inventory",
                     "newId", "warehouse"));
@@ -422,7 +422,7 @@ class FormsIntegrationAndPlaywrightTest {
             JsonNode renameJson = JsonSupport.MAPPER.readTree(renameResp.body());
             assertTrue(renameJson.path("updatedReferences").path("forms").asInt() >= 2);
 
-            JsonNode updatedForm = getJson(http, baseUrl + "/api/v1/forms/orders-entry");
+            JsonNode updatedForm = getJson(http, baseUrl + "/datasheets/default/api/v1/forms/orders-entry");
             assertEquals("warehouse", updatedForm.path("datasourceId").asText());
         }
     }
@@ -543,7 +543,7 @@ class FormsIntegrationAndPlaywrightTest {
             page.locator("#form-runtime-view button:has-text(\"Reset\")").click();
 
             // 6. Create an Inventory form testing inline validation, visibleWhen, SET_FIELDS, and CALL_ENDPOINT
-            HttpResponse<String> createInv = postJson(http, baseUrl + "/api/v1/forms", Map.of(
+            HttpResponse<String> createInv = postJson(http, baseUrl + "/datasheets/default/api/v1/forms", Map.of(
                     "id", "inv-actions",
                     "title", "Inventory Actions",
                     "datasourceId", "inventory",
@@ -567,7 +567,7 @@ class FormsIntegrationAndPlaywrightTest {
                                             "properties", Map.of("action", "SET_FIELDS", "setFields", Map.of("status", "Review")))),
                             Map.of("row", 2, "column", 1, "contentKind", "WIDGET",
                                     "widget", Map.of("type", "BUTTON", "label", "Fetch Quote",
-                                            "properties", Map.of("action", "CALL_ENDPOINT", "endpointPath", "/endpoints/quotes/{{sku}}")))
+                                            "properties", Map.of("action", "CALL_ENDPOINT", "endpointPath", "/datasheets/default/endpoints/quotes/{{sku}}")))
                     )));
             assertEquals(201, createInv.statusCode(), createInv.body());
 
@@ -615,7 +615,7 @@ class FormsIntegrationAndPlaywrightTest {
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
 
             // Item 4 setup: Define a datasource column lookup on Inventory.category
-            HttpResponse<String> lkpRes = postJson(http, baseUrl + "/api/v1/lookups", Map.of(
+            HttpResponse<String> lkpRes = postJson(http, baseUrl + "/datasheets/default/api/v1/lookups", Map.of(
                     "datasourceId", "inventory",
                     "tableName", "Inventory",
                     "columnName", "category",
@@ -628,7 +628,7 @@ class FormsIntegrationAndPlaywrightTest {
             assertEquals(200, lkpRes.statusCode(), lkpRes.body());
 
             // Item 4 + 5 form: inherited datasource lookup + custom STATIC lookup + NONE override + configurable status cell
-            HttpResponse<String> createLookupForm = postJson(http, baseUrl + "/api/v1/forms", Map.of(
+            HttpResponse<String> createLookupForm = postJson(http, baseUrl + "/datasheets/default/api/v1/forms", Map.of(
                     "id", "inv-lookup-form",
                     "title", "Inventory Lookup Features",
                     "datasourceId", "inventory",
@@ -654,7 +654,7 @@ class FormsIntegrationAndPlaywrightTest {
             assertEquals(201, createLookupForm.statusCode(), createLookupForm.body());
 
             // Item 3 form: Popup text editor on string TEXT_INPUT and TEXT_AREA
-            HttpResponse<String> createNotesForm = postJson(http, baseUrl + "/api/v1/forms", Map.of(
+            HttpResponse<String> createNotesForm = postJson(http, baseUrl + "/datasheets/default/api/v1/forms", Map.of(
                     "id", "notes-popup-form",
                     "title", "Popup Text Form",
                     "datasourceId", "inventory",
@@ -669,7 +669,7 @@ class FormsIntegrationAndPlaywrightTest {
             assertEquals(201, createNotesForm.statusCode(), createNotesForm.body());
 
             // Item 2 setup: Parametric SQL View + View-backed form with auto-detected write targets
-            HttpResponse<String> createView = postJson(http, baseUrl + "/api/v1/views", Map.of(
+            HttpResponse<String> createView = postJson(http, baseUrl + "/datasheets/default/api/v1/views", Map.of(
                     "id", "inv-min-stock",
                     "kind", "SQL_QUERY",
                     "sourceDatasourceId", "inventory",
@@ -678,7 +678,7 @@ class FormsIntegrationAndPlaywrightTest {
                     "materialized", false));
             assertEquals(201, createView.statusCode(), createView.body());
 
-            HttpResponse<String> genViewForm = postJson(http, baseUrl + "/api/v1/forms/generate", Map.of(
+            HttpResponse<String> genViewForm = postJson(http, baseUrl + "/datasheets/default/api/v1/forms/generate", Map.of(
                     "id", "view-stock-form",
                     "title", "Stock View Form",
                     "datasourceId", "views",
@@ -690,7 +690,7 @@ class FormsIntegrationAndPlaywrightTest {
             assertFalse(genViewJson.path("form").path("writeTargets").isEmpty());
 
             // Item 1 setup: Polyglot Code-Behind form with InventoryFormCodeBehindPlugin
-            HttpResponse<String> createCbForm = postJson(http, baseUrl + "/api/v1/forms", Map.of(
+            HttpResponse<String> createCbForm = postJson(http, baseUrl + "/datasheets/default/api/v1/forms", Map.of(
                     "id", "ui-cb-form",
                     "title", "Code-Behind Inventory Form",
                     "datasourceId", "inventory",
@@ -771,7 +771,7 @@ class FormsIntegrationAndPlaywrightTest {
 
             page.locator("#form-runtime-view button:has-text(\"Save Record\")").click();
             assertThat(page.locator("#form-runtime-status")).containsText("Record saved.");
-            JsonNode invAfterPopupSave = getJson(http, baseUrl + "/api/v1/datasources/inventory/tables/Inventory/rows?filterColumn=id&filter=1");
+            JsonNode invAfterPopupSave = getJson(http, baseUrl + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows?filterColumn=id&filter=1");
             assertEquals("Precision Caliper\nLine Two", invAfterPopupSave.path("rows").get(0).path("name").asText());
             assertEquals("Line S1\nLine S2", invAfterPopupSave.path("rows").get(0).path("status").asText());
 
@@ -788,7 +788,7 @@ class FormsIntegrationAndPlaywrightTest {
             priceCellInput.fill("49.5");
             page.locator("#form-runtime-view button:has-text(\"Save Record\")").click();
             assertThat(page.locator("#form-runtime-status")).containsText("Record saved.");
-            JsonNode invAfterViewSave = getJson(http, baseUrl + "/api/v1/datasources/inventory/tables/Inventory/rows?filterColumn=id&filter=1");
+            JsonNode invAfterViewSave = getJson(http, baseUrl + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows?filterColumn=id&filter=1");
             assertEquals(49.5, invAfterViewSave.path("rows").get(0).path("price").asDouble(), 0.01);
 
             // Manual Parameters... button still opens the modal on demand and updates loaded records
@@ -887,28 +887,28 @@ class FormsIntegrationAndPlaywrightTest {
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
 
             // 1. Setup child subforms (SQLite OrderItems, SQLite Locations, and parametric SQL View)
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/forms/generate", Map.of(
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/forms/generate", Map.of(
                     "id", "md-orderitems-sub",
                     "title", "Order Items",
                     "datasourceId", "inventory",
                     "tableName", "OrderItems",
                     "layout", "COMPACT_2COL",
                     "save", true)).statusCode());
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/forms/generate", Map.of(
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/forms/generate", Map.of(
                     "id", "md-locations-sub",
                     "title", "Location Detail",
                     "datasourceId", "inventory",
                     "tableName", "Locations",
                     "layout", "COMPACT_2COL",
                     "save", true)).statusCode());
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/views", Map.of(
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/views", Map.of(
                     "id", "inv-min-stock-subview",
                     "kind", "SQL_QUERY",
                     "sourceDatasourceId", "inventory",
                     "sql", "SELECT id, sku, name, stock FROM Inventory WHERE stock >= :min_stock ORDER BY id ASC",
                     "parameters", List.of(Map.of("name", "min_stock", "type", "INTEGER", "label", "Min Stock", "required", true)),
                     "materialized", false)).statusCode());
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/forms/generate", Map.of(
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/forms/generate", Map.of(
                     "id", "md-stockview-sub",
                     "title", "High Stock View",
                     "datasourceId", "views",
@@ -917,7 +917,7 @@ class FormsIntegrationAndPlaywrightTest {
                     "save", true)).statusCode());
 
             // 2. REST API tests across FOREIGN_KEY (inbound & outbound), FIELD_MAPPING (column & param.*), and PREDICATE
-            HttpResponse<String> fkInboundResp = postJson(http, baseUrl + "/api/v1/forms/subforms/query", Map.of(
+            HttpResponse<String> fkInboundResp = postJson(http, baseUrl + "/datasheets/default/api/v1/forms/subforms/query", Map.of(
                     "parentDatasourceId", "inventory",
                     "parentTableName", "Orders",
                     "subform", Map.of(
@@ -931,7 +931,7 @@ class FormsIntegrationAndPlaywrightTest {
             assertFalse(fkInboundJson.path("waitingForParent").asBoolean());
             assertEquals(2, fkInboundJson.path("rows").size());
 
-            HttpResponse<String> fkOutboundResp = postJson(http, baseUrl + "/api/v1/forms/subforms/query", Map.of(
+            HttpResponse<String> fkOutboundResp = postJson(http, baseUrl + "/datasheets/default/api/v1/forms/subforms/query", Map.of(
                     "parentDatasourceId", "inventory",
                     "parentTableName", "Orders",
                     "subform", Map.of(
@@ -945,7 +945,7 @@ class FormsIntegrationAndPlaywrightTest {
             assertEquals(1, fkOutboundJson.path("rows").size());
             assertEquals(1, fkOutboundJson.path("rows").get(0).path("id").asInt());
 
-            HttpResponse<String> waitingMapResp = postJson(http, baseUrl + "/api/v1/forms/subforms/query", Map.of(
+            HttpResponse<String> waitingMapResp = postJson(http, baseUrl + "/datasheets/default/api/v1/forms/subforms/query", Map.of(
                     "parentDatasourceId", "inventory",
                     "parentTableName", "Orders",
                     "subform", Map.of(
@@ -957,7 +957,7 @@ class FormsIntegrationAndPlaywrightTest {
             assertEquals(200, waitingMapResp.statusCode(), waitingMapResp.body());
             assertTrue(JsonSupport.MAPPER.readTree(waitingMapResp.body()).path("waitingForParent").asBoolean());
 
-            HttpResponse<String> viewParamMapResp = postJson(http, baseUrl + "/api/v1/forms/subforms/query", Map.of(
+            HttpResponse<String> viewParamMapResp = postJson(http, baseUrl + "/datasheets/default/api/v1/forms/subforms/query", Map.of(
                     "parentDatasourceId", "inventory",
                     "parentTableName", "Orders",
                     "subform", Map.of(
@@ -974,7 +974,7 @@ class FormsIntegrationAndPlaywrightTest {
                 assertTrue(r.path("stock").asInt() >= 100);
             }
 
-            HttpResponse<String> predResp = postJson(http, baseUrl + "/api/v1/forms/subforms/query", Map.of(
+            HttpResponse<String> predResp = postJson(http, baseUrl + "/datasheets/default/api/v1/forms/subforms/query", Map.of(
                     "parentDatasourceId", "inventory",
                     "parentTableName", "Orders",
                     "subform", Map.of(
@@ -989,7 +989,7 @@ class FormsIntegrationAndPlaywrightTest {
             assertEquals(1, predJson.path("rows").size());
             assertEquals(50, predJson.path("rows").get(0).path("quantity").asInt());
 
-            HttpResponse<String> badPredResp = postJson(http, baseUrl + "/api/v1/forms/subforms/query", Map.of(
+            HttpResponse<String> badPredResp = postJson(http, baseUrl + "/datasheets/default/api/v1/forms/subforms/query", Map.of(
                     "parentDatasourceId", "inventory",
                     "parentTableName", "Orders",
                     "subform", Map.of(
@@ -1000,7 +1000,7 @@ class FormsIntegrationAndPlaywrightTest {
             assertEquals(400, badPredResp.statusCode());
 
             // 3. Create a saved parent form with PREDICATE (using live parent min_qty) and FIELD_MAPPING (location_id -> id)
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/forms", Map.of(
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/forms", Map.of(
                     "id", "orders-filter-live",
                     "title", "Orders Filter Live",
                     "datasourceId", "inventory",
@@ -1106,9 +1106,9 @@ class FormsIntegrationAndPlaywrightTest {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
 
-            JsonNode formsList = getJson(http, baseUrl + "/api/v1/forms").path("forms");
+            JsonNode formsList = getJson(http, baseUrl + "/datasheets/default/api/v1/forms").path("forms");
             assertEquals(12, formsList.size());
-            JsonNode info = getJson(http, baseUrl + "/api/v1/cell/info");
+            JsonNode info = getJson(http, baseUrl + "/datasheets/default/api/v1/info");
             assertEquals(5, info.path("derivedDatasources").size());
 
             Page page = context.newPage();

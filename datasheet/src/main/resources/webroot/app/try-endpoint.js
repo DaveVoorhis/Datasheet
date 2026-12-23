@@ -1,6 +1,6 @@
 import { closeWorkspacePanel, els, openWorkspacePanel } from "./dom.js";
 import { state } from "./state.js";
-import { apiJson } from "./api.js";
+import { apiJson, dsUrl } from "./api.js";
 import { actions as appActions } from "./actions.js";
 import { upgradeTextareaToCodeEditor } from "./cm-toolbar.js";
 import {
@@ -144,7 +144,7 @@ function syncFormToUrlAndBody() {
     const isHosted = activeDescriptor.scope === "HOSTED";
     const callCfg = descriptorToCallConfig(activeDescriptor);
     const built = buildStructuredEndpointRequest(callCfg, formValues);
-    const prefix = isHosted ? "/endpoints" : "";
+    const prefix = isHosted ? dsUrl("/endpoints") : "";
     suppressUrlInputSync = true;
     if (els.tryUrlInput) {
         els.tryUrlInput.value = `${prefix}${built.resolvedPath}${built.queryString}`;
@@ -677,7 +677,7 @@ export async function sendTryRequest() {
             return;
         }
         clearTryFormErrors();
-        const prefix = activeDescriptor.scope === "HOSTED" ? "/endpoints" : "";
+        const prefix = activeDescriptor.scope === "HOSTED" ? dsUrl("/endpoints") : "";
         rawInput = `${prefix}${built.resolvedPath}${built.queryString}`;
         suppressUrlInputSync = true;
         els.tryUrlInput.value = rawInput;

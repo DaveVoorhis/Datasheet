@@ -201,7 +201,7 @@ public class ApplicationAndReportTools implements McpToolModule {
                     throw new IllegalArgumentException("Application already exists: " + incoming.id());
                 }
                 ApplicationDefinition saved = applicationService.saveApplication(incoming);
-                ctx.getDatasheetManager().persistActive();
+                ctx.getRuntime().persist();
                 yield Map.of("status", "created", "application", saved);
             }
             case "update" -> {
@@ -222,10 +222,10 @@ public class ApplicationAndReportTools implements McpToolModule {
                     saved = applicationService.renameApplication(oldId, newId);
                     if (ctx.getIamService() != null) {
                         ctx.getIamService().renameResourcePermissions(
-                                ctx.getDatasheetManager().getActiveId(), IamResourceType.APPLICATION, oldId, saved.id());
+                                ctx.getCurrentDatasheetId(), IamResourceType.APPLICATION, oldId, saved.id());
                     }
                 }
-                ctx.getDatasheetManager().persistActive();
+                ctx.getRuntime().persist();
                 yield Map.of("status", "updated", "application", saved);
             }
             case "rename" -> {
@@ -236,9 +236,9 @@ public class ApplicationAndReportTools implements McpToolModule {
                 ApplicationDefinition renamed = applicationService.renameApplication(id, newId);
                 if (ctx.getIamService() != null) {
                     ctx.getIamService().renameResourcePermissions(
-                            ctx.getDatasheetManager().getActiveId(), IamResourceType.APPLICATION, normOld, renamed.id());
+                            ctx.getCurrentDatasheetId(), IamResourceType.APPLICATION, normOld, renamed.id());
                 }
-                ctx.getDatasheetManager().persistActive();
+                ctx.getRuntime().persist();
                 yield Map.of("status", "renamed", "application", renamed);
             }
             case "duplicate" -> {
@@ -247,7 +247,7 @@ public class ApplicationAndReportTools implements McpToolModule {
                 ctx.requireResourcePermission(IamResourceType.APPLICATION, ApplicationDefinition.normalizeId(id), IamAction.READ);
                 ctx.requireResourcePermission(IamResourceType.APPLICATION, "*", IamAction.ALTER);
                 ApplicationDefinition duplicated = applicationService.duplicateApplication(id, newId, optText(args, "name"));
-                ctx.getDatasheetManager().persistActive();
+                ctx.getRuntime().persist();
                 yield Map.of("status", "created", "application", duplicated);
             }
             case "delete" -> {
@@ -260,9 +260,9 @@ public class ApplicationAndReportTools implements McpToolModule {
                 }
                 if (ctx.getIamService() != null) {
                     ctx.getIamService().cleanupDeletedResourcePermissions(
-                            ctx.getDatasheetManager().getActiveId(), IamResourceType.APPLICATION, normId);
+                            ctx.getCurrentDatasheetId(), IamResourceType.APPLICATION, normId);
                 }
-                ctx.getDatasheetManager().persistActive();
+                ctx.getRuntime().persist();
                 yield Map.of("status", "deleted", "id", normId);
             }
             case "set_icon" -> {
@@ -280,13 +280,13 @@ public class ApplicationAndReportTools implements McpToolModule {
                     iconDataUri = ApplicationIconSupport.fromRawBytes(bytes, mimeType).dataUri();
                 } else if (filePath != null) {
                     byte[] bytes = McpArgs.safeReadConfinedFile(
-                            ctx.getDatasheetManager().getActiveDataDir(), filePath, MAX_ICON_FILE_BYTES);
+                            ctx.getRuntime().getDataDir(), filePath, MAX_ICON_FILE_BYTES);
                     iconDataUri = ApplicationIconSupport.fromRawBytes(bytes, mimeType).dataUri();
                 } else {
                     throw new IllegalArgumentException("Provide 'icon', 'dataBase64', or 'filePath'");
                 }
                 ApplicationDefinition updated = applicationService.setApplicationIcon(id, iconDataUri);
-                ctx.getDatasheetManager().persistActive();
+                ctx.getRuntime().persist();
                 Map<String, Object> out = new LinkedHashMap<>();
                 out.put("status", "icon_updated");
                 out.put("application", updated);
@@ -313,7 +313,7 @@ public class ApplicationAndReportTools implements McpToolModule {
                 out.put("sizeBytes", gen.bytes().length);
                 out.put("spec", gen.resolvedSpec());
                 if (apply) {
-                    ctx.getDatasheetManager().persistActive();
+                    ctx.getRuntime().persist();
                     out.put("application", applicationService.getApplication(id));
                 }
                 yield out;
@@ -322,7 +322,7 @@ public class ApplicationAndReportTools implements McpToolModule {
                 ctx.requireAdmin();
                 String id = requireText(args, "id");
                 ApplicationDefinition cleared = applicationService.clearApplicationIcon(id);
-                ctx.getDatasheetManager().persistActive();
+                ctx.getRuntime().persist();
                 yield Map.of("status", "icon_cleared", "application", cleared);
             }
             case "release" -> {
@@ -336,7 +336,7 @@ public class ApplicationAndReportTools implements McpToolModule {
                         optText(args, "channel"),
                         optText(args, "target"),
                         args.path("forceBump").asBoolean(false));
-                ctx.getDatasheetManager().persistActive();
+                ctx.getRuntime().persist();
                 Map<String, Object> out = new LinkedHashMap<>();
                 out.put("status", "released");
                 out.put("previousVersion", rel.previousVersion());
@@ -414,7 +414,7 @@ public class ApplicationAndReportTools implements McpToolModule {
                 out.put("manifest", manifest);
                 if (outputPath != null) {
                     Path outFile = McpArgs.safeWriteExportFile(
-                            ctx.getDatasheetManager().getActiveDataDir(), outputPath, zipBytes);
+                            ctx.getRuntime().getDataDir(), outputPath, zipBytes);
                     out.put("writtenTo", outFile.toString());
                 }
                 if (args.path("includeBase64").asBoolean(false)) {
@@ -441,7 +441,7 @@ public class ApplicationAndReportTools implements McpToolModule {
                     yield applicationPackageService.deployBundle(zipBytes, options);
                 }
                 if (bundlePath != null) {
-                    Path activeDir = ctx.getDatasheetManager().getActiveDataDir().toAbsolutePath().normalize().toRealPath();
+                    Path activeDir = ctx.getRuntime().getDataDir().toAbsolutePath().normalize().toRealPath();
                     Path requested = Path.of(bundlePath.trim());
                     Path candidate = requested.isAbsolute() ? requested.normalize() : activeDir.resolve(requested).normalize();
                     if (!candidate.startsWith(activeDir) || Files.isSymbolicLink(candidate)) {
@@ -516,7 +516,7 @@ public class ApplicationAndReportTools implements McpToolModule {
                 ReportDefinition report = reportService.getReport(id);
                 Map<String, Object> out = new LinkedHashMap<>();
                 out.put("report", report);
-                out.put("uri", CellUri.forReport(ctx.getConfig().cellId(), report.id()).toString());
+                out.put("uri", CellUri.forReport(ctx.getConfig().cellId(), ctx.getCurrentDatasheetId(), report.id()).toString());
                 out.put("reportDatasourceId", report.fullDatasourceId());
                 yield out;
             }
@@ -531,7 +531,7 @@ public class ApplicationAndReportTools implements McpToolModule {
                     throw new IllegalArgumentException("Report already exists: " + incoming.id());
                 }
                 ReportDefinition saved = reportService.saveReport(incoming);
-                ctx.getDatasheetManager().persistActive();
+                ctx.getRuntime().persist();
                 yield Map.of("status", "created", "report", saved);
             }
             case "update" -> {
@@ -552,10 +552,10 @@ public class ApplicationAndReportTools implements McpToolModule {
                     saved = reportService.renameReport(oldId, newId);
                     if (ctx.getIamService() != null) {
                         ctx.getIamService().renameResourcePermissions(
-                                ctx.getDatasheetManager().getActiveId(), IamResourceType.REPORT, oldId, saved.id());
+                                ctx.getCurrentDatasheetId(), IamResourceType.REPORT, oldId, saved.id());
                     }
                 }
-                ctx.getDatasheetManager().persistActive();
+                ctx.getRuntime().persist();
                 yield Map.of("status", "updated", "report", saved);
             }
             case "rename" -> {
@@ -566,9 +566,9 @@ public class ApplicationAndReportTools implements McpToolModule {
                 ReportDefinition renamed = reportService.renameReport(id, newId);
                 if (ctx.getIamService() != null) {
                     ctx.getIamService().renameResourcePermissions(
-                            ctx.getDatasheetManager().getActiveId(), IamResourceType.REPORT, normOld, renamed.id());
+                            ctx.getCurrentDatasheetId(), IamResourceType.REPORT, normOld, renamed.id());
                 }
-                ctx.getDatasheetManager().persistActive();
+                ctx.getRuntime().persist();
                 yield Map.of("status", "renamed", "report", renamed);
             }
             case "duplicate" -> {
@@ -577,7 +577,7 @@ public class ApplicationAndReportTools implements McpToolModule {
                 ctx.requireResourcePermission(IamResourceType.REPORT, ReportDefinition.normalizeId(id), IamAction.READ);
                 ctx.requireResourcePermission(IamResourceType.REPORT, "*", IamAction.ALTER);
                 ReportDefinition duplicated = reportService.duplicateReport(id, newId, optText(args, "title"));
-                ctx.getDatasheetManager().persistActive();
+                ctx.getRuntime().persist();
                 yield Map.of("status", "created", "report", duplicated);
             }
             case "delete" -> {
@@ -590,9 +590,9 @@ public class ApplicationAndReportTools implements McpToolModule {
                 }
                 if (ctx.getIamService() != null) {
                     ctx.getIamService().cleanupDeletedResourcePermissions(
-                            ctx.getDatasheetManager().getActiveId(), IamResourceType.REPORT, normId);
+                            ctx.getCurrentDatasheetId(), IamResourceType.REPORT, normId);
                 }
-                ctx.getDatasheetManager().persistActive();
+                ctx.getRuntime().persist();
                 yield Map.of("status", "deleted", "id", normId);
             }
             case "generate_from_table" -> {
@@ -622,7 +622,7 @@ public class ApplicationAndReportTools implements McpToolModule {
                     throw new IllegalArgumentException("Report already exists: " + generated.id());
                 }
                 ReportDefinition saved = reportService.saveReport(generated);
-                ctx.getDatasheetManager().persistActive();
+                ctx.getRuntime().persist();
                 yield Map.of("status", "created", "report", saved);
             }
             case "preview" -> {
@@ -674,7 +674,7 @@ public class ApplicationAndReportTools implements McpToolModule {
 
                 if (outputPath != null) {
                     Path outFile = McpArgs.safeWriteExportFile(
-                            ctx.getDatasheetManager().getActiveDataDir(), outputPath, rendered.bytes());
+                            ctx.getRuntime().getDataDir(), outputPath, rendered.bytes());
                     out.put("writtenTo", outFile.toString());
                 }
                 if (format == ReportOutputFormat.HTML) {

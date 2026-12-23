@@ -234,14 +234,16 @@ public class SystemGridDataProvider implements GridDataProvider {
                 String name = optString(values, "name");
                 String description = optString(values, "description");
                 String customDataDir = optString(values, "dataDir");
-                boolean activate = Boolean.TRUE.equals(optBoolean(values, "active"));
+                boolean setDefault = Boolean.TRUE.equals(optBoolean(values, "isDefault"));
                 datasheetManager.createDatasheet(
                         id,
                         name,
                         description,
-                        false,
-                        activate,
+                        optString(values, "cloneFromId"),
                         customDataDir == null ? null : java.nio.file.Path.of(customDataDir));
+                if (setDefault) {
+                    datasheetManager.setDefaultDatasheetId(id);
+                }
                 yield findByPrimaryKey(SystemSchemas.SYSTEM_DATASOURCE_ID, canonical, id)
                         .orElse(Map.of("id", id));
             }
@@ -303,14 +305,24 @@ public class SystemGridDataProvider implements GridDataProvider {
                     datasheetManager.updateMetadata(cleanId, name, description);
                     updated = true;
                 }
-                if (updates.containsKey("active")) {
-                    Boolean desiredActive = optBoolean(updates, "active");
-                    if (Boolean.TRUE.equals(desiredActive)) {
-                        datasheetManager.switchDatasheet(cleanId);
+                if (updates.containsKey("isDefault")) {
+                    Boolean desiredDefault = optBoolean(updates, "isDefault");
+                    if (Boolean.TRUE.equals(desiredDefault)) {
+                        datasheetManager.setDefaultDatasheetId(cleanId);
                         updated = true;
-                    } else if (Boolean.FALSE.equals(desiredActive) && cleanId.equals(datasheetManager.getActiveId())) {
+                    } else if (Boolean.FALSE.equals(desiredDefault) && cleanId.equals(datasheetManager.getDefaultDatasheetId())) {
                         throw new IllegalArgumentException(
-                                "Cannot deactivate the active datasheet directly; set another datasheet's active=true to switch");
+                                "Cannot unset the default datasheet directly; set another datasheet's isDefault=true");
+                    }
+                }
+                if (updates.containsKey("loaded")) {
+                    Boolean desiredLoaded = optBoolean(updates, "loaded");
+                    if (Boolean.TRUE.equals(desiredLoaded)) {
+                        datasheetManager.getOrLoadRuntime(cleanId);
+                        updated = true;
+                    } else if (Boolean.FALSE.equals(desiredLoaded)) {
+                        datasheetManager.unloadDatasheet(cleanId);
+                        updated = true;
                     }
                 }
                 if (!updated) {
@@ -629,7 +641,9 @@ public class SystemGridDataProvider implements GridDataProvider {
             row.put("name", s.get("name"));
             row.put("description", s.get("description"));
             row.put("dataDir", s.get("dataDir"));
-            row.put("active", s.get("active"));
+            row.put("uri", s.get("uri"));
+            row.put("loaded", s.get("loaded"));
+            row.put("isDefault", s.get("isDefault"));
             row.put("sqlCount", s.get("sqlCount"));
             row.put("restCount", s.get("restCount"));
             row.put("dsCount", s.get("dsCount"));

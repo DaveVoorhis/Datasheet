@@ -32,7 +32,7 @@ These scripts automate full **Datasheet** backups (including SQLite databases vi
 # Inspect and verify a backup archive before restoring
 ./scripts/datasheet-restore.sh /var/backups/datasheet/default-20261222-020000.dsbackup.zip --inspect-only
 
-# Restore into a new datasheet ID and activate it
+# Restore into a new datasheet ID and mark it as the Cell default
 ./scripts/datasheet-restore.sh /var/backups/datasheet/default-20261222-020000.dsbackup.zip \
   --url http://127.0.0.1:8080 \
   --target-id default-restored \

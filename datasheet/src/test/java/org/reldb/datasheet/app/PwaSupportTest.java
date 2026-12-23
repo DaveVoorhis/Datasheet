@@ -136,10 +136,10 @@ class PwaSupportTest {
                 List.of(report));
 
         // Hosted subpath manifest with shortcuts
-        Map<String, Object> hosted = PwaSupport.buildApplicationManifest(app, resolved, false, true);
-        assertEquals("/apps/field-ops", hosted.get("id"));
-        assertEquals("/apps/field-ops", hosted.get("start_url"));
-        assertEquals("/apps/field-ops", hosted.get("scope"));
+        Map<String, Object> hosted = PwaSupport.buildApplicationManifest("default", app, resolved, false, true);
+        assertEquals("/datasheets/default/apps/field-ops", hosted.get("id"));
+        assertEquals("/datasheets/default/apps/field-ops", hosted.get("start_url"));
+        assertEquals("/datasheets/default/apps/field-ops", hosted.get("scope"));
         assertEquals("FieldOps", hosted.get("short_name"));
         assertEquals("minimal-ui", hosted.get("display"));
         assertEquals("#1e40af", hosted.get("theme_color"));
@@ -148,11 +148,11 @@ class PwaSupportTest {
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> shortcuts = (List<Map<String, Object>>) hosted.get("shortcuts");
         assertEquals(3, shortcuts.size());
-        assertEquals("/apps/field-ops/forms/home-orders", shortcuts.get(0).get("url"));
-        assertEquals("/apps/field-ops/reports/exec-report", shortcuts.get(2).get("url"));
+        assertEquals("/datasheets/default/apps/field-ops/forms/home-orders", shortcuts.get(0).get("url"));
+        assertEquals("/datasheets/default/apps/field-ops/reports/exec-report", shortcuts.get(2).get("url"));
 
         // Hosted manifest without shortcuts (unauthenticated IAM)
-        Map<String, Object> unauth = PwaSupport.buildApplicationManifest(app, resolved, false, false);
+        Map<String, Object> unauth = PwaSupport.buildApplicationManifest("default", app, resolved, false, false);
         assertFalse(unauth.containsKey("shortcuts"));
 
         // Standalone root-scope manifest + fallback validation for invalid PWA properties
@@ -169,7 +169,7 @@ class PwaSupportTest {
                         PwaSupport.PROP_DISPLAY, "bogus-mode",
                         PwaSupport.PROP_THEME_COLOR, "not-a-hex"
                 ));
-        Map<String, Object> standalone = PwaSupport.buildApplicationManifest(badPropsApp, resolved, true, true);
+        Map<String, Object> standalone = PwaSupport.buildApplicationManifest("default", badPropsApp, resolved, true, true);
         assertEquals("/", standalone.get("id"));
         assertEquals("/", standalone.get("start_url"));
         assertEquals("/", standalone.get("scope"));
@@ -193,27 +193,28 @@ class PwaSupportTest {
                 </head>
                 </html>
                 """;
-        String injectedHosted = PwaSupport.injectAppShellMetadata(templateHtml, app, false);
+        String injectedHosted = PwaSupport.injectAppShellMetadata(templateHtml, "default", app, false);
+        assertTrue(injectedHosted.contains("data-pwa-datasheet-id=\"default\""));
         assertTrue(injectedHosted.contains("data-pwa-app-id=\"field-ops\""));
-        assertTrue(injectedHosted.contains("data-pwa-sw-url=\"/apps/field-ops/sw.js\""));
-        assertTrue(injectedHosted.contains("data-pwa-sw-scope=\"/apps/field-ops\""));
+        assertTrue(injectedHosted.contains("data-pwa-sw-url=\"/datasheets/default/apps/field-ops/sw.js\""));
+        assertTrue(injectedHosted.contains("data-pwa-sw-scope=\"/datasheets/default/apps/field-ops\""));
         assertTrue(injectedHosted.contains("<title>Field Operations &amp; Maintenance Console</title>"));
         assertTrue(injectedHosted.contains("Work with &lt;orders&gt; &amp; $totals"));
         assertTrue(injectedHosted.contains("data-theme-color-custom=\"#1e40af\""));
         assertFalse(injectedHosted.contains("data-theme-color-auto=\"true\""));
-        assertTrue(injectedHosted.contains("href=\"/apps/field-ops/manifest.webmanifest\""));
+        assertTrue(injectedHosted.contains("href=\"/datasheets/default/apps/field-ops/manifest.webmanifest\""));
         assertTrue(injectedHosted.contains("<link id=\"app-runner-favicon\" rel=\"icon\" href=\"favicon.ico\" sizes=\"any\">"));
 
         // Service Worker scripts have distinct cache prefixes, precache header, and /api/ bypass
         String wbSw = PwaSupport.buildWorkbenchServiceWorker("0.1.0");
-        String appSwHosted = PwaSupport.buildApplicationServiceWorker(app, false, "0.1.0");
-        String appSwStandalone = PwaSupport.buildApplicationServiceWorker(app, true, "0.1.0");
+        String appSwHosted = PwaSupport.buildApplicationServiceWorker("default", app, false, "0.1.0");
+        String appSwStandalone = PwaSupport.buildApplicationServiceWorker("default", app, true, "0.1.0");
         assertNotEquals(wbSw, appSwHosted);
         assertTrue(wbSw.contains("datasheet-workbench-"));
         assertTrue(wbSw.contains("url.pathname.startsWith(\"/api/\")"));
         assertTrue(wbSw.contains("X-Datasheet-SW-Precache"));
-        assertTrue(appSwHosted.contains("datasheet-app-field-ops-"));
-        assertTrue(appSwHosted.contains("\"/apps/field-ops\""));
+        assertTrue(appSwHosted.contains("datasheet-app-default-field-ops-"));
+        assertTrue(appSwHosted.contains("\"/datasheets/default/apps/field-ops\""));
         assertTrue(appSwStandalone.contains("\"/\""));
         assertTrue(appSwStandalone.contains("\"/manifest.webmanifest\""));
         assertTrue(wbSw.contains("/api/v1/startup-status"));
@@ -250,7 +251,7 @@ class PwaSupportTest {
                         SplashSupport.PROP_SPLASH_BACKGROUND_COLOR, "#0b1120",
                         SplashSupport.PROP_SPLASH_ACCENT_COLOR, "#22c55e"
                 ));
-        String injectedSplash = PwaSupport.injectAppShellMetadata(splashTemplate, splashApp, false);
+        String injectedSplash = PwaSupport.injectAppShellMetadata(splashTemplate, "default", splashApp, false);
         assertTrue(injectedSplash.contains("--splash-bg:#0b1120;"));
         assertTrue(injectedSplash.contains("--splash-accent:#22c55e;"));
         assertTrue(injectedSplash.contains("<div id=\"app-boot-splash-title\" class=\"boot-splash-title\">Brand &amp; Co</div>"));
@@ -267,7 +268,7 @@ class PwaSupportTest {
                 true,
                 false,
                 Map.of(SplashSupport.PROP_SPLASH_ENABLED, false));
-        String injectedHidden = PwaSupport.injectAppShellMetadata(splashTemplate, disabledSplashApp, true);
+        String injectedHidden = PwaSupport.injectAppShellMetadata(splashTemplate, "default", disabledSplashApp, true);
         assertTrue(injectedHidden.contains("class=\"boot-splash hidden\""));
     }
 

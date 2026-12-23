@@ -83,7 +83,7 @@ class SqlSessionAndHeartbeatTest {
 
             // 1. Open session on inventory
             HttpResponse<String> openResp = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/datasources/inventory/sql-sessions"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/datasources/inventory/sql-sessions"))
                             .header("Content-Type", "application/json")
                             .POST(HttpRequest.BodyPublishers.ofString("{}"))
                             .build(),
@@ -98,7 +98,7 @@ class SqlSessionAndHeartbeatTest {
             // 2. Execute SELECT with maxRows truncation, and PRAGMA table_info rowset query
             HttpResponse<String> selectResp = http.send(
                     HttpRequest.newBuilder(URI.create(
-                                    baseUrl + "/api/v1/datasources/inventory/sql-sessions/" + sessionId + "/execute"))
+                                    baseUrl + "/datasheets/default/api/v1/datasources/inventory/sql-sessions/" + sessionId + "/execute"))
                             .header("Content-Type", "application/json")
                             .POST(HttpRequest.BodyPublishers.ofString(JsonSupport.MAPPER.writeValueAsString(Map.of(
                                     "sql", "SELECT sku, price FROM Inventory ORDER BY price DESC;",
@@ -117,7 +117,7 @@ class SqlSessionAndHeartbeatTest {
 
             HttpResponse<String> pragmaResp = http.send(
                     HttpRequest.newBuilder(URI.create(
-                                    baseUrl + "/api/v1/datasources/inventory/sql-sessions/" + sessionId + "/execute"))
+                                    baseUrl + "/datasheets/default/api/v1/datasources/inventory/sql-sessions/" + sessionId + "/execute"))
                             .header("Content-Type", "application/json")
                             .POST(HttpRequest.BodyPublishers.ofString(JsonSupport.MAPPER.writeValueAsString(Map.of(
                                     "sql", "PRAGMA table_info(Inventory);"))))
@@ -132,7 +132,7 @@ class SqlSessionAndHeartbeatTest {
             // 3. Session state persistence: CREATE TEMP TABLE + query it in a subsequent request
             HttpResponse<String> tempCreateResp = http.send(
                     HttpRequest.newBuilder(URI.create(
-                                    baseUrl + "/api/v1/datasources/inventory/sql-sessions/" + sessionId + "/execute"))
+                                    baseUrl + "/datasheets/default/api/v1/datasources/inventory/sql-sessions/" + sessionId + "/execute"))
                             .header("Content-Type", "application/json")
                             .POST(HttpRequest.BodyPublishers.ofString(JsonSupport.MAPPER.writeValueAsString(Map.of(
                                     "sql", "CREATE TEMP TABLE session_scratch (id INTEGER, label TEXT); INSERT INTO session_scratch VALUES (42, 'kept');"))))
@@ -142,7 +142,7 @@ class SqlSessionAndHeartbeatTest {
 
             HttpResponse<String> tempQueryResp = http.send(
                     HttpRequest.newBuilder(URI.create(
-                                    baseUrl + "/api/v1/datasources/inventory/sql-sessions/" + sessionId + "/execute"))
+                                    baseUrl + "/datasheets/default/api/v1/datasources/inventory/sql-sessions/" + sessionId + "/execute"))
                             .header("Content-Type", "application/json")
                             .POST(HttpRequest.BodyPublishers.ofString(JsonSupport.MAPPER.writeValueAsString(Map.of(
                                     "sql", "SELECT * FROM session_scratch"))))
@@ -157,7 +157,7 @@ class SqlSessionAndHeartbeatTest {
             // 4. Interactive transaction: BEGIN -> INSERT -> rollback -> verify not persisted; then BEGIN -> INSERT -> commit
             HttpResponse<String> txBeginResp = http.send(
                     HttpRequest.newBuilder(URI.create(
-                                    baseUrl + "/api/v1/datasources/inventory/sql-sessions/" + sessionId + "/execute"))
+                                    baseUrl + "/datasheets/default/api/v1/datasources/inventory/sql-sessions/" + sessionId + "/execute"))
                             .header("Content-Type", "application/json")
                             .POST(HttpRequest.BodyPublishers.ofString(JsonSupport.MAPPER.writeValueAsString(Map.of(
                                     "sql", "BEGIN; INSERT INTO Locations (code, name, region, kind) VALUES ('LOC-TMP', 'Temp Hub', 'North', 'Hub');"))))
@@ -168,7 +168,7 @@ class SqlSessionAndHeartbeatTest {
 
             HttpResponse<String> rollbackResp = http.send(
                     HttpRequest.newBuilder(URI.create(
-                                    baseUrl + "/api/v1/datasources/inventory/sql-sessions/" + sessionId + "/rollback"))
+                                    baseUrl + "/datasheets/default/api/v1/datasources/inventory/sql-sessions/" + sessionId + "/rollback"))
                             .header("Content-Type", "application/json")
                             .POST(HttpRequest.BodyPublishers.ofString("{}"))
                             .build(),
@@ -178,7 +178,7 @@ class SqlSessionAndHeartbeatTest {
 
             HttpResponse<String> verifyRolledBack = http.send(
                     HttpRequest.newBuilder(URI.create(
-                                    baseUrl + "/api/v1/datasources/inventory/sql-sessions/" + sessionId + "/execute"))
+                                    baseUrl + "/datasheets/default/api/v1/datasources/inventory/sql-sessions/" + sessionId + "/execute"))
                             .header("Content-Type", "application/json")
                             .POST(HttpRequest.BodyPublishers.ofString(JsonSupport.MAPPER.writeValueAsString(Map.of(
                                     "sql", "SELECT COUNT(*) AS cnt FROM Locations WHERE code = 'LOC-TMP'"))))
@@ -189,7 +189,7 @@ class SqlSessionAndHeartbeatTest {
 
             HttpResponse<String> txCommitSetup = http.send(
                     HttpRequest.newBuilder(URI.create(
-                                    baseUrl + "/api/v1/datasources/inventory/sql-sessions/" + sessionId + "/execute"))
+                                    baseUrl + "/datasheets/default/api/v1/datasources/inventory/sql-sessions/" + sessionId + "/execute"))
                             .header("Content-Type", "application/json")
                             .POST(HttpRequest.BodyPublishers.ofString(JsonSupport.MAPPER.writeValueAsString(Map.of(
                                     "sql", "BEGIN; INSERT INTO Locations (code, name, region, kind) VALUES ('LOC-CMT', 'Committed Hub', 'West', 'Hub');"))))
@@ -198,7 +198,7 @@ class SqlSessionAndHeartbeatTest {
             assertEquals(200, txCommitSetup.statusCode(), txCommitSetup.body());
             HttpResponse<String> commitResp = http.send(
                     HttpRequest.newBuilder(URI.create(
-                                    baseUrl + "/api/v1/datasources/inventory/sql-sessions/" + sessionId + "/commit"))
+                                    baseUrl + "/datasheets/default/api/v1/datasources/inventory/sql-sessions/" + sessionId + "/commit"))
                             .header("Content-Type", "application/json")
                             .POST(HttpRequest.BodyPublishers.ofString("{}"))
                             .build(),
@@ -207,7 +207,7 @@ class SqlSessionAndHeartbeatTest {
             assertFalse(JsonSupport.MAPPER.readTree(commitResp.body()).path("inTransaction").asBoolean());
             HttpResponse<String> verifyCommitted = http.send(
                     HttpRequest.newBuilder(URI.create(
-                                    baseUrl + "/api/v1/datasources/inventory/sql-sessions/" + sessionId + "/execute"))
+                                    baseUrl + "/datasheets/default/api/v1/datasources/inventory/sql-sessions/" + sessionId + "/execute"))
                             .header("Content-Type", "application/json")
                             .POST(HttpRequest.BodyPublishers.ofString(JsonSupport.MAPPER.writeValueAsString(Map.of(
                                     "sql", "SELECT COUNT(*) AS cnt FROM Locations WHERE code = 'LOC-CMT'"))))
@@ -223,7 +223,7 @@ class SqlSessionAndHeartbeatTest {
                     null, null, "org.sqlite.JDBC", true, 2);
             server.getCatalog().register(roCfg);
             HttpResponse<String> roOpenResp = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/datasources/ro-inv/sql-sessions"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/datasources/ro-inv/sql-sessions"))
                             .header("Content-Type", "application/json")
                             .POST(HttpRequest.BodyPublishers.ofString("{}"))
                             .build(),
@@ -233,7 +233,7 @@ class SqlSessionAndHeartbeatTest {
 
             HttpResponse<String> roSelect = http.send(
                     HttpRequest.newBuilder(URI.create(
-                                    baseUrl + "/api/v1/datasources/ro-inv/sql-sessions/" + roSessionId + "/execute"))
+                                    baseUrl + "/datasheets/default/api/v1/datasources/ro-inv/sql-sessions/" + roSessionId + "/execute"))
                             .header("Content-Type", "application/json")
                             .POST(HttpRequest.BodyPublishers.ofString("{\"sql\":\"SELECT COUNT(*) AS cnt FROM Inventory\"}"))
                             .build(),
@@ -242,7 +242,7 @@ class SqlSessionAndHeartbeatTest {
 
             HttpResponse<String> roWrite = http.send(
                     HttpRequest.newBuilder(URI.create(
-                                    baseUrl + "/api/v1/datasources/ro-inv/sql-sessions/" + roSessionId + "/execute"))
+                                    baseUrl + "/datasheets/default/api/v1/datasources/ro-inv/sql-sessions/" + roSessionId + "/execute"))
                             .header("Content-Type", "application/json")
                             .POST(HttpRequest.BodyPublishers.ofString("{\"sql\":\"DELETE FROM Inventory\"}"))
                             .build(),
@@ -252,7 +252,7 @@ class SqlSessionAndHeartbeatTest {
             // 6. Close session
             HttpResponse<String> closeResp = http.send(
                     HttpRequest.newBuilder(URI.create(
-                                    baseUrl + "/api/v1/datasources/inventory/sql-sessions/" + sessionId))
+                                    baseUrl + "/datasheets/default/api/v1/datasources/inventory/sql-sessions/" + sessionId))
                             .DELETE()
                             .build(),
                     HttpResponse.BodyHandlers.ofString());
@@ -276,7 +276,7 @@ class SqlSessionAndHeartbeatTest {
                     "permissions", List.of("table:inventory:*:read")));
 
             HttpResponse<String> openReader = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/datasources/inventory/sql-sessions"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/datasources/inventory/sql-sessions"))
                             .header("Authorization", "Bearer " + readerToken)
                             .header("Content-Type", "application/json")
                             .POST(HttpRequest.BodyPublishers.ofString("{}"))
@@ -287,7 +287,7 @@ class SqlSessionAndHeartbeatTest {
 
             HttpResponse<String> readerSelect = http.send(
                     HttpRequest.newBuilder(URI.create(
-                                    baseUrl + "/api/v1/datasources/inventory/sql-sessions/" + sid + "/execute"))
+                                    baseUrl + "/datasheets/default/api/v1/datasources/inventory/sql-sessions/" + sid + "/execute"))
                             .header("Authorization", "Bearer " + readerToken)
                             .header("Content-Type", "application/json")
                             .POST(HttpRequest.BodyPublishers.ofString("{\"sql\":\"SELECT sku FROM Inventory\"}"))
@@ -297,7 +297,7 @@ class SqlSessionAndHeartbeatTest {
 
             HttpResponse<String> readerDml = http.send(
                     HttpRequest.newBuilder(URI.create(
-                                    baseUrl + "/api/v1/datasources/inventory/sql-sessions/" + sid + "/execute"))
+                                    baseUrl + "/datasheets/default/api/v1/datasources/inventory/sql-sessions/" + sid + "/execute"))
                             .header("Authorization", "Bearer " + readerToken)
                             .header("Content-Type", "application/json")
                             .POST(HttpRequest.BodyPublishers.ofString("{\"sql\":\"CREATE TABLE Blocked (id INTEGER)\"}"))

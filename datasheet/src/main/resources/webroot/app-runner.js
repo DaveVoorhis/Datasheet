@@ -164,7 +164,60 @@ let unloading = false;
 let heartbeatTimer = null;
 let wsConn = null;
 let sseConn = null;
+let resolvedDatasheetId = null;
 let resolvedAppId = null;
+
+function appDsUrl(path, dsId = resolvedDatasheetId) {
+    const raw = String(path || "");
+    if (!raw || /^https?:\/\//i.test(raw) || raw.startsWith("/datasheets/")) {
+        return raw;
+    }
+    const effectiveDs = String(dsId || document.documentElement?.dataset?.pwaDatasheetId || "default").trim() || "default";
+    return `/datasheets/${encodeURIComponent(effectiveDs)}${raw.startsWith("/") ? raw : `/${raw}`}`;
+}
+
+function isCellLevelAppApiPath(pathname) {
+    if (pathname === "/api/v1/health"
+            || pathname === "/api/v1/version"
+            || pathname === "/api/v1/heartbeat"
+            || pathname === "/api/v1/startup-status"
+            || pathname === "/api/v1/startup-events"
+            || pathname === "/api/v1/cell/info") {
+        return true;
+    }
+    if (pathname === "/api/v1/frontend" || pathname.startsWith("/api/v1/frontend/")
+            || pathname === "/api/v1/auth" || pathname.startsWith("/api/v1/auth/")
+            || pathname === "/api/v1/datasheets" || pathname.startsWith("/api/v1/datasheets/")
+            || pathname === "/api/v1/transactions" || pathname.startsWith("/api/v1/transactions/")
+            || pathname === "/api/v1/logic/workers" || pathname.startsWith("/api/v1/logic/workers/")) {
+        return true;
+    }
+    if (pathname === "/api/v1/iam" || pathname.startsWith("/api/v1/iam/")) {
+        return !(pathname === "/api/v1/iam/capabilities"
+            || pathname.startsWith("/api/v1/iam/capabilities/")
+            || pathname.startsWith("/api/v1/iam/roles/generate-for-application/"));
+    }
+    return false;
+}
+
+function resolveAppApiUrl(url, dsId = resolvedDatasheetId) {
+    const raw = String(url || "");
+    if (!raw || /^https?:\/\//i.test(raw) || raw.startsWith("/datasheets/")) {
+        return raw;
+    }
+    const qIdx = raw.search(/[?#]/);
+    const pathname = qIdx >= 0 ? raw.slice(0, qIdx) : raw;
+    const suffix = qIdx >= 0 ? raw.slice(qIdx) : "";
+    if (pathname.startsWith("/api/v1/")) {
+        return isCellLevelAppApiPath(pathname) ? raw : appDsUrl(`${pathname}${suffix}`, dsId);
+    }
+    if (pathname === "/endpoints" || pathname.startsWith("/endpoints/")
+            || pathname === "/stream" || pathname.startsWith("/stream/")
+            || pathname === "/ws" || pathname.startsWith("/ws/")) {
+        return appDsUrl(`${pathname}${suffix}`, dsId);
+    }
+    return raw;
+}
 let runtimeData = null;
 /** @type {{ kind: "form"|"report", id: string }|null} */
 let activeItem = null;
@@ -230,10 +283,11 @@ function closeConnectionModal() {
 }
 
 async function apiJson(url, options = {}) {
+    const resolvedUrl = resolveAppApiUrl(url);
     const {
         skipDisconnectModal = false,
         skipAuthPrompt = false,
-        actionLabel = url,
+        actionLabel = resolvedUrl,
         method = "GET",
         headers = {},
         body,
@@ -246,14 +300,14 @@ async function apiJson(url, options = {}) {
     if (body !== undefined && !mergedHeaders["Content-Type"]) {
         mergedHeaders["Content-Type"] = "application/json";
     }
-    if (tok && isSameOriginUrl(url) && !mergedHeaders.Authorization && !mergedHeaders.authorization) {
+    if (tok && isSameOriginUrl(resolvedUrl) && !mergedHeaders.Authorization && !mergedHeaders.authorization) {
         mergedHeaders.Authorization = `Bearer ${tok}`;
     }
-    if (upperMethod !== "GET" && upperMethod !== "HEAD" && isSameOriginUrl(url) && !mergedHeaders["X-Datasheet-Csrf"]) {
+    if (upperMethod !== "GET" && upperMethod !== "HEAD" && isSameOriginUrl(resolvedUrl) && !mergedHeaders["X-Datasheet-Csrf"]) {
         mergedHeaders["X-Datasheet-Csrf"] = "1";
     }
     try {
-        const res = await fetch(url, {
+        const res = await fetch(resolvedUrl, {
             method: upperMethod,
             headers: mergedHeaders,
             body,
@@ -495,7 +549,7 @@ function connectSseFallback() {
     const tok = readToken();
     if (tok) qs.set("token", tok);
     qs.set("clientId", clientId);
-    const es = new EventSource(`/api/v1/stream/events?${qs.toString()}`);
+    const es = new EventSource(appDsUrl(`/stream/events?${qs.toString()}`));
     sseConn = es;
     es.onopen = () => {
         streamReconnectAttempts = 0;
@@ -534,7 +588,7 @@ function connectLiveStream() {
     qs.set("clientId", clientId);
     let openedOnce = false;
     try {
-        const ws = new WebSocket(`${proto}//${window.location.host}/api/v1/ws/grid?${qs.toString()}`);
+        const ws = new WebSocket(`${proto}//${window.location.host}${appDsUrl(`/ws/grid?${qs.toString()}`)}`);
         wsConn = ws;
         ws.onopen = () => {
             openedOnce = true;
@@ -916,7 +970,7 @@ const formsController = new FormsController({
     openFormDatasource: () => {},
     navigateToUri: async (uri) => {
         const parsed = String(uri || "").trim();
-        const formMatch = parsed.match(/^ds:\/\/([^/]+)\/forms\/([^/?#]+)/i);
+        const formMatch = parsed.match(/^ds:\/\/([^/]+)(?:\/datasheets\/[^/]+)?\/forms\/([^/?#]+)/i);
         if (formMatch) {
             const targetFormId = decodeURIComponent(formMatch[2]);
             if (!isFormAllowed(targetFormId)) {
@@ -925,7 +979,7 @@ const formsController = new FormsController({
             }
             return openAppForm(targetFormId, { pushHistory: true });
         }
-        const reportMatch = parsed.match(/^ds:\/\/([^/]+)\/reports\/([^/?#]+)/i);
+        const reportMatch = parsed.match(/^ds:\/\/([^/]+)(?:\/datasheets\/[^/]+)?\/reports\/([^/?#]+)/i);
         if (reportMatch) {
             const targetReportId = decodeURIComponent(reportMatch[2]);
             if (!isReportAllowed(targetReportId)) {
@@ -964,7 +1018,7 @@ const formsController = new FormsController({
             } catch { /* fall through */ }
         }
         if (unloading) return;
-        void apiJson("/api/v1/stream/editing", {
+        void apiJson("/stream/editing", {
             method: "POST",
             body: JSON.stringify({
                 clientId,
@@ -983,7 +1037,7 @@ const formsController = new FormsController({
             datasourceId: String(dsId),
             tableName: String(tableName)
         });
-        const res = await apiJson(`/api/v1/stream/editing?${qs.toString()}`, {
+        const res = await apiJson(`/stream/editing?${qs.toString()}`, {
             skipDisconnectModal: true,
             skipAuthPrompt: true
         });
@@ -1081,7 +1135,10 @@ function pushNavEntry(kind, id) {
 }
 
 function isRootScopeMode() {
-    return Boolean(runtimeData?.standaloneMode) && !/^\/apps\//i.test(window.location.pathname || "/");
+    const p = window.location.pathname || "/";
+    return Boolean(runtimeData?.standaloneMode)
+        && !/^\/datasheets\/[^/]+\/apps\//i.test(p)
+        && !/^\/apps\//i.test(p);
 }
 
 function isDirectAppHtmlMode() {
@@ -1090,6 +1147,13 @@ function isDirectAppHtmlMode() {
 
 function parseRouteTargetFromLocation() {
     const path = window.location.pathname || "/";
+    const scopedMatch = path.match(/^\/datasheets\/[^/]+\/apps\/[^/]+\/(forms|reports)\/([^/?#]+)\/?$/i);
+    if (scopedMatch) {
+        return {
+            kind: scopedMatch[1].toLowerCase() === "reports" ? "report" : "form",
+            id: decodeURIComponent(scopedMatch[2])
+        };
+    }
     const hostedMatch = path.match(/^\/apps\/[^/]+\/(forms|reports)\/([^/?#]+)\/?$/i);
     if (hostedMatch) {
         return {
@@ -1120,6 +1184,7 @@ function buildSpaUrl(kind, id) {
     if (!resolvedAppId || !id) return null;
     if (isDirectAppHtmlMode()) {
         const qs = new URLSearchParams();
+        if (resolvedDatasheetId) qs.set("datasheet", resolvedDatasheetId);
         qs.set("app", resolvedAppId);
         const homeId = runtimeData?.homeFormId || "";
         if (!(kind === "form" && homeId && id.toLowerCase() === String(homeId).toLowerCase())) {
@@ -1127,7 +1192,7 @@ function buildSpaUrl(kind, id) {
         }
         return `/app.html?${qs.toString()}`;
     }
-    const basePath = isRootScopeMode() ? "" : `/apps/${encodeURIComponent(resolvedAppId)}`;
+    const basePath = isRootScopeMode() ? "" : appDsUrl(`/apps/${encodeURIComponent(resolvedAppId)}`);
     const homeId = runtimeData?.homeFormId || "";
     if (kind === "form" && homeId && id.toLowerCase() === String(homeId).toLowerCase()) {
         return basePath || "/";
@@ -1319,25 +1384,42 @@ async function openAppReport(reportId, { pushHistory = true, updateUrl = true, r
     return executeActiveReport();
 }
 
-async function resolveTargetAppId() {
+async function resolveTargetAppLocation() {
     const path = window.location.pathname || "/";
-    const pathMatch = path.match(/^\/apps\/([^/]+)(?:\/|$)/i);
-    if (pathMatch && pathMatch[1]) {
-        return decodeURIComponent(pathMatch[1]);
+    const scopedMatch = path.match(/^\/datasheets\/([^/]+)\/apps\/([^/]+)(?:\/|$)/i);
+    if (scopedMatch && scopedMatch[1] && scopedMatch[2]) {
+        return {
+            datasheetId: decodeURIComponent(scopedMatch[1]),
+            appId: decodeURIComponent(scopedMatch[2])
+        };
     }
+    const rootDataset = document.documentElement?.dataset || {};
     const search = new URLSearchParams(window.location.search);
-    const qApp = search.get("app");
-    if (qApp && qApp.trim()) {
-        return qApp.trim();
+    const qDs = search.get("datasheet")?.trim() || rootDataset.pwaDatasheetId?.trim() || null;
+    const qApp = search.get("app")?.trim() || rootDataset.pwaAppId?.trim() || null;
+    if (qApp) {
+        let dsId = qDs;
+        if (!dsId) {
+            const cellRes = await apiJson("/api/v1/cell/info", {
+                actionLabel: "Load Cell Engine info",
+                skipAuthPrompt: true,
+                skipDisconnectModal: true
+            });
+            dsId = (cellRes.ok && cellRes.data?.defaultDatasheetId) ? cellRes.data.defaultDatasheetId : "default";
+        }
+        return { datasheetId: dsId, appId: qApp };
     }
-    const res = await apiJson("/api/v1/applications/standalone", {
+    const cellRes = await apiJson("/api/v1/cell/info", {
         actionLabel: "Check standalone application",
         skipAuthPrompt: true
     });
-    if (res.ok && res.data?.standaloneMode && res.data.standaloneAppId) {
-        return res.data.standaloneAppId;
+    if (cellRes.ok && cellRes.data?.standaloneAppId) {
+        return {
+            datasheetId: cellRes.data.standaloneDatasheetId || cellRes.data.defaultDatasheetId || "default",
+            appId: cellRes.data.standaloneAppId
+        };
     }
-    return null;
+    return { datasheetId: qDs, appId: null };
 }
 
 function applyAppIconBranding(app) {
@@ -1367,9 +1449,10 @@ function applyAppIconBranding(app) {
         }
     }
     if (els.appleTouchIcon && app?.id) {
+        const iconHref = appDsUrl(`/apps/${encodeURIComponent(app.id)}/icons/icon-180.png`);
         const curHref = els.appleTouchIcon.getAttribute("href") || "";
-        if (!curHref.includes(`/apps/${encodeURIComponent(app.id)}/icons/icon-180.png`)) {
-            els.appleTouchIcon.href = `/apps/${encodeURIComponent(app.id)}/icons/icon-180.png`;
+        if (!curHref.includes(iconHref)) {
+            els.appleTouchIcon.href = iconHref;
         }
     }
 }
@@ -1421,15 +1504,20 @@ async function loadAndBootApplication() {
             }
         }
 
-        resolvedAppId = await resolveTargetAppId();
+        const target = await resolveTargetAppLocation();
+        resolvedDatasheetId = target.datasheetId;
+        resolvedAppId = target.appId;
+        if (resolvedDatasheetId && document.documentElement?.dataset) {
+            document.documentElement.dataset.pwaDatasheetId = resolvedDatasheetId;
+        }
         if (!resolvedAppId) {
             if (els.title) els.title.textContent = "Application Not Specified";
-            showBanner("error", "No application ID was provided in the URL (/apps/<appId>) and standalone mode is not active.");
+            showBanner("error", "No application ID was provided in the URL (/datasheets/<dsId>/apps/<appId>) and standalone mode is not active.");
             return;
         }
 
         updateAppBootSplash("Loading application definition…");
-        const res = await apiJson(`/api/v1/applications/${encodeURIComponent(resolvedAppId)}/runtime`, {
+        const res = await apiJson(appDsUrl(`/api/v1/applications/${encodeURIComponent(resolvedAppId)}/runtime`), {
             actionLabel: `Load application ${resolvedAppId}`
         });
         if (!res.ok) {
@@ -1448,8 +1536,8 @@ async function loadAndBootApplication() {
         if (pwaController && !(document.documentElement?.dataset?.pwaSwUrl)) {
             const useRootScope = isRootScopeMode();
             const encodedId = encodeURIComponent(app?.id || resolvedAppId);
-            const swUrl = useRootScope ? "/sw.js" : `/apps/${encodedId}/sw.js`;
-            const swScope = useRootScope ? "/" : `/apps/${encodedId}`;
+            const swUrl = useRootScope ? "/sw.js" : appDsUrl(`/apps/${encodedId}/sw.js`);
+            const swScope = useRootScope ? "/" : appDsUrl(`/apps/${encodedId}`);
             void pwaController.registerServiceWorker(swUrl, swScope);
         }
         if (els.title) els.title.textContent = app?.name || app?.id || resolvedAppId;

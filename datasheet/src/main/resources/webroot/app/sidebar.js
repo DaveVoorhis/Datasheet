@@ -4,7 +4,7 @@ import { writeStorage, writeStorageSet } from "./storage.js";
 import { closeAllWorkspacePanels, els } from "./dom.js";
 import { state } from "./state.js";
 import { copyText, escapeHtml, showBanner } from "./utils.js";
-import { apiJson } from "./api.js";
+import { apiJson, dsUrl, getCurrentDatasheetId } from "./api.js";
 import { updateCellBadgeConnectionState } from "./connection.js";
 import {
     resetPendingChanges,
@@ -100,7 +100,7 @@ export function clearWorkspaceGrid(options = {}) {
     resetPendingChanges();
     resetViewGridState();
     highlightActiveNav();
-    const wsName = state.cellInfo?.activeDatasheet?.name;
+    const wsName = state.cellInfo?.datasheet?.name;
     const emptyTitle = wsName || "The Datasheet";
     const emptyMessage = "Navigate using the sidebar to find items of interest.";
     els.gridTitle.textContent = emptyTitle;
@@ -291,37 +291,43 @@ async function restoreLastDisplayedView(data, candidate) {
 
 export function renderDatasheetSwitcher(info) {
     if (!els.datasheetSelect) return;
-    const active = info.activeDatasheet || null;
+    const current = info.datasheet || null;
     const list = info.datasheets || [];
     els.datasheetSelect.innerHTML = "";
     for (const item of list) {
         const opt = document.createElement("option");
         opt.value = item.id;
-        opt.textContent = item.name && item.name !== item.id ? `${item.name} (${item.id})` : item.id;
+        const suffixes = [];
+        if (item.loaded) suffixes.push("loaded");
+        if (item.isDefault) suffixes.push("default");
+        const suffixStr = suffixes.length ? ` [${suffixes.join(", ")}]` : "";
+        opt.textContent = (item.name && item.name !== item.id ? `${item.name} (${item.id})` : item.id) + suffixStr;
         els.datasheetSelect.appendChild(opt);
     }
-    const activeId = active?.id || list.find(d => d.active)?.id || "default";
+    const activeId = current?.id || state.currentDatasheetId || info.defaultDatasheetId || "default";
     if (activeId) {
         els.datasheetSelect.value = activeId;
         if (info.cellId) {
-            els.datasheetSelect.title = active?.uri || `ds://${info.cellId}/datasheets/${activeId}`;
+            els.datasheetSelect.title = current?.uri || `ds://${info.cellId}/datasheets/${encodeURIComponent(activeId)}`;
         }
     }
 }
 
 export async function loadCellInfo(options = {}) {
-    const { autoOpenDefault = true } = options;
-    const { ok, networkError, data } = await apiJson("/api/v1/cell/info", {
-        actionLabel: "Load Cell Engine info",
+    const { autoOpenDefault = true, datasheetId = null } = options;
+    const targetDsId = String(datasheetId || state.currentDatasheetId || getCurrentDatasheetId() || "default").trim();
+    const { ok, networkError, data } = await apiJson(dsUrl("/api/v1/info", targetDsId), {
+        actionLabel: `Load Datasheet '${targetDsId}' info`,
         retryFn: () => loadCellInfo(options),
         isMutation: false
     });
     if (!ok) {
         if (!networkError) {
-            showBanner("error", "Unable to reach Cell Engine API.");
+            showBanner("error", data?.error || `Unable to load Datasheet '${targetDsId}'.`);
         }
         return false;
     }
+    state.currentDatasheetId = data.datasheetId || data.datasheet?.id || targetDsId;
     state.cellInfo = data;
     state.datasheetTypes = Array.isArray(data.datasheetTypes) ? data.datasheetTypes : [];
     const caps = data.capabilities || null;
@@ -480,8 +486,9 @@ export async function loadCellInfo(options = {}) {
 }
 
 export function getActiveDatasheetIdForTree() {
-    return state.cellInfo?.activeDatasheet?.id
-        || state.cellInfo?.datasheets?.find(d => d.active)?.id
+    return state.currentDatasheetId
+        || state.cellInfo?.datasheet?.id
+        || state.cellInfo?.datasheetId
         || els.datasheetSelect?.value
         || "default";
 }
@@ -1129,7 +1136,7 @@ export async function renderSidebar(info) {
                         : (epBinding
                             ? (epBinding.scope === "REST_OPERATION"
                                 ? `REST Operation: rest:${epBinding.restId} ${epBinding.operationName || epBinding.pathTemplate}`
-                                : `Endpoint: ${epBinding.method || "GET"} /endpoints${epBinding.pathTemplate || ""}`)
+                                : `Endpoint: ${epBinding.method || "GET"} ${dsUrl("/endpoints")}${epBinding.pathTemplate || ""}`)
                             : "Unbound");
                     btn.title = [
                         f.title || f.id,

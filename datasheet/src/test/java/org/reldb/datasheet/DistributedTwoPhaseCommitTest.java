@@ -39,11 +39,11 @@ class DistributedTwoPhaseCommitTest {
             String baseB = "http://127.0.0.1:" + cellB.getActualPort();
 
             // Register Peer Cell B on Coordinator A and an H2 XA datasource on Cell A
-            assertEquals(201, postJson(http, baseA + "/api/v1/peers",
+            assertEquals(201, postJson(http, baseA + "/datasheets/default/api/v1/peers",
                     Map.of("cellId", "part-cell", "baseUrl", baseB)).statusCode());
 
             String h2Url = "jdbc:h2:file:" + tempDir.resolve("xa-ledger").toAbsolutePath() + ";DB_CLOSE_DELAY=-1";
-            HttpResponse<String> regH2 = postJson(http, baseA + "/api/v1/datasources", Map.of(
+            HttpResponse<String> regH2 = postJson(http, baseA + "/datasheets/default/api/v1/datasources", Map.of(
                     "id", "xa-h2",
                     "jdbcUrl", h2Url,
                     "driverClassName", "org.h2.Driver",
@@ -52,7 +52,7 @@ class DistributedTwoPhaseCommitTest {
                     "xaDataSourceClassName", "org.h2.jdbcx.JdbcDataSource",
                     "readOnly", false));
             assertEquals(201, regH2.statusCode(), regH2.body());
-            HttpResponse<String> mkLedger = postJson(http, baseA + "/api/v1/datasources/xa-h2/tables", Map.of(
+            HttpResponse<String> mkLedger = postJson(http, baseA + "/datasheets/default/api/v1/datasources/xa-h2/tables", Map.of(
                     "tableName", "Ledger",
                     "columns", java.util.List.of(
                             Map.of("name", "id", "datasheetType", "INTEGER", "primaryKey", true, "autoIncrement", true),
@@ -66,14 +66,14 @@ class DistributedTwoPhaseCommitTest {
                     Map.of("participantUri", "ds://part-cell")).statusCode());
 
             // Local XA insert on Cell A
-            assertEquals(201, postTxJson(http, baseA + "/api/v1/datasources/xa-h2/tables/Ledger/rows", tx1,
+            assertEquals(201, postTxJson(http, baseA + "/datasheets/default/api/v1/datasources/xa-h2/tables/Ledger/rows", tx1,
                     Map.of("name", "XA Entry 1")).statusCode());
             // Remote SQLite insert on Cell B with X-Datasheet-Tx: tx1
-            assertEquals(201, postTxJson(http, baseB + "/api/v1/datasources/inventory/tables/Inventory/rows", tx1,
+            assertEquals(201, postTxJson(http, baseB + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows", tx1,
                     Map.of("sku", "SKU-2PC-1", "name", "Remote TX Item", "category", "Hardware", "price", 150, "stock", 5, "status", "Active")).statusCode());
 
             // Verify uncommitted writes are NOT visible outside tx1
-            String preCommitH2 = get(http, baseA + "/api/v1/datasources/xa-h2/tables/Ledger/rows").body();
+            String preCommitH2 = get(http, baseA + "/datasheets/default/api/v1/datasources/xa-h2/tables/Ledger/rows").body();
             assertFalse(preCommitH2.contains("XA Entry 1"), "H2 XA write leaked before 2PC commit: " + preCommitH2);
 
             // Prepare phase -> both local and remote participant report PREPARED
@@ -90,8 +90,8 @@ class DistributedTwoPhaseCommitTest {
             assertEquals("COMMITTED", commit1Json.get("state").asText());
             assertEquals("COMMITTED", commit1Json.get("participantStates").get("ds://part-cell").asText());
 
-            assertTrue(get(http, baseA + "/api/v1/datasources/xa-h2/tables/Ledger/rows").body().contains("XA Entry 1"));
-            assertTrue(get(http, baseB + "/api/v1/datasources/inventory/tables/Inventory/rows").body().contains("SKU-2PC-1"));
+            assertTrue(get(http, baseA + "/datasheets/default/api/v1/datasources/xa-h2/tables/Ledger/rows").body().contains("XA Entry 1"));
+            assertTrue(get(http, baseB + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows").body().contains("SKU-2PC-1"));
 
             // 2. Rollback scenario: tx2 writes on both cells, then Coordinator rolls back
             String tx2 = JsonSupport.MAPPER.readTree(postJson(http, baseA + "/api/v1/transactions", Map.of()).body())
@@ -99,24 +99,24 @@ class DistributedTwoPhaseCommitTest {
             assertEquals(200, postJson(http, baseA + "/api/v1/transactions/" + tx2 + "/enlist",
                     Map.of("participantUri", "ds://part-cell")).statusCode());
 
-            assertEquals(201, postTxJson(http, baseA + "/api/v1/datasources/xa-h2/tables/Ledger/rows", tx2,
+            assertEquals(201, postTxJson(http, baseA + "/datasheets/default/api/v1/datasources/xa-h2/tables/Ledger/rows", tx2,
                     Map.of("name", "XA Rollback Entry")).statusCode());
-            assertEquals(201, postTxJson(http, baseB + "/api/v1/datasources/inventory/tables/Inventory/rows", tx2,
+            assertEquals(201, postTxJson(http, baseB + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows", tx2,
                     Map.of("sku", "SKU-2PC-RB", "name", "Rolled Back Item", "category", "Hardware", "price", 99, "stock", 2, "status", "Active")).statusCode());
 
             HttpResponse<String> rb2 = postJson(http, baseA + "/api/v1/transactions/" + tx2 + "/rollback", Map.of());
             assertEquals(200, rb2.statusCode(), rb2.body());
             assertEquals("ROLLED_BACK", JsonSupport.MAPPER.readTree(rb2.body()).get("state").asText());
 
-            assertFalse(get(http, baseA + "/api/v1/datasources/xa-h2/tables/Ledger/rows").body().contains("XA Rollback Entry"));
-            assertFalse(get(http, baseB + "/api/v1/datasources/inventory/tables/Inventory/rows").body().contains("SKU-2PC-RB"));
+            assertFalse(get(http, baseA + "/datasheets/default/api/v1/datasources/xa-h2/tables/Ledger/rows").body().contains("XA Rollback Entry"));
+            assertFalse(get(http, baseB + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows").body().contains("SKU-2PC-RB"));
 
             // 3. Auto-abort on participant prepare failure: tx3 marked aborted on Cell B -> Prepare returns 409 & rolls back Cell A
             String tx3 = JsonSupport.MAPPER.readTree(postJson(http, baseA + "/api/v1/transactions", Map.of()).body())
                     .get("txId").asText();
             assertEquals(200, postJson(http, baseA + "/api/v1/transactions/" + tx3 + "/enlist",
                     Map.of("participantUri", "ds://part-cell")).statusCode());
-            assertEquals(201, postTxJson(http, baseA + "/api/v1/datasources/xa-h2/tables/Ledger/rows", tx3,
+            assertEquals(201, postTxJson(http, baseA + "/datasheets/default/api/v1/datasources/xa-h2/tables/Ledger/rows", tx3,
                     Map.of("name", "XA AutoAborted")).statusCode());
 
             // Simulate failure / abort vote on Participant B
@@ -125,7 +125,7 @@ class DistributedTwoPhaseCommitTest {
 
             HttpResponse<String> prep3 = postJson(http, baseA + "/api/v1/transactions/" + tx3 + "/prepare", Map.of());
             assertEquals(409, prep3.statusCode(), prep3.body());
-            assertFalse(get(http, baseA + "/api/v1/datasources/xa-h2/tables/Ledger/rows").body().contains("XA AutoAborted"));
+            assertFalse(get(http, baseA + "/datasheets/default/api/v1/datasources/xa-h2/tables/Ledger/rows").body().contains("XA AutoAborted"));
         }
     }
 

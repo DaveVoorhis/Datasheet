@@ -81,7 +81,7 @@ class OptimisticConcurrencyAndRowEditingTest {
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String base = "http://127.0.0.1:" + server.getActualPort();
-            String invRowsUrl = base + "/api/v1/datasources/inventory/tables/Inventory/rows";
+            String invRowsUrl = base + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows";
 
             // 1. list_rows returns rowEtags matching GET .../rows/:pk ETag & etag body
             HttpResponse<String> listResp = send(http, "GET", invRowsUrl, null, null);
@@ -178,7 +178,7 @@ class OptimisticConcurrencyAndRowEditingTest {
             assertTrue(JsonSupport.MAPPER.readTree(delGone.body()).path("rowDeleted").asBoolean(false));
 
             // 8. SQLite all-types CAS (INTEGER, DECIMAL, STRING, BOOLEAN, UUID, JSON, NULL)
-            HttpResponse<String> createTable = send(http, "POST", base + "/api/v1/datasources/inventory/tables", null,
+            HttpResponse<String> createTable = send(http, "POST", base + "/datasheets/default/api/v1/datasources/inventory/tables", null,
                     Map.of(
                             "tableName", "AllTypesOcc",
                             "columns", List.of(
@@ -191,7 +191,7 @@ class OptimisticConcurrencyAndRowEditingTest {
                                     Map.of("name", "optional_note", "datasheetType", "STRING", "nullable", true))));
             assertEquals(201, createTable.statusCode(), createTable.body());
 
-            String allTypesUrl = base + "/api/v1/datasources/inventory/tables/AllTypesOcc/rows";
+            String allTypesUrl = base + "/datasheets/default/api/v1/datasources/inventory/tables/AllTypesOcc/rows";
             Map<String, Object> allTypesRow = new LinkedHashMap<>();
             allTypesRow.put("amount", 123.45);
             allTypesRow.put("title", "Typed Row");
@@ -235,7 +235,7 @@ class OptimisticConcurrencyAndRowEditingTest {
              ExecutorService pool = Executors.newFixedThreadPool(2)) {
             server.start();
             String base = "http://127.0.0.1:" + server.getActualPort();
-            String row1Url = base + "/api/v1/datasources/inventory/tables/Inventory/rows/1";
+            String row1Url = base + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows/1";
 
             HttpResponse<String> initial = send(http, "GET", row1Url, null, null);
             assertEquals(200, initial.statusCode(), initial.body());
@@ -281,7 +281,7 @@ class OptimisticConcurrencyAndRowEditingTest {
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String base = "http://127.0.0.1:" + server.getActualPort();
-            String row1Url = base + "/api/v1/datasources/inventory/tables/Inventory/rows/1";
+            String row1Url = base + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows/1";
 
             // 1. Direct bound form (inventory-manager-cb) save with stale/fresh ifMatch
             HttpResponse<String> getRow1 = send(http, "GET", row1Url, null, null);
@@ -298,7 +298,7 @@ class OptimisticConcurrencyAndRowEditingTest {
             String etag2 = otherEdit.headers().firstValue("ETag").orElse("");
 
             HttpResponse<String> formStale = send(http, "POST",
-                    base + "/api/v1/forms/inventory-manager-cb/records/save",
+                    base + "/datasheets/default/api/v1/forms/inventory-manager-cb/records/save",
                     null,
                     Map.of(
                             "isNewRecord", false,
@@ -311,7 +311,7 @@ class OptimisticConcurrencyAndRowEditingTest {
             assertEquals("Renamed Outside Form", formStaleJson.path("currentRow").path("name").asText());
 
             HttpResponse<String> formFresh = send(http, "POST",
-                    base + "/api/v1/forms/inventory-manager-cb/records/save",
+                    base + "/datasheets/default/api/v1/forms/inventory-manager-cb/records/save",
                     null,
                     Map.of(
                             "isNewRecord", false,
@@ -331,7 +331,7 @@ class OptimisticConcurrencyAndRowEditingTest {
             viewSaveVals.put("stock", rowAfterForm.path("stock").asInt() + 10);
 
             HttpResponse<String> viewStale = send(http, "POST",
-                    base + "/api/v1/forms/stock-search-view-form/records/save",
+                    base + "/datasheets/default/api/v1/forms/stock-search-view-form/records/save",
                     null,
                     Map.of(
                             "isNewRecord", false,
@@ -345,7 +345,7 @@ class OptimisticConcurrencyAndRowEditingTest {
             assertFalse(viewStaleJson.path("conflicts").isEmpty(), "Expected conflicts list: " + viewStale.body());
 
             HttpResponse<String> viewFresh = send(http, "POST",
-                    base + "/api/v1/forms/stock-search-view-form/records/save",
+                    base + "/datasheets/default/api/v1/forms/stock-search-view-form/records/save",
                     null,
                     Map.of(
                             "isNewRecord", false,
@@ -434,12 +434,14 @@ class OptimisticConcurrencyAndRowEditingTest {
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String base = "http://127.0.0.1:" + server.getActualPort();
-            String wsBase = "ws://127.0.0.1:" + server.getActualPort() + "/api/v1/ws/grid";
+            String wsBase = "ws://127.0.0.1:" + server.getActualPort() + "/datasheets/default/ws/grid";
 
             BlockingQueue<JsonNode> ws2Events = new LinkedBlockingQueue<>();
-            WebSocket ws1 = openWs(http, wsBase + "?clientId=c1", new LinkedBlockingQueue<>());
-            WebSocket ws2 = openWs(http, wsBase + "?clientId=c2", ws2Events);
+            WebSocket ws1 = null;
+            WebSocket ws2 = null;
             try {
+                ws1 = openWs(http, wsBase + "?clientId=c1", new LinkedBlockingQueue<>());
+                ws2 = openWs(http, wsBase + "?clientId=c2", ws2Events);
                 ws2.sendText("{\"type\":\"subscribe\",\"datasourceId\":\"inventory\",\"tableName\":\"Inventory\"}", true)
                         .get(5, TimeUnit.SECONDS);
 
@@ -451,7 +453,7 @@ class OptimisticConcurrencyAndRowEditingTest {
                 assertEquals("c1", editEvt.path("row").path("editingRows").path("1").get(0).path("clientId").asText());
 
                 JsonNode snap = JsonSupport.MAPPER.readTree(
-                        send(http, "GET", base + "/api/v1/stream/editing?datasourceId=inventory&tableName=Inventory", null, null).body());
+                        send(http, "GET", base + "/datasheets/default/stream/editing?datasourceId=inventory&tableName=Inventory", null, null).body());
                 assertEquals("c1", snap.path("editingRows").path("1").get(0).path("clientId").asText());
 
                 // Disconnecting ws1 must clear its editing state and broadcast empty editingRows
@@ -461,14 +463,14 @@ class OptimisticConcurrencyAndRowEditingTest {
                 assertTrue(clearEvt.path("row").path("editingRows").isEmpty(), clearEvt.toString());
 
                 // Deleting a row clears active editing entry for that row
-                HttpResponse<String> ins = send(http, "POST", base + "/api/v1/datasources/inventory/tables/Inventory/rows",
+                HttpResponse<String> ins = send(http, "POST", base + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows",
                         null, Map.of(
                                 "sku", "SKU-EDIT-DEL", "name", "Edit Del", "category", "Hardware",
                                 "price", 40.0, "stock", 3, "status", "Active"));
                 assertEquals(201, ins.statusCode(), ins.body());
                 String delPk = JsonSupport.MAPPER.readTree(ins.body()).path("row").path("id").asText();
 
-                HttpResponse<String> claim = send(http, "POST", base + "/api/v1/stream/editing", null, Map.of(
+                HttpResponse<String> claim = send(http, "POST", base + "/datasheets/default/stream/editing", null, Map.of(
                         "clientId", "http-editor",
                         "datasourceId", "inventory",
                         "tableName", "Inventory",
@@ -480,14 +482,14 @@ class OptimisticConcurrencyAndRowEditingTest {
                 assertTrue(claimedEvt.path("row").path("editingRows").has(delPk), claimedEvt.toString());
 
                 assertEquals(200, send(http, "DELETE",
-                        base + "/api/v1/datasources/inventory/tables/Inventory/rows/" + delPk, null, null).statusCode());
+                        base + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows/" + delPk, null, null).statusCode());
 
                 JsonNode afterDelEvt = pollRowEditingEvent(ws2Events, 5);
                 assertNotNull(afterDelEvt, "Expected ROW_EDITING clear event on row DELETE");
                 assertFalse(afterDelEvt.path("row").path("editingRows").has(delPk), afterDelEvt.toString());
             } finally {
-                try { ws1.abort(); } catch (Exception ignored) {}
-                try { ws2.abort(); } catch (Exception ignored) {}
+                if (ws1 != null) { try { ws1.abort(); } catch (Exception ignored) {} }
+                if (ws2 != null) { try { ws2.abort(); } catch (Exception ignored) {} }
             }
         }
 
@@ -506,7 +508,7 @@ class OptimisticConcurrencyAndRowEditingTest {
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String base = "http://127.0.0.1:" + server.getActualPort();
-            String wsBase = "ws://127.0.0.1:" + server.getActualPort() + "/api/v1/ws/grid";
+            String wsBase = "ws://127.0.0.1:" + server.getActualPort() + "/datasheets/default/ws/grid";
 
             assertEquals(201, send(http, "POST", base + "/api/v1/iam/policies",
                     Map.of("Authorization", "Bearer " + adminToken),
@@ -518,7 +520,7 @@ class OptimisticConcurrencyAndRowEditingTest {
                             "effect", "ALLOW")).statusCode());
 
             // Reader cannot claim editing (needs update)
-            HttpResponse<String> readerClaim = send(http, "POST", base + "/api/v1/stream/editing",
+            HttpResponse<String> readerClaim = send(http, "POST", base + "/datasheets/default/stream/editing",
                     Map.of("Authorization", "Bearer " + readerToken),
                     Map.of(
                             "clientId", "r1",
@@ -530,21 +532,23 @@ class OptimisticConcurrencyAndRowEditingTest {
 
             // Reader can read editing snapshot
             assertEquals(200, send(http, "GET",
-                    base + "/api/v1/stream/editing?datasourceId=inventory&tableName=Inventory",
+                    base + "/datasheets/default/stream/editing?datasourceId=inventory&tableName=Inventory",
                     Map.of("Authorization", "Bearer " + readerToken), null).statusCode());
 
             // Outsider without read permission gets 403 on GET /api/v1/stream/editing
             assertEquals(403, send(http, "GET",
-                    base + "/api/v1/stream/editing?datasourceId=inventory&tableName=Inventory",
+                    base + "/datasheets/default/stream/editing?datasourceId=inventory&tableName=Inventory",
                     Map.of("Authorization", "Bearer " + outsiderToken), null).statusCode());
 
             // Outsider WS does not receive ROW_EDITING for inventory/Inventory
             BlockingQueue<JsonNode> outsiderEvents = new LinkedBlockingQueue<>();
             BlockingQueue<JsonNode> readerEvents = new LinkedBlockingQueue<>();
-            WebSocket outsiderWs = openWs(http, wsBase + "?clientId=out&token=" + outsiderToken, outsiderEvents);
-            WebSocket readerWs = openWs(http, wsBase + "?clientId=rdr&token=" + readerToken, readerEvents);
+            WebSocket outsiderWs = null;
+            WebSocket readerWs = null;
             try {
-                assertEquals(200, send(http, "POST", base + "/api/v1/stream/editing",
+                outsiderWs = openWs(http, wsBase + "?clientId=out&token=" + outsiderToken, outsiderEvents);
+                readerWs = openWs(http, wsBase + "?clientId=rdr&token=" + readerToken, readerEvents);
+                assertEquals(200, send(http, "POST", base + "/datasheets/default/stream/editing",
                         Map.of("Authorization", "Bearer " + adminToken),
                         Map.of(
                                 "clientId", "adm1",
@@ -558,8 +562,8 @@ class OptimisticConcurrencyAndRowEditingTest {
                 JsonNode leaked = pollRowEditingEvent(outsiderEvents, 1);
                 assertNull(leaked, "Outsider must not receive ROW_EDITING for Inventory");
             } finally {
-                try { outsiderWs.abort(); } catch (Exception ignored) {}
-                try { readerWs.abort(); } catch (Exception ignored) {}
+                if (outsiderWs != null) { try { outsiderWs.abort(); } catch (Exception ignored) {} }
+                if (readerWs != null) { try { readerWs.abort(); } catch (Exception ignored) {} }
             }
         }
     }
@@ -629,7 +633,7 @@ class OptimisticConcurrencyAndRowEditingTest {
             assertThat(p1.locator("#commit-btn")).isDisabled();
 
             // --- Part 2: Standalone Application Player (/apps/operations-portal) ---
-            String appFormUrl = base + "/apps/operations-portal/forms/inventory-manager-cb";
+            String appFormUrl = base + "/datasheets/default/apps/operations-portal/forms/inventory-manager-cb";
             p1.navigate(appFormUrl);
             p2.navigate(appFormUrl);
             Locator p1NameInput = p1.locator(".form-widget-wrap[data-field-name=\"name\"] input");

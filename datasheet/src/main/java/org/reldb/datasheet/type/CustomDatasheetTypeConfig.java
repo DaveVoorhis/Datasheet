@@ -63,11 +63,11 @@ public record CustomDatasheetTypeConfig(
         sourceUri = blankToNull(sourceUri);
     }
 
-    public DatasheetTypeDefinition toDefinition(String localCellId) {
+    public DatasheetTypeDefinition toDefinition(String localCellId, String datasheetId) {
         boolean programmatic = pluginName != null && !pluginName.isBlank();
         String uri = sourceUri;
         if (uri == null && shareable && localCellId != null && !localCellId.isBlank()) {
-            uri = CellUri.forType(localCellId, name).toString();
+            uri = CellUri.forType(localCellId, datasheetId, name).toString();
         }
         return new DatasheetTypeDefinition(
                 name,
@@ -92,9 +92,9 @@ public record CustomDatasheetTypeConfig(
                 uri);
     }
 
-    public CustomDatasheetTypeConfig withShareable(boolean isShareable, String localCellId) {
+    public CustomDatasheetTypeConfig withShareable(boolean isShareable, String localCellId, String datasheetId) {
         String nextUri = sourceCellId != null ? sourceUri : (isShareable && localCellId != null
-                ? CellUri.forType(localCellId, name).toString()
+                ? CellUri.forType(localCellId, datasheetId, name).toString()
                 : null);
         return new CustomDatasheetTypeConfig(
                 name, baseType, description, defaultSqlType, maxLength, defaultValue, pattern,

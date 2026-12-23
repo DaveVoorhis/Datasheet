@@ -50,9 +50,9 @@ Everything runs identically in every deployment, whether on an individual workst
 
 ### 1. Uniform Cell Architecture
 
-Every instance of The Datasheet — local desktop workbench, headless daemon, standalone app server, or shared enterprise host — runs the exact same **Cell Engine**. Every Cell exposes the same Web Grid UI (or locked form-only **Application Player** in `--app` mode), REST API (`/api/v1/*`), hosted endpoints (`/endpoints/*`), WebSocket/SSE live sync, and **Model Context Protocol (MCP)** server (`/mcp`, `/mcp/sse`, `--mcp-stdio`).
+Every instance of The Datasheet — local desktop workbench, headless daemon, standalone app server, or shared enterprise host — runs the exact same **Cell Engine**. Every Cell hosts multiple simultaneously active, lazily loaded **Datasheets** and exposes the same Web Grid UI (`/datasheets/:dsId`, or locked form-only **Application Player** in `--app` mode), REST API (`/datasheets/:dsId/api/v1/*` alongside Cell-level `/api/v1/*`), hosted endpoints (`/datasheets/:dsId/endpoints/*`), per-datasheet WebSocket/SSE live sync (`/datasheets/:dsId/ws/grid`, `/datasheets/:dsId/stream/events`), and **Model Context Protocol (MCP)** server (`/mcp`, `/datasheets/:dsId/mcp`, `/mcp/sse`, `--mcp-stdio`).
 
-Resources are addressed uniformly with `ds://<cell-id>/<resource>` URIs across local and remote Cells.
+Resources are addressed uniformly with full `ds://<cell-id>/datasheets/<dsId>/<resource>` URIs across local and remote Cells.
 
 ### 2. Unified Virtual Grid
 
@@ -97,14 +97,14 @@ Executable logic in Java, Python, and Node.js — hooks, hosted REST endpoint ha
 Examples of `ds://` URIs you can paste straight into the location bar:
 
 - `ds://local-cell/datasheets/default` — open a Datasheet workspace
-- `ds://local-cell/inventory/Inventory` — browse a SQL table grid
-- `ds://local-cell/inventory/sql` — open an interactive SQL session
-- `ds://local-cell/inventory/erd` — view the database entity-relationship diagram
-- `ds://local-cell/views/inventory-stock-search?min_stock=50` — invoke a parameterized View
-- `ds://local-cell/forms/order-entry-master-detail` — open a master-detail Form
-- `ds://local-cell/reports/inventory-executive-summary` — open a Summary Report
-- `ds://local-cell/apps/operations-portal` — inspect an Application
-- `ds://local-cell/endpoints/quotes/SKU-1001?qty=4` — address a hosted REST endpoint
+- `ds://local-cell/datasheets/default/inventory/Inventory` — browse a SQL table grid
+- `ds://local-cell/datasheets/default/inventory/sql` — open an interactive SQL session
+- `ds://local-cell/datasheets/default/inventory/erd` — view the database entity-relationship diagram
+- `ds://local-cell/datasheets/default/views/inventory-stock-search?min_stock=50` — invoke a parameterized View
+- `ds://local-cell/datasheets/default/forms/order-entry-master-detail` — open a master-detail Form
+- `ds://local-cell/datasheets/default/reports/inventory-executive-summary` — open a Summary Report
+- `ds://local-cell/datasheets/default/apps/operations-portal` — inspect an Application
+- `ds://local-cell/datasheets/default/endpoints/quotes/SKU-1001?qty=4` — address a hosted REST endpoint
 
 ## What You Can Build
 
@@ -134,7 +134,7 @@ Build grouped, subtotalled reports with 2D/3D charts (16 2D JFreeChart + 6 3D pe
 
 ### Hosted REST APIs
 
-Publish `PLUGIN`, `SQL`, and `TABLE_RESOURCE` routes under `/endpoints/*` with live OpenAPI 3.1 generation, JSON/CBOR/MessagePack negotiation, and hook-guarded writes.
+Publish `PLUGIN`, `SQL`, and `TABLE_RESOURCE` routes under `/datasheets/:dsId/endpoints/*` with live OpenAPI 3.1 generation, JSON/CBOR/MessagePack negotiation, and hook-guarded writes.
 
 ![Hosted REST Endpoints registry grid in The Datasheet](assets/screenshots/hosted-endpoints.png)
 

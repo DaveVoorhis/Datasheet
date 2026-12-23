@@ -110,7 +110,7 @@ class DatasheetBackupUiPlaywrightTest {
         assertThat(page.locator("#ds-ws-restore-status")).containsText("Restored");
         assertThat(page.locator("#datasheet-select")).hasValue("restored-ui");
 
-        // 3. Re-open Manage -> Cell Migration / Copy tab -> push 'restored-ui' to cellB
+        // Wait for async openDatasheet transition & re-open Manage -> Cell Migration / Copy tab
         if (!page.locator("#datasheet-modal").isVisible()) {
             page.locator("#manage-datasheet-btn").click();
             assertThat(page.locator("#datasheet-modal")).isVisible();
@@ -133,6 +133,7 @@ class DatasheetBackupUiPlaywrightTest {
         page.locator("#ds-ws-transfer-submit-btn").click();
         assertThat(page.locator("#ds-ws-transfer-status")).containsText("Pulled");
         assertTrue(cellA.getDatasheetManager().exists("pulled-ui"));
+        assertThat(page.locator("#datasheet-select option[value=\"pulled-ui\"]")).hasCount(1);
 
         assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
     }

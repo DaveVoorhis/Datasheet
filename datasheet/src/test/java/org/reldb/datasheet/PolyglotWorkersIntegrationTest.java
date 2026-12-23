@@ -133,14 +133,14 @@ class PolyglotWorkersIntegrationTest {
                     "baseUrl", "http://127.0.0.1:" + jsPort)).statusCode());
 
             // 1. Register built-in Python trigger hook (PythonStockGuardPlugin) & JS trigger hook (JsSkuGuardPlugin)
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/logic/hooks", Map.of(
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/logic/hooks", Map.of(
                     "hookId", "py-stock-hook",
                     "datasourceId", "inventory",
                     "tableName", "Inventory",
                     "columnName", "stock",
                     "pluginName", "PythonStockGuardPlugin",
                     "runtime", "python")).statusCode());
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/logic/hooks", Map.of(
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/logic/hooks", Map.of(
                     "hookId", "js-sku-hook",
                     "datasourceId", "inventory",
                     "tableName", "Inventory",
@@ -150,26 +150,26 @@ class PolyglotWorkersIntegrationTest {
 
             // Negative stock -> rejected by Python worker
             HttpResponse<String> negStock = postJson(http,
-                    baseUrl + "/api/v1/datasources/inventory/tables/Inventory/rows",
+                    baseUrl + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows",
                     Map.of("sku", "SKU-500", "name", "Switch", "category", "Hardware", "price", 30, "stock", -3, "status", "Active"));
             assertEquals(422, negStock.statusCode(), negStock.body());
             assertTrue(negStock.body().contains("PythonStockGuardPlugin"));
 
             // Bad SKU -> rejected by JS worker
             HttpResponse<String> badSku = postJson(http,
-                    baseUrl + "/api/v1/datasources/inventory/tables/Inventory/rows",
+                    baseUrl + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows",
                     Map.of("sku", "BAD-CODE", "name", "Switch", "category", "Hardware", "price", 30, "stock", 5, "status", "Active"));
             assertEquals(422, badSku.statusCode(), badSku.body());
             assertTrue(badSku.body().contains("JsSkuGuardPlugin"));
 
             // Valid row passes both Python & JS hooks
             HttpResponse<String> validRow = postJson(http,
-                    baseUrl + "/api/v1/datasources/inventory/tables/Inventory/rows",
+                    baseUrl + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows",
                     Map.of("sku", "SKU-500", "name", "Switch", "category", "Hardware", "price", 30, "stock", 5, "status", "Active"));
             assertEquals(201, validRow.statusCode(), validRow.body());
 
             // 2. Built-in hosted endpoints using RestCellContext callbacks over X-Cell-Api-Url
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/endpoints", Map.of(
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/endpoints", Map.of(
                     "endpointId", "py-summary",
                     "method", "GET",
                     "pathTemplate", "/py/summary",
@@ -177,7 +177,7 @@ class PolyglotWorkersIntegrationTest {
                     "pluginName", "PythonInventorySummaryPlugin",
                     "datasourceId", "inventory",
                     "runtime", "python")).statusCode());
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/endpoints", Map.of(
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/endpoints", Map.of(
                     "endpointId", "js-stats",
                     "method", "GET",
                     "pathTemplate", "/js/stats",
@@ -186,13 +186,13 @@ class PolyglotWorkersIntegrationTest {
                     "datasourceId", "inventory",
                     "runtime", "js")).statusCode());
 
-            HttpResponse<String> pyEp = get(http, baseUrl + "/endpoints/py/summary");
+            HttpResponse<String> pyEp = get(http, baseUrl + "/datasheets/default/endpoints/py/summary");
             assertEquals(200, pyEp.statusCode(), pyEp.body());
             JsonNode pyJson = JsonSupport.MAPPER.readTree(pyEp.body());
             assertEquals("python", pyJson.get("runtime").asText());
             assertEquals(5, pyJson.get("summary").get("item_count").asInt());
 
-            HttpResponse<String> jsEp = get(http, baseUrl + "/endpoints/js/stats");
+            HttpResponse<String> jsEp = get(http, baseUrl + "/datasheets/default/endpoints/js/stats");
             assertEquals(200, jsEp.statusCode(), jsEp.body());
             JsonNode jsJson = JsonSupport.MAPPER.readTree(jsEp.body());
             assertEquals("js", jsJson.get("runtime").asText());
@@ -200,15 +200,15 @@ class PolyglotWorkersIntegrationTest {
 
             // 3. Dynamic Git-committed .py and .js plugins pushed to Python & JS workers
             String pyCommit = JsonSupport.MAPPER.readTree(putJson(http,
-                    baseUrl + "/api/v1/logic/repos/code/files/plugins/promo_guard.py",
+                    baseUrl + "/datasheets/default/api/v1/logic/repos/code/files/plugins/promo_guard.py",
                     Map.of("content", PY_GIT_PLUGIN, "message", "Add Python Git plugin")).body())
                     .get("commitHash").asText();
             String jsCommit = JsonSupport.MAPPER.readTree(putJson(http,
-                    baseUrl + "/api/v1/logic/repos/code/files/plugins/badge_plugin.js",
+                    baseUrl + "/datasheets/default/api/v1/logic/repos/code/files/plugins/badge_plugin.js",
                     Map.of("content", JS_GIT_PLUGIN, "message", "Add JS Git plugin")).body())
                     .get("commitHash").asText();
 
-            HttpResponse<String> pyBuild = postJson(http, baseUrl + "/api/v1/logic/artifacts/build", Map.of(
+            HttpResponse<String> pyBuild = postJson(http, baseUrl + "/datasheets/default/api/v1/logic/artifacts/build", Map.of(
                     "gitRepo", "code",
                     "commitHash", pyCommit,
                     "runtime", "python",
@@ -217,7 +217,7 @@ class PolyglotWorkersIntegrationTest {
             assertTrue(pyBuild.body().contains("promo_guard.py"), pyBuild.body());
             assertTrue(get(http, "http://127.0.0.1:" + pyPort + "/health").body().contains("PyPromoGuardPlugin"));
 
-            HttpResponse<String> pyGitInvoke = postJson(http, baseUrl + "/api/v1/logic/invoke/PyPromoGuardPlugin", Map.of(
+            HttpResponse<String> pyGitInvoke = postJson(http, baseUrl + "/datasheets/default/api/v1/logic/invoke/PyPromoGuardPlugin", Map.of(
                     "runtime", "python",
                     "gitRepo", "code",
                     "gitCommitHash", pyCommit,
@@ -229,7 +229,7 @@ class PolyglotWorkersIntegrationTest {
             assertEquals(200, pyGitInvoke.statusCode(), pyGitInvoke.body());
             assertEquals("REJECTED", JsonSupport.MAPPER.readTree(pyGitInvoke.body()).get("status").asText());
 
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/endpoints", Map.of(
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/endpoints", Map.of(
                     "endpointId", "js-badge",
                     "method", "GET",
                     "pathTemplate", "/js/badge",
@@ -240,7 +240,7 @@ class PolyglotWorkersIntegrationTest {
                     "gitRepo", "code",
                     "gitCommitHash", jsCommit)).statusCode());
 
-            HttpResponse<String> jsBadge = get(http, baseUrl + "/endpoints/js/badge?sku=SKU-500");
+            HttpResponse<String> jsBadge = get(http, baseUrl + "/datasheets/default/endpoints/js/badge?sku=SKU-500");
             assertEquals(200, jsBadge.statusCode(), jsBadge.body());
             JsonNode jsBadgeJson = JsonSupport.MAPPER.readTree(jsBadge.body());
             assertEquals("JsBadgePlugin", jsBadgeJson.get("plugin").asText());
@@ -248,62 +248,62 @@ class PolyglotWorkersIntegrationTest {
             assertEquals("Switch", jsBadgeJson.get("matches").get(0).get("name").asText());
 
             // 9. Register & exercise Python programmatic datasources (RO metrics + RW scratchpad)
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/programmatic", Map.of(
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/programmatic", Map.of(
                     "id", "py-metrics",
                     "pluginName", "PythonMetricsDatasourcePlugin",
                     "runtime", "python",
                     "readOnly", true,
                     "config", Map.of("scale", 2.0))).statusCode());
             QueryResult pyMetrics = JsonSupport.MAPPER.readValue(
-                    get(http, baseUrl + "/api/v1/programmatic/py-metrics/tables/RuntimeMetrics/rows").body(),
+                    get(http, baseUrl + "/datasheets/default/api/v1/programmatic/py-metrics/tables/RuntimeMetrics/rows").body(),
                     QueryResult.class);
             assertEquals(2, pyMetrics.rowCount());
             assertEquals(241.0, pyMetrics.getValue(0, "value").asDouble(), 0.01);
-            assertEquals(403, postJson(http, baseUrl + "/api/v1/programmatic/py-metrics/tables/RuntimeMetrics/rows",
+            assertEquals(403, postJson(http, baseUrl + "/datasheets/default/api/v1/programmatic/py-metrics/tables/RuntimeMetrics/rows",
                     Map.of("metric", "cpu", "value", 1.0, "unit", "%")).statusCode());
 
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/programmatic", Map.of(
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/programmatic", Map.of(
                     "id", "py-notes",
                     "pluginName", "PythonScratchpadDatasourcePlugin",
                     "runtime", "python",
                     "readOnly", false)).statusCode());
-            HttpResponse<String> pyInsert = postJson(http, baseUrl + "/api/v1/programmatic/py-notes/tables/Scratchpad/rows",
+            HttpResponse<String> pyInsert = postJson(http, baseUrl + "/datasheets/default/api/v1/programmatic/py-notes/tables/Scratchpad/rows",
                     Map.of("label", "Python Row 2", "score", 42));
             assertEquals(201, pyInsert.statusCode(), pyInsert.body());
             String pyRowId = JsonSupport.MAPPER.readTree(pyInsert.body()).path("row").path("id").asText();
-            assertEquals(200, patchJson(http, baseUrl + "/api/v1/programmatic/py-notes/tables/Scratchpad/rows/" + pyRowId,
+            assertEquals(200, patchJson(http, baseUrl + "/datasheets/default/api/v1/programmatic/py-notes/tables/Scratchpad/rows/" + pyRowId,
                     Map.of("score", 99)).statusCode());
-            assertEquals(200, delete(http, baseUrl + "/api/v1/programmatic/py-notes/tables/Scratchpad/rows/" + pyRowId).statusCode());
+            assertEquals(200, delete(http, baseUrl + "/datasheets/default/api/v1/programmatic/py-notes/tables/Scratchpad/rows/" + pyRowId).statusCode());
 
             // 10. Register & exercise JS programmatic datasources (RO env + RW todos)
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/programmatic", Map.of(
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/programmatic", Map.of(
                     "id", "js-env",
                     "pluginName", "JsBuildInfoDatasourcePlugin",
                     "runtime", "js",
                     "readOnly", true,
                     "config", Map.of("envLabel", "polyglot-test"))).statusCode());
             QueryResult jsEnv = JsonSupport.MAPPER.readValue(
-                    get(http, baseUrl + "/api/v1/programmatic/js-env/tables/RuntimeEnv/rows").body(),
+                    get(http, baseUrl + "/datasheets/default/api/v1/programmatic/js-env/tables/RuntimeEnv/rows").body(),
                     QueryResult.class);
             assertEquals(3, jsEnv.rowCount());
-            assertEquals(403, postJson(http, baseUrl + "/api/v1/programmatic/js-env/tables/RuntimeEnv/rows",
+            assertEquals(403, postJson(http, baseUrl + "/datasheets/default/api/v1/programmatic/js-env/tables/RuntimeEnv/rows",
                     Map.of("key", "k", "value", "v")).statusCode());
 
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/programmatic", Map.of(
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/programmatic", Map.of(
                     "id", "js-todos",
                     "pluginName", "JsTodoDatasourcePlugin",
                     "runtime", "js",
                     "readOnly", false)).statusCode());
-            HttpResponse<String> jsInsert = postJson(http, baseUrl + "/api/v1/programmatic/js-todos/tables/Todos/rows",
+            HttpResponse<String> jsInsert = postJson(http, baseUrl + "/datasheets/default/api/v1/programmatic/js-todos/tables/Todos/rows",
                     Map.of("task", "Verify JS programmatic CRUD", "done", false));
             assertEquals(201, jsInsert.statusCode(), jsInsert.body());
             String jsRowId = JsonSupport.MAPPER.readTree(jsInsert.body()).path("row").path("id").asText();
-            assertEquals(200, patchJson(http, baseUrl + "/api/v1/programmatic/js-todos/tables/Todos/rows/" + jsRowId,
+            assertEquals(200, patchJson(http, baseUrl + "/datasheets/default/api/v1/programmatic/js-todos/tables/Todos/rows/" + jsRowId,
                     Map.of("done", true)).statusCode());
-            assertEquals(200, delete(http, baseUrl + "/api/v1/programmatic/js-todos/tables/Todos/rows/" + jsRowId).statusCode());
+            assertEquals(200, delete(http, baseUrl + "/datasheets/default/api/v1/programmatic/js-todos/tables/Todos/rows/" + jsRowId).statusCode());
 
             // 11. Programmatic polyglot DatasheetTypePlugins (Python SEMVER & JS HEX_COLOR)
-            HttpResponse<String> pyTypeReg = postJson(http, baseUrl + "/api/v1/types", Map.of(
+            HttpResponse<String> pyTypeReg = postJson(http, baseUrl + "/datasheets/default/api/v1/types", Map.of(
                     "name", "SEMVER",
                     "baseType", "STRING",
                     "pluginName", "PythonSemverTypePlugin",
@@ -311,7 +311,7 @@ class PolyglotWorkersIntegrationTest {
                     "shareable", true));
             assertEquals(201, pyTypeReg.statusCode(), pyTypeReg.body());
 
-            HttpResponse<String> jsTypeReg = postJson(http, baseUrl + "/api/v1/types", Map.of(
+            HttpResponse<String> jsTypeReg = postJson(http, baseUrl + "/datasheets/default/api/v1/types", Map.of(
                     "name", "HEX_COLOR",
                     "baseType", "STRING",
                     "pluginName", "JsHexColorTypePlugin",
@@ -319,29 +319,29 @@ class PolyglotWorkersIntegrationTest {
                     "shareable", true));
             assertEquals(201, jsTypeReg.statusCode(), jsTypeReg.body());
 
-            HttpResponse<String> pyValid = postJson(http, baseUrl + "/api/v1/types/SEMVER/validate", Map.of("value", "v1.2.3"));
+            HttpResponse<String> pyValid = postJson(http, baseUrl + "/datasheets/default/api/v1/types/SEMVER/validate", Map.of("value", "v1.2.3"));
             assertEquals(200, pyValid.statusCode(), pyValid.body());
             assertTrue(JsonSupport.MAPPER.readTree(pyValid.body()).path("valid").asBoolean());
             assertEquals("1.2.3", JsonSupport.MAPPER.readTree(pyValid.body()).path("normalizedValue").asText());
 
-            HttpResponse<String> pyInvalid = postJson(http, baseUrl + "/api/v1/types/SEMVER/validate", Map.of("value", "not-semver"));
+            HttpResponse<String> pyInvalid = postJson(http, baseUrl + "/datasheets/default/api/v1/types/SEMVER/validate", Map.of("value", "not-semver"));
             assertEquals(422, pyInvalid.statusCode(), pyInvalid.body());
             assertFalse(JsonSupport.MAPPER.readTree(pyInvalid.body()).path("valid").asBoolean());
 
-            HttpResponse<String> jsValid = postJson(http, baseUrl + "/api/v1/types/HEX_COLOR/validate", Map.of("value", "#abc"));
+            HttpResponse<String> jsValid = postJson(http, baseUrl + "/datasheets/default/api/v1/types/HEX_COLOR/validate", Map.of("value", "#abc"));
             assertEquals(200, jsValid.statusCode(), jsValid.body());
             assertTrue(JsonSupport.MAPPER.readTree(jsValid.body()).path("valid").asBoolean());
             assertEquals("#AABBCC", JsonSupport.MAPPER.readTree(jsValid.body()).path("normalizedValue").asText());
 
             // 12. Polyglot Code-Behind-Forms (JVM in-process, Git-compiled Java, Python worker, Node.js worker)
-            HttpResponse<String> cbListRes = get(http, baseUrl + "/api/v1/forms/code-behind/plugins");
+            HttpResponse<String> cbListRes = get(http, baseUrl + "/datasheets/default/api/v1/forms/code-behind/plugins");
             assertEquals(200, cbListRes.statusCode(), cbListRes.body());
             assertTrue(cbListRes.body().contains("InventoryFormCodeBehindPlugin"));
             assertTrue(cbListRes.body().contains("PythonInventoryFormCodeBehindPlugin"));
             assertTrue(cbListRes.body().contains("JsInventoryFormCodeBehindPlugin"));
 
             // 12a. JVM built-in code-behind
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/forms", Map.of(
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/forms", Map.of(
                     "id", "cb-jvm-form",
                     "title", "JVM Code-Behind Form",
                     "datasourceId", "inventory",
@@ -355,18 +355,18 @@ class PolyglotWorkersIntegrationTest {
                     "rows", java.util.List.of(Map.of("unit", "AUTO")),
                     "cells", java.util.List.of())).statusCode());
 
-            HttpResponse<String> jvmDesc = postJson(http, baseUrl + "/api/v1/forms/cb-jvm-form/code-behind/describe", Map.of());
+            HttpResponse<String> jvmDesc = postJson(http, baseUrl + "/datasheets/default/api/v1/forms/cb-jvm-form/code-behind/describe", Map.of());
             assertEquals(200, jvmDesc.statusCode(), jvmDesc.body());
             assertTrue(jvmDesc.body().contains("btnApplyDiscount_Click"));
 
-            HttpResponse<String> jvmDiscount = postJson(http, baseUrl + "/api/v1/forms/cb-jvm-form/events", Map.of(
+            HttpResponse<String> jvmDiscount = postJson(http, baseUrl + "/datasheets/default/api/v1/forms/cb-jvm-form/events", Map.of(
                     "eventType", "WIDGET_CLICK",
                     "widgetId", "btnApplyDiscount",
                     "values", Map.of("price", 100.0)));
             assertEquals(200, jvmDiscount.statusCode(), jvmDiscount.body());
             assertEquals(80.0, JsonSupport.MAPPER.readTree(jvmDiscount.body()).path("setValues").path("price").asDouble(), 0.01);
 
-            HttpResponse<String> jvmRestock = postJson(http, baseUrl + "/api/v1/forms/cb-jvm-form/events", Map.of(
+            HttpResponse<String> jvmRestock = postJson(http, baseUrl + "/datasheets/default/api/v1/forms/cb-jvm-form/events", Map.of(
                     "eventType", "WIDGET_CLICK",
                     "widgetId", "btnRestock",
                     "primaryKey", "1",
@@ -375,7 +375,7 @@ class PolyglotWorkersIntegrationTest {
             assertEquals(115, JsonSupport.MAPPER.readTree(jvmRestock.body()).path("setValues").path("stock").asInt());
 
             // 12b. Scaffold + compile Java code-behind artifact in Git
-            HttpResponse<String> scaffoldRes = postJson(http, baseUrl + "/api/v1/forms/cb-jvm-form/code-behind/scaffold", Map.of(
+            HttpResponse<String> scaffoldRes = postJson(http, baseUrl + "/datasheets/default/api/v1/forms/cb-jvm-form/code-behind/scaffold", Map.of(
                     "language", "java",
                     "pluginName", "ScaffoldedFormCodeBehindPlugin",
                     "gitRepo", "code",
@@ -387,7 +387,7 @@ class PolyglotWorkersIntegrationTest {
             assertFalse(scaffoldSha.isBlank());
             assertTrue(scaffoldJson.path("artifact").path("pluginNames").toString().contains("ScaffoldedFormCodeBehindPlugin"));
 
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/forms", Map.of(
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/forms", Map.of(
                     "id", "cb-git-form",
                     "title", "Git Compiled Form",
                     "datasourceId", "inventory",
@@ -401,12 +401,12 @@ class PolyglotWorkersIntegrationTest {
                     "columns", java.util.List.of(Map.of("width", 1, "unit", "FR")),
                     "rows", java.util.List.of(Map.of("unit", "AUTO")),
                     "cells", java.util.List.of())).statusCode());
-            HttpResponse<String> gitOpenRes = postJson(http, baseUrl + "/api/v1/forms/cb-git-form/events", Map.of(
+            HttpResponse<String> gitOpenRes = postJson(http, baseUrl + "/datasheets/default/api/v1/forms/cb-git-form/events", Map.of(
                     "eventType", "FORM_OPEN"));
             assertEquals(200, gitOpenRes.statusCode(), gitOpenRes.body());
 
             // 12c. Python worker code-behind (PythonInventoryFormCodeBehindPlugin + RestCellContext DB mutation)
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/forms", Map.of(
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/forms", Map.of(
                     "id", "cb-py-form",
                     "title", "Python Code-Behind Form",
                     "datasourceId", "inventory",
@@ -420,11 +420,11 @@ class PolyglotWorkersIntegrationTest {
                     "rows", java.util.List.of(Map.of("unit", "AUTO")),
                     "cells", java.util.List.of())).statusCode());
 
-            HttpResponse<String> pyDesc = postJson(http, baseUrl + "/api/v1/forms/cb-py-form/code-behind/describe", Map.of());
+            HttpResponse<String> pyDesc = postJson(http, baseUrl + "/datasheets/default/api/v1/forms/cb-py-form/code-behind/describe", Map.of());
             assertEquals(200, pyDesc.statusCode(), pyDesc.body());
             assertTrue(pyDesc.body().contains("btn_restock_click"));
 
-            HttpResponse<String> pyBadPrice = postJson(http, baseUrl + "/api/v1/forms/cb-py-form/events", Map.of(
+            HttpResponse<String> pyBadPrice = postJson(http, baseUrl + "/datasheets/default/api/v1/forms/cb-py-form/events", Map.of(
                     "eventType", "FIELD_CHANGE",
                     "fieldName", "price",
                     "newValue", -10));
@@ -433,7 +433,7 @@ class PolyglotWorkersIntegrationTest {
             assertTrue(pyBadJson.path("cancel").asBoolean());
             assertFalse(pyBadJson.path("fieldErrors").path("price").asText().isBlank());
 
-            HttpResponse<String> pyRestock = postJson(http, baseUrl + "/api/v1/forms/cb-py-form/events", Map.of(
+            HttpResponse<String> pyRestock = postJson(http, baseUrl + "/datasheets/default/api/v1/forms/cb-py-form/events", Map.of(
                     "eventType", "WIDGET_CLICK",
                     "widgetId", "btnRestock",
                     "primaryKey", "1",
@@ -441,7 +441,7 @@ class PolyglotWorkersIntegrationTest {
             assertEquals(200, pyRestock.statusCode(), pyRestock.body());
             assertEquals(120, JsonSupport.MAPPER.readTree(pyRestock.body()).path("setValues").path("stock").asInt());
 
-            HttpResponse<String> pyRejectedSave = postJson(http, baseUrl + "/api/v1/forms/cb-py-form/records/save", Map.of(
+            HttpResponse<String> pyRejectedSave = postJson(http, baseUrl + "/datasheets/default/api/v1/forms/cb-py-form/records/save", Map.of(
                     "isNewRecord", false,
                     "primaryKey", "1",
                     "values", Map.of("id", 1, "price", -2)));
@@ -449,7 +449,7 @@ class PolyglotWorkersIntegrationTest {
             assertTrue(JsonSupport.MAPPER.readTree(pyRejectedSave.body()).path("cancel").asBoolean());
 
             // 12d. Node.js worker code-behind (JsInventoryFormCodeBehindPlugin + RestCellContext DB mutation)
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/forms", Map.of(
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/forms", Map.of(
                     "id", "cb-js-form",
                     "title", "JS Code-Behind Form",
                     "datasourceId", "inventory",
@@ -463,18 +463,18 @@ class PolyglotWorkersIntegrationTest {
                     "rows", java.util.List.of(Map.of("unit", "AUTO")),
                     "cells", java.util.List.of())).statusCode());
 
-            HttpResponse<String> jsDesc = postJson(http, baseUrl + "/api/v1/forms/cb-js-form/code-behind/describe", Map.of());
+            HttpResponse<String> jsDesc = postJson(http, baseUrl + "/datasheets/default/api/v1/forms/cb-js-form/code-behind/describe", Map.of());
             assertEquals(200, jsDesc.statusCode(), jsDesc.body());
             assertTrue(jsDesc.body().contains("btnDiscount_Click"));
 
-            HttpResponse<String> jsDiscount = postJson(http, baseUrl + "/api/v1/forms/cb-js-form/events", Map.of(
+            HttpResponse<String> jsDiscount = postJson(http, baseUrl + "/datasheets/default/api/v1/forms/cb-js-form/events", Map.of(
                     "eventType", "WIDGET_CLICK",
                     "widgetId", "btnDiscount",
                     "values", Map.of("price", 80.0)));
             assertEquals(200, jsDiscount.statusCode(), jsDiscount.body());
             assertEquals(60.0, JsonSupport.MAPPER.readTree(jsDiscount.body()).path("setValues").path("price").asDouble(), 0.01);
 
-            HttpResponse<String> jsRestock = postJson(http, baseUrl + "/api/v1/forms/cb-js-form/events", Map.of(
+            HttpResponse<String> jsRestock = postJson(http, baseUrl + "/datasheets/default/api/v1/forms/cb-js-form/events", Map.of(
                     "eventType", "WIDGET_CLICK",
                     "widgetId", "btnRestock",
                     "primaryKey", "1",
@@ -483,7 +483,7 @@ class PolyglotWorkersIntegrationTest {
             assertEquals(127, JsonSupport.MAPPER.readTree(jsRestock.body()).path("setValues").path("stock").asInt());
 
             QueryResult invAfter = JsonSupport.MAPPER.readValue(
-                    get(http, baseUrl + "/api/v1/datasources/inventory/tables/Inventory/rows?filterColumn=id&filter=1").body(),
+                    get(http, baseUrl + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows?filterColumn=id&filter=1").body(),
                     QueryResult.class);
             assertEquals(127, invAfter.getValue(0, "stock").asInt());
         } finally {

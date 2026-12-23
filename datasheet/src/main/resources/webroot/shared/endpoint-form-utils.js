@@ -74,8 +74,13 @@ export function parseUrlIntoParams(rawUrl, pathTemplate, isHosted) {
     let pathPart = qIdx >= 0 ? text.slice(0, qIdx) : text;
     const queryPart = qIdx >= 0 ? text.slice(qIdx + 1) : "";
 
-    if (isHosted && pathPart.startsWith("/endpoints")) {
-        pathPart = pathPart.slice("/endpoints".length) || "/";
+    if (isHosted) {
+        const scopedMatch = pathPart.match(/^\/datasheets\/[^/]+\/endpoints(?=\/|$)/i);
+        if (scopedMatch) {
+            pathPart = pathPart.slice(scopedMatch[0].length) || "/";
+        } else if (pathPart.startsWith("/endpoints")) {
+            pathPart = pathPart.slice("/endpoints".length) || "/";
+        }
     }
     const tmplSegs = String(pathTemplate || "/").trim().split("/").filter(Boolean);
     const actualSegs = pathPart.trim().split("/").filter(Boolean);

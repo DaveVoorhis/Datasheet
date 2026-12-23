@@ -49,9 +49,9 @@ usage() {
   cat <<EOF
 Usage: $(basename "$0") [options]
 
-Target selection (default: --active):
+Target selection (default: Cell's default datasheet):
   --datasheet <id>       Datasheet ID to back up (repeatable)
-  --active               Back up the currently active datasheet (default)
+  --active               Back up the Cell's default datasheet (default)
   --all                  Back up all persisted datasheets on the Cell
 
 Connection / Mode:

@@ -463,6 +463,8 @@ public final class Datasheet {
                   --seed-dir <path>         Bundled seed datasheet/app dir or .dsapp.zip copied on first launch (env: DATASHEET_SEED_DIR)
                   --app, --standalone-app <id>
                                             Run in form-only standalone application mode for app <id> (env: DATASHEET_STANDALONE_APP)
+                  --datasheet, --standalone-datasheet <id>
+                                            Target datasheet for standalone app mode or --deploy-app (env: DATASHEET_STANDALONE_DATASHEET)
                   --deploy-app <path>       Deploy a .dsapp.zip bundle on startup (env: DATASHEET_DEPLOY_APP)
                   --host <addr>             HTTP bind address (default: 127.0.0.1, env: DATASHEET_HOST)
                   --port <port>             HTTP listen port (default: 8080, env: DATASHEET_PORT)
@@ -503,7 +505,7 @@ public final class Datasheet {
                   --target-datasheet-id <id> Override destination datasheet ID on offline restore
                   --external-db-strategy <s> CONVERT_TO_SQLITE (default), RESTORE_TO_TARGET, or SKIP_DATA
                   --restore-overwrite       Overwrite existing datasheet ID on offline restore
-                  --restore-activate        Mark restored datasheet as active in active.txt
+                  --restore-activate        Mark restored datasheet as default in default.txt
                   --restore-no-databases    Skip database restoration on offline restore
                   --restore-no-verify       Skip SHA-256 integrity checks on inspect/restore
                   --version, -V             Print Datasheet Engine and SDK version and exit

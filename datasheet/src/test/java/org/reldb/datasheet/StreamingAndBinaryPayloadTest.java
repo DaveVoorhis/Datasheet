@@ -46,12 +46,12 @@ class StreamingAndBinaryPayloadTest {
         try (CellEngineServer server = new CellEngineServer(config)) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
-            String wsUrl = "ws://127.0.0.1:" + server.getActualPort() + "/api/v1/ws/grid";
+            String wsUrl = "ws://127.0.0.1:" + server.getActualPort() + "/datasheets/default/ws/grid";
 
             // 1. Open SSE subscription for inventory / Inventory
             BlockingQueue<String> sseEvents = new LinkedBlockingQueue<>();
             CompletableFuture<HttpResponse<InputStream>> sseFuture = http.sendAsync(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/stream/events?datasourceId=inventory&tableName=Inventory"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/stream/events?datasourceId=inventory&tableName=Inventory"))
                             .header("Accept", "text/event-stream")
                             .GET()
                             .build(),
@@ -132,7 +132,7 @@ class StreamingAndBinaryPayloadTest {
                     "stock", 15,
                     "status", "Active"));
             HttpResponse<byte[]> insertRes = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/datasources/inventory/tables/Inventory/rows"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows"))
                             .header("Content-Type", "application/cbor")
                             .header("Accept", "application/msgpack")
                             .POST(HttpRequest.BodyPublishers.ofByteArray(cborInsertBody))
@@ -164,7 +164,7 @@ class StreamingAndBinaryPayloadTest {
 
             // Find pk of inserted row via ?format=cbor
             HttpResponse<byte[]> rowsCbor = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/datasources/inventory/tables/Inventory/rows?format=cbor"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows?format=cbor"))
                             .GET()
                             .build(),
                     HttpResponse.BodyHandlers.ofByteArray());
@@ -181,7 +181,7 @@ class StreamingAndBinaryPayloadTest {
 
             byte[] msgPackPatch = PayloadCodec.encode(PayloadCodec.Format.MSGPACK, Map.of("stock", 42));
             HttpResponse<byte[]> patchRes = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/datasources/inventory/tables/Inventory/rows/" + newId))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows/" + newId))
                             .header("Content-Type", "application/msgpack")
                             .header("Accept", "application/cbor")
                             .method("PATCH", HttpRequest.BodyPublishers.ofByteArray(msgPackPatch))

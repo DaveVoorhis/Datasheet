@@ -1,5 +1,5 @@
 import { actions as appActions } from "./actions.js";
-import { apiJson, fetchTablesForDatasource } from "./api.js";
+import { apiJson, fetchTablesForDatasource, getCurrentDatasheetId } from "./api.js";
 import { closeAllWorkspacePanels, closeWorkspacePanel, els, openWorkspacePanel } from "./dom.js";
 import { runWithRenameLiveGuard } from "./iam-stream-logic.js";
 import { recordLastDisplayedView } from "./last-view.js";
@@ -644,7 +644,7 @@ function buildSourceUri(cellId, updateMeta) {
     const srcDs = updateMeta?.sourceDatasourceId || "";
     const srcTable = updateMeta?.sourceTableName || "";
     if (!cellId || !srcDs || !srcTable) return null;
-    const base = `ds://${cellId}/${srcDs}/${srcTable}`;
+    const base = `ds://${cellId}/datasheets/${encodeURIComponent(getCurrentDatasheetId())}/${srcDs}/${srcTable}`;
     if (String(srcDs).toLowerCase() !== "views") return base;
     const qs = new URLSearchParams();
     const merged = { ...(updateMeta.sourceParams || {}), ...(state.updateParamValues[updateMeta.id] || {}) };
@@ -660,7 +660,7 @@ function buildSourceUri(cellId, updateMeta) {
 export function renderUpdateDetailView(updateSummary) {
     if (!updateSummary || !els.updateDetailView) return;
     const cellId = state.cellInfo?.cellId || "local";
-    const uri = updateSummary.uri || `ds://${cellId}/updates/${updateSummary.id}`;
+    const uri = updateSummary.uri || `ds://${cellId}/datasheets/${encodeURIComponent(getCurrentDatasheetId())}/updates/${updateSummary.id}`;
     els.gridTitle.textContent = `Update: ${updateSummary.id}`;
     if (els.updateDetailName) els.updateDetailName.textContent = updateSummary.id;
     if (els.updateDetailDesc) {
@@ -715,10 +715,11 @@ export function renderUpdateDetailView(updateSummary) {
         btn.type = "button";
         btn.className = "table-chip";
         btn.textContent = `${targetDs}/${targetTable}`;
-        btn.title = `Open ds://${cellId}/${targetDs}/${targetTable}`;
+        const targetUri = `ds://${cellId}/datasheets/${encodeURIComponent(getCurrentDatasheetId())}/${targetDs}/${targetTable}`;
+        btn.title = `Open ${targetUri}`;
         btn.addEventListener("click", () => {
             if (targetDs && targetTable) {
-                void appActions.navigateToDsUri?.(`ds://${cellId}/${targetDs}/${targetTable}`);
+                void appActions.navigateToDsUri?.(targetUri);
             }
         });
         els.updateDetailTarget.innerHTML = "";
@@ -1132,7 +1133,7 @@ export function wireUpdateEvents() {
         if (state.activeView?.kind !== "update") return;
         const meta = state.activeView.meta;
         if (meta?.targetDatasourceId && meta?.targetTableName && state.cellInfo?.cellId) {
-            void appActions.navigateToDsUri?.(`ds://${state.cellInfo.cellId}/${meta.targetDatasourceId}/${meta.targetTableName}`);
+            void appActions.navigateToDsUri?.(`ds://${state.cellInfo.cellId}/datasheets/${encodeURIComponent(getCurrentDatasheetId())}/${meta.targetDatasourceId}/${meta.targetTableName}`);
         }
     });
     els.editUpdateBtn?.addEventListener("click", () => {

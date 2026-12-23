@@ -154,7 +154,7 @@ public class DerivedViewTools implements McpToolModule {
         }
         ctx.requireResourcePermission(IamResourceType.VIEW, "*", IamAction.ALTER);
         ctx.getDerivedDataService().createOrUpdate(cfg, true, paramValues);
-        ctx.getDatasheetManager().persistActive();
+        ctx.getRuntime().persist();
         Map<String, Object> out = new LinkedHashMap<>(
                 DerivedDatasourceCatalog.summaryMap(ctx.getDerivedCatalog().findEntry(cfg.id()).orElseThrow()));
         out.put("status", "created");
@@ -212,11 +212,11 @@ public class DerivedViewTools implements McpToolModule {
         ctx.getDerivedDataService().createOrUpdate(updated, refresh, paramValues);
         String newId = optText(args, "newId");
         if (newId != null && !DerivedDatasourceConfig.normalizeId(newId).equals(updated.id())) {
-            Map<String, Object> renameRes = ctx.getDatasheetManager().renameDatasource("VIEW", updated.id(), newId);
+            Map<String, Object> renameRes = ctx.getRuntime().renameDatasource("VIEW", updated.id(), newId);
             String finalViewId = String.valueOf(renameRes.get("bareNewId"));
             if (ctx.getIamService() != null) {
                 ctx.getIamService().renameResourcePermissions(
-                        ctx.getDatasheetManager().getActiveId(), IamResourceType.VIEW, updated.id(), finalViewId);
+                        ctx.getCurrentDatasheetId(), IamResourceType.VIEW, updated.id(), finalViewId);
             }
             Map<String, Object> out = new LinkedHashMap<>(
                     DerivedDatasourceCatalog.summaryMap(ctx.getDerivedCatalog().findEntry(finalViewId).orElseThrow()));
@@ -226,7 +226,7 @@ public class DerivedViewTools implements McpToolModule {
             out.put("updatedReferences", renameRes.get("updatedReferences"));
             return out;
         }
-        ctx.getDatasheetManager().persistActive();
+        ctx.getRuntime().persist();
 
         Map<String, Object> out = new LinkedHashMap<>(
                 DerivedDatasourceCatalog.summaryMap(ctx.getDerivedCatalog().findEntry(updated.id()).orElseThrow()));
@@ -266,7 +266,7 @@ public class DerivedViewTools implements McpToolModule {
         ctx.requireResourcePermission(IamResourceType.VIEW, DerivedDatasourceConfig.normalizeId(id), IamAction.WRITE);
         Map<String, Object> paramValues = readObjectMap(args, "paramValues");
         DerivedDatasourceCatalog.Entry entry = ctx.getDerivedDataService().refresh(id, paramValues);
-        ctx.getDatasheetManager().persistActive();
+        ctx.getRuntime().persist();
         Map<String, Object> out = new LinkedHashMap<>(DerivedDatasourceCatalog.summaryMap(entry));
         out.put("status", "refreshed");
         return out;
@@ -281,9 +281,9 @@ public class DerivedViewTools implements McpToolModule {
         }
         if (ctx.getIamService() != null) {
             ctx.getIamService().cleanupDeletedResourcePermissions(
-                    ctx.getDatasheetManager().getActiveId(), IamResourceType.VIEW, normId);
+                    ctx.getCurrentDatasheetId(), IamResourceType.VIEW, normId);
         }
-        ctx.getDatasheetManager().persistActive();
+        ctx.getRuntime().persist();
         return Map.of("status", "deleted", "id", normId);
     }
 }

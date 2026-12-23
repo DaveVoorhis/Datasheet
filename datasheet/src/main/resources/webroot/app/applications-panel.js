@@ -1,5 +1,5 @@
 import { actions as appActions } from "./actions.js";
-import { apiJson } from "./api.js";
+import { apiJson, dsUrl, getCurrentDatasheetId } from "./api.js";
 import { closeWorkspacePanel, els, openWorkspacePanel } from "./dom.js";
 import { populateGroupDatalist } from "./sidebar.js";
 import { state } from "./state.js";
@@ -279,11 +279,12 @@ async function generateEditorIcon({ shuffle = false } = {}) {
 export function renderAppDetailView(appSummary) {
     if (!els.appDetailView || !appSummary) return;
     const cellId = state.cellInfo?.cellId || "cell";
-    const launchPath = appSummary.launchPath || `/apps/${appSummary.id}`;
+    const dsId = getCurrentDatasheetId();
+    const launchPath = appSummary.launchPath || dsUrl(`/apps/${encodeURIComponent(appSummary.id)}`, dsId);
     const launchUrl = `${window.location.origin}${launchPath}`;
-    const manifestPath = appSummary.manifestPath || `/apps/${appSummary.id}/manifest.webmanifest`;
+    const manifestPath = appSummary.manifestPath || dsUrl(`/apps/${encodeURIComponent(appSummary.id)}/manifest.webmanifest`, dsId);
     const manifestUrl = `${window.location.origin}${manifestPath}`;
-    const dsUri = appSummary.uri || `ds://${cellId}/apps/${appSummary.id}`;
+    const dsUri = appSummary.uri || `ds://${cellId}/datasheets/${encodeURIComponent(dsId)}/apps/${encodeURIComponent(appSummary.id)}`;
 
     if (els.appDetailName) {
         els.appDetailName.textContent = appSummary.name && appSummary.name !== appSummary.id
@@ -827,7 +828,7 @@ async function downloadArchive(url, fallbackFilename, actionLabel, appId = null)
 }
 
 function buildPackageExportUrl(appId, kind, opts = {}) {
-    const base = `/api/v1/applications/${encodeURIComponent(appId)}/package/${kind}`;
+    const base = dsUrl(`/api/v1/applications/${encodeURIComponent(appId)}/package/${kind}`);
     const bump = opts?.bump ? String(opts.bump).trim() : "";
     return bump ? `${base}?bump=${encodeURIComponent(bump)}` : base;
 }
@@ -1057,7 +1058,11 @@ async function submitLocalDeploy() {
         return;
     }
 
-    const res = await apiJson("/api/v1/applications/deploy", {
+    const deployTargetDs = payload.mode === "DATASHEET"
+        ? getCurrentDatasheetId()
+        : (payload.targetDatasheetId || getCurrentDatasheetId());
+    const deployUrl = dsUrl("/api/v1/applications/deploy", deployTargetDs);
+    const res = await apiJson(deployUrl, {
         method: "POST",
         body: JSON.stringify(payload),
         actionLabel: "Deploy application bundle",
@@ -1243,7 +1248,7 @@ export function wireApplicationsEvents() {
     });
     els.appDetailLaunchBtn?.addEventListener("click", () => {
         if (state.activeView?.kind !== "app") return;
-        const path = state.activeView.meta?.launchPath || `/apps/${state.activeView.id}`;
+        const path = state.activeView.meta?.launchPath || dsUrl(`/apps/${encodeURIComponent(state.activeView.id)}`);
         window.open(path, "_blank", "noopener,noreferrer");
     });
 }

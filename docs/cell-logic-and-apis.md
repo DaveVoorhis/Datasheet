@@ -155,7 +155,7 @@ Attach hooks from the **Hooks** section (**+ Hook**) or inspect all active hooks
 
 ## Exposing Hosted REST Endpoints (`endpoints.json`)
 
-The `endpoints.json` manifest in `code/` publishes routes under **`/endpoints/*`** and hot-reloads whenever you save it. Three handler kinds are supported:
+The `endpoints.json` manifest in `code/` publishes routes under **`/datasheets/:dsId/endpoints/*`** and hot-reloads whenever you save it. Three handler kinds are supported:
 
 1. **`PLUGIN`** — routes HTTP requests (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`) to a `RestEndpointPlugin` (Java, Python, or Node.js).
 2. **`SQL`** — runs a parameterized SQL query template directly against a datasource.
@@ -203,23 +203,23 @@ Here is a compact example based on the seeded demo workspace:
 
 ```bash
 # Call PLUGIN, SQL, and TABLE_RESOURCE endpoints
-curl "http://localhost:8080/endpoints/quotes/SKU-1001?qty=4&discount=0.10"
-curl "http://localhost:8080/endpoints/inventory/low-stock?threshold=50"
-curl http://localhost:8080/endpoints/inventory/items
+curl "http://localhost:8080/datasheets/default/endpoints/quotes/SKU-1001?qty=4&discount=0.10"
+curl "http://localhost:8080/datasheets/default/endpoints/inventory/low-stock?threshold=50"
+curl http://localhost:8080/datasheets/default/endpoints/inventory/items
 
 # Fetch live OpenAPI 3.1 specification
-curl http://localhost:8080/api/v1/endpoints/openapi.json
+curl http://localhost:8080/datasheets/default/api/v1/endpoints/openapi.json
 
 # Negotiate binary CBOR or MessagePack payloads
-curl -s "http://localhost:8080/api/v1/datasources/inventory/tables/Inventory/rows?format=cbor" --output rows.cbor
-curl -s -H "Accept: application/msgpack" http://localhost:8080/api/v1/datasources/inventory/tables/Inventory/rows --output rows.mpk
+curl -s "http://localhost:8080/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows?format=cbor" --output rows.cbor
+curl -s -H "Accept: application/msgpack" http://localhost:8080/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows --output rows.mpk
 ```
 
 In the workbench UI, select any endpoint under **APIs & Sharing → Hosted REST Endpoints** to open **Try Endpoint**, send live requests, inspect responses, or generate an **Endpoint-Calling Form** wired straight to that route.
 
 ![Hosted REST Endpoints registry grid in The Datasheet](assets/screenshots/hosted-endpoints.png)
 
-*The `cell:system / Endpoints` grid exposing `TABLE_RESOURCE`, `SQL`, and `PLUGIN` routes under `/endpoints/*` with live OpenAPI 3.1 generation and inline Try buttons.*
+*The `cell:system / Endpoints` grid exposing `TABLE_RESOURCE`, `SQL`, and `PLUGIN` routes under `/datasheets/:dsId/endpoints/*` with live OpenAPI 3.1 generation and inline Try buttons.*
 
 ---
 
@@ -230,11 +230,11 @@ All plugin SPIs live in `org.reldb.datasheet.sdk` (with matching dictionary/obje
 | Plugin Interface | Role | Typical Hooks / Operations |
 | --- | --- | --- |
 | **`CellPlugin`** | Row/column validation hooks and dynamic `CODE` lookups | `handleTrigger`, `provideLookupOptions` |
-| **`RestEndpointPlugin`** | Hosted `/endpoints/*` `PLUGIN` handlers | `handleRequest` |
+| **`RestEndpointPlugin`** | Hosted `/datasheets/:dsId/endpoints/*` `PLUGIN` handlers | `handleRequest` |
 | **`FormCodeBehindPlugin`** | Form lifecycle, field validation, and button actions | `onOpen`, `onCurrent`, `<field>_Change`, `<widget>_Click`, `onBeforeSave` |
 | **`ReportCodeBehindPlugin`** | Report query, row transformation, and post-evaluation hooks | `BEFORE_EXECUTE`, `TRANSFORM_ROWS`, `AFTER_EVALUATE`, `CUSTOM` |
 | **`DatasourcePlugin`** | Programmatic virtual datasources (`prog:<id>`, RO or RW, optional `QUERY`) | `LIST_TABLES`, `INSPECT_TABLE`, `LIST_ROWS`, `GET_ROW`, CRUD |
-| **`DatasheetTypePlugin`** | Custom validated/formatted column types (shareable via `ds://<cell-id>/types/<name>`) | `DESCRIBE`, `VALIDATE`, `PARSE`, `FORMAT` |
+| **`DatasheetTypePlugin`** | Custom validated/formatted column types (shareable via `ds://<cell-id>/datasheets/<dsId>/types/<name>`) | `DESCRIBE`, `VALIDATE`, `PARSE`, `FORMAT` |
 
 ---
 

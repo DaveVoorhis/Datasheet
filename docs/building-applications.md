@@ -124,7 +124,7 @@ equipment_id == $parent.id && returned == false
 ### Optional: Code-Behind and Endpoint-Calling Forms
 
 - **Form Code-Behind:** Click **`</> Code`** on any form to scaffold a Java, Python, or Node.js `FormCodeBehindPlugin` in the workspace `code/` repository. Supported lifecycle and interaction hooks include `FORM_OPEN`, `FORM_LOAD`, `RECORD_CURRENT`, `RECORD_NEW`, `FIELD_CHANGE`, `FIELD_BLUR`, `WIDGET_CLICK`, `BEFORE_SAVE`, `AFTER_SAVE`, `BEFORE_DELETE`, `AFTER_DELETE`, `PARAMS_CHANGED`, and `CUSTOM`. See [Cell Logic, Plugins and Hosted APIs](cell-logic-and-apis.md) for examples.
-- **Endpoint-Calling Forms:** You can generate forms directly from a hosted `/endpoints/*` route or external REST operation via **Try Endpoint**, `POST /api/v1/forms/generate-endpoint`, or the MCP `manage_form` tool (`generate_from_endpoint`). Generated buttons are automatically wired to `CALL_ENDPOINT`.
+- **Endpoint-Calling Forms:** You can generate forms directly from a hosted `/datasheets/:dsId/endpoints/*` route or external REST operation via **Try Endpoint**, `POST /datasheets/:dsId/api/v1/forms/generate-endpoint`, or the MCP `manage_form` tool (`generate_from_endpoint`). Generated buttons are automatically wired to `CALL_ENDPOINT`.
 
 ---
 
@@ -159,7 +159,7 @@ An **Application** bundles your forms and reports into a clean, end-user experie
    - **Read-Only (`readOnly`):** enable for kiosk or lookup-only deployments.
 3. Click **Edit App** to generate a custom icon (or upload your own SVG/PNG/ICO). The Datasheet automatically generates rasterized `any` and `maskable` PNG icons for Progressive Web App installation and desktop packaging.
 4. Click **Release** to cut a Semantic Version release (for example **`1.0.0`**).
-5. Click **Launch App** to open the **Application Player** at **`/apps/equipment-tracker`** in a new tab.
+5. Click **Launch App** to open the **Application Player** at **`/datasheets/<dsId>/apps/equipment-tracker`** in a new tab.
    - If your browser supports PWAs, click **Install App** in the header to install Equipment Tracker as its own desktop or mobile app icon.
 
 ![Operations Portal running in the form-only Application Player](assets/screenshots/application-player.png)
@@ -177,7 +177,7 @@ Choose the packaging method that matches how your users will run the app.
 Click **Export Bundle** in the Application toolbar (or fetch it from the Cell API):
 
 ```bash
-curl -fL "http://127.0.0.1:8080/api/v1/applications/equipment-tracker/package/bundle" \
+curl -fL "http://127.0.0.1:8080/datasheets/default/api/v1/applications/equipment-tracker/package/bundle" \
   -o equipment-tracker.dsapp.zip
 ```
 
@@ -237,7 +237,7 @@ Switch back to the `default` workspace at any time to study the five seeded demo
 | `operations-portal` | Multi-form operational console combining master-detail orders, code-behind, parametric View search, programmatic notes, quote calculator, updates, and 2 summary reports. |
 | `finance-console` | Cross-table financial console with `cost-center-budgets`, predicate review form, and budget/FX analytical reports. |
 | `warehouse-kiosk` | Read-only (`readOnly: true`) floor kiosk displaying stock lookup, hub cards, and heatmap/distribution reports. |
-| `quote-calculator` | Focused single-form tool (`showNavigation: false`) calling a hosted REST endpoint (`/endpoints/quotes/:sku`). |
+| `quote-calculator` | Focused single-form tool (`showNavigation: false`) calling a hosted REST endpoint (`/datasheets/default/endpoints/quotes/:sku`). |
 | `work-notes-desk` | Application backed by a read-write programmatic datasource (`prog:work-notes`) linked alongside an orders form. |
 
 ---

@@ -101,7 +101,7 @@ class DatasheetBackupAndTransferIntegrationTest {
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
 
             // Register external H2 database (with password) and external CSV file
-            postJson(http, baseUrl + "/api/v1/datasources", 201, Map.of(
+            postJson(http, baseUrl + "/datasheets/default/api/v1/datasources", 201, Map.of(
                     "id", "ext-h2",
                     "jdbcUrl", h2SrcUrl,
                     "username", "sa",
@@ -109,7 +109,7 @@ class DatasheetBackupAndTransferIntegrationTest {
                     "driverClassName", "org.h2.Driver",
                     "readOnly", false));
 
-            postJson(http, baseUrl + "/api/v1/files", 201, Map.of(
+            postJson(http, baseUrl + "/datasheets/default/api/v1/files", 201, Map.of(
                     "id", "ext-rates",
                     "filePath", extCsv.toString(),
                     "format", "CSV",
@@ -117,7 +117,7 @@ class DatasheetBackupAndTransferIntegrationTest {
                     "readOnly", false));
 
             // Add a row in local SQLite Inventory to confirm WAL-mode online VACUUM INTO captures uncommitted WAL state
-            postJson(http, baseUrl + "/api/v1/datasources/inventory/tables/Inventory/rows", 201, Map.of(
+            postJson(http, baseUrl + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows", 201, Map.of(
                     "sku", "SKU-BKP-1",
                     "name", "Backup Check Item",
                     "category", "Hardware",
@@ -126,7 +126,7 @@ class DatasheetBackupAndTransferIntegrationTest {
                     "status", "Active"));
 
             // Create a REST datasource with secret token to test secret preservation
-            postJson(http, baseUrl + "/api/v1/rest", 201, Map.of(
+            postJson(http, baseUrl + "/datasheets/default/api/v1/rest", 201, Map.of(
                     "id", "secret-api",
                     "baseUrl", "http://127.0.0.1:9",
                     "authType", "BEARER",
@@ -167,7 +167,7 @@ class DatasheetBackupAndTransferIntegrationTest {
             assertTrue(inspOk.path("valid").asBoolean());
             assertTrue(inspOk.path("verifiedCount").asInt() >= 5);
             assertTrue(inspOk.path("targetExists").asBoolean());
-            assertTrue(inspOk.path("targetIsActive").asBoolean());
+            assertTrue(inspOk.path("targetIsDefault").asBoolean(inspOk.path("targetIsActive").asBoolean()));
 
             // 4. Tamper with an entry and confirm inspect + restore reject it
             tamperManifestEntry(redactedBackup, tamperedBackup);
@@ -193,17 +193,16 @@ class DatasheetBackupAndTransferIntegrationTest {
             JsonNode resSqlite = postBinaryJson(http, baseUrl + "/api/v1/datasheets/restore", 201,
                     Files.readAllBytes(redactedBackup), Map.of("X-Datasheet-Restore-Options", optsSqlite));
             assertEquals("restored-sqlite", resSqlite.path("datasheetId").asText());
-            assertTrue(resSqlite.path("activated").asBoolean());
 
             // Verify SQLite Inventory row, converted H2->SQLite Orders + binary blob, and external CSV
-            JsonNode invRows = getJson(http, baseUrl + "/api/v1/datasources/inventory/tables/Inventory/rows?limit=20");
+            JsonNode invRows = getJson(http, baseUrl + "/datasheets/restored-sqlite/api/v1/datasources/inventory/tables/Inventory/rows?limit=20");
             assertTrue(invRows.toString().contains("SKU-BKP-1"));
-            JsonNode ordersRows = getJson(http, baseUrl + "/api/v1/datasources/ext-h2/tables/Orders/rows");
+            JsonNode ordersRows = getJson(http, baseUrl + "/datasheets/restored-sqlite/api/v1/datasources/ext-h2/tables/Orders/rows");
             assertEquals(1, ordersRows.path("rows").size());
             JsonNode orderRow = ordersRows.path("rows").get(0);
             JsonNode totalNode = orderRow.has("TOTAL") ? orderRow.get("TOTAL") : orderRow.path("total");
             assertEquals(1234.56, totalNode.asDouble(), 0.001, "Order row: " + orderRow);
-            JsonNode rateRows = getJson(http, baseUrl + "/api/v1/files/ext-rates/tables/external-rates/rows");
+            JsonNode rateRows = getJson(http, baseUrl + "/datasheets/restored-sqlite/api/v1/files/ext-rates/tables/external-rates/rows");
             assertEquals(2, rateRows.path("rows").size());
 
             // 6. Conflict check without overwrite -> 409
@@ -226,8 +225,8 @@ class DatasheetBackupAndTransferIntegrationTest {
             JsonNode overwrote = postBinaryJson(http, baseUrl + "/api/v1/datasheets/restore", 200,
                     Files.readAllBytes(redactedBackup), Map.of("X-Datasheet-Restore-Options", optsOverwrite));
             assertTrue(overwrote.path("secretsPreserved").asBoolean());
-            assertEquals("my-rest-secret", server.getRestCatalog().get("secret-api").authToken());
-            assertEquals("h2-secret-pw", server.getCatalog().getConfig("ext-h2").password());
+            assertEquals("my-rest-secret", server.getDatasheetManager().getOrLoadRuntime("default").getRestCatalog().get("secret-api").authToken());
+            assertEquals("h2-secret-pw", server.getDatasheetManager().getOrLoadRuntime("default").getCatalog().getConfig("ext-h2").password());
 
             // 8. Restore unredacted backup into a second H2 DB via RESTORE_TO_TARGET + datasourceOverrides
             String optsH2 = JsonSupport.MAPPER.writeValueAsString(Map.of(
@@ -259,13 +258,13 @@ class DatasheetBackupAndTransferIntegrationTest {
                 }
             }
 
-            // 9. Backup an INACTIVE datasheet ('restored-sqlite') while 'default' stays active
+            // 9. Backup a non-default datasheet ('restored-sqlite') while 'default' stays default
             HttpResponse<byte[]> inactiveBkp = http.send(
                     HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/datasheets/restored-sqlite/backup")).GET().build(),
                     HttpResponse.BodyHandlers.ofByteArray());
             assertEquals(200, inactiveBkp.statusCode());
             assertEquals("restored-sqlite", inactiveBkp.headers().firstValue("X-Datasheet-Id").orElse(""));
-            assertEquals("default", server.getDatasheetManager().getActiveId());
+            assertEquals("default", server.getDatasheetManager().getDefaultDatasheetId());
         }
     }
 
@@ -293,9 +292,8 @@ class DatasheetBackupAndTransferIntegrationTest {
             postJson(http, urlA + "/api/v1/datasheets", 201, Map.of(
                     "id", "ops-ws",
                     "name", "Ops Workspace",
-                    "cloneActive", true,
-                    "activate", true));
-            postJson(http, urlA + "/api/v1/datasources/inventory/tables/Inventory/rows", 201, Map.of(
+                    "cloneFromId", "default"));
+            postJson(http, urlA + "/datasheets/ops-ws/api/v1/datasources/inventory/tables/Inventory/rows", 201, Map.of(
                     "sku", "SKU-XFER-1",
                     "name", "Migrated Item",
                     "category", "Hardware",
@@ -317,12 +315,12 @@ class DatasheetBackupAndTransferIntegrationTest {
             assertFalse(pushed.path("sourceDeleted").asBoolean());
 
             // Verify data arrived on Cell B and self-cell ds:// URIs were rewritten from cell-a -> cell-b
-            JsonNode rowsOnB = getJsonWithToken(http, urlB + "/api/v1/datasources/inventory/tables/Inventory/rows?limit=20", adminToken);
+            JsonNode rowsOnB = getJsonWithToken(http, urlB + "/datasheets/ops-on-b/api/v1/datasources/inventory/tables/Inventory/rows?limit=20", adminToken);
             assertTrue(rowsOnB.toString().contains("SKU-XFER-1"));
-            JsonNode activeOnB = getJsonWithToken(http, urlB + "/api/v1/datasheets/active", adminToken);
-            String activeStr = activeOnB.toString();
+            JsonNode infoOnB = getJsonWithToken(http, urlB + "/datasheets/ops-on-b/api/v1/info", adminToken);
+            String activeStr = infoOnB.toString();
             assertFalse(activeStr.contains("ds://cell-a/"), "Expected cell-a ds:// URIs rewritten on cell-b: " + activeStr);
-            assertEquals(urlB, cellB.getCellRegistry().resolveBaseUrl("cell-b").orElse(""));
+            assertEquals(urlB, cellB.getDatasheetManager().getOrLoadRuntime("ops-on-b").getCellRegistry().resolveBaseUrl("cell-b").orElse(""));
 
             // 2. Pull COPY from Cell B -> Cell A under new ID
             JsonNode pulled = postJson(http, urlA + "/api/v1/datasheets/pull", 201, Map.of(
@@ -351,7 +349,7 @@ class DatasheetBackupAndTransferIntegrationTest {
             assertTrue(cellB.getDatasheetManager().exists("ops-migrated"));
 
             // 4. Attempting to MIGRATE & delete the sole datasheet on a Cell fails fast with 400
-            cellA.getDatasheetManager().switchDatasheet("default");
+            cellA.getDatasheetManager().setDefaultDatasheetId("default");
             cellA.getDatasheetManager().deleteDatasheet("ops-pulled");
             HttpResponse<String> soleErr = postRaw(http, urlA + "/api/v1/datasheets/default/transfer", Map.of(
                     "targetCellUrl", urlB,
@@ -372,7 +370,7 @@ class DatasheetBackupAndTransferIntegrationTest {
 
         try (CellEngineServer server = new CellEngineServer(new CellConfig("cli-cell", "127.0.0.1", 0, srcDir, true, null))) {
             server.start();
-            server.getDatasheetManager().createDatasheet("second", "Second WS", "Extra", false, false, null);
+            server.getDatasheetManager().createDatasheet("second", "Second WS", "Extra", null, null, null);
         }
 
         // Offline backup single datasheet
@@ -401,7 +399,7 @@ class DatasheetBackupAndTransferIntegrationTest {
                         "--target-datasheet-id", "restored-cli", "--restore-activate"},
                 Map.of(), new Properties()));
         assertTrue(Files.isRegularFile(tgtDir.resolve("datasheets/restored-cli/manifest.json")));
-        assertEquals("restored-cli", Files.readString(tgtDir.resolve("datasheets/active.txt")).trim());
+        assertEquals("restored-cli", Files.readString(tgtDir.resolve("datasheets/default.txt")).trim());
     }
 
     @Test

@@ -354,7 +354,8 @@ public final class RowEditingRegistry implements AutoCloseable {
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("datasheetId", evt.datasheetId());
             payload.put("editingRows", evt.editingRows());
-            eventBus.publish("ROW_EDITING", evt.datasourceId(), evt.tableName(), null, payload, null);
+            eventBus.publishForDatasheet(
+                    evt.datasheetId(), "ROW_EDITING", evt.datasourceId(), evt.tableName(), null, payload, null);
         } catch (Exception e) {
             log.debug("Failed to publish ROW_EDITING snapshot: {}", e.getMessage());
         }

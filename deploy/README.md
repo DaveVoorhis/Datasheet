@@ -60,7 +60,7 @@ desktop application and standalone server archive (metadata like `--app-name`, `
 picked up automatically from the archive unless overridden on the command line):
 
 ```bash
-curl -fL "http://127.0.0.1:8080/api/v1/applications/operations-portal/package/bundle" \
+curl -fL "http://127.0.0.1:8080/datasheets/default/api/v1/applications/operations-portal/package/bundle" \
   -o /tmp/operations-portal.dsapp.zip
 
 ./buildProduct.sh \

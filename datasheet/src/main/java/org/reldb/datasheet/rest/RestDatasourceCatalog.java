@@ -17,7 +17,17 @@ import java.util.regex.Pattern;
 public class RestDatasourceCatalog extends AbstractNamedCatalog<RestDatasourceConfig> {
 
     private static final Pattern SELF_URL_PLACEHOLDER = Pattern.compile("\\$\\{DATASHEET_SELF_URL(?::([^}]*))?}");
+    private static final Pattern DATASHEET_ID_PLACEHOLDER = Pattern.compile("\\$\\{DATASHEET_ID(?::([^}]*))?}");
     private volatile String selfBaseUrl;
+    private volatile String datasheetId = "default";
+
+    public void setDatasheetId(String datasheetId) {
+        if (datasheetId == null || datasheetId.isBlank()) {
+            this.datasheetId = "default";
+            return;
+        }
+        this.datasheetId = datasheetId.trim();
+    }
 
     public void setSelfBaseUrl(String selfBaseUrl) {
         if (selfBaseUrl == null || selfBaseUrl.isBlank()) {
@@ -35,7 +45,7 @@ public class RestDatasourceCatalog extends AbstractNamedCatalog<RestDatasourceCo
         String self = this.selfBaseUrl;
         String resolved = rawBaseUrl;
         if (rawBaseUrl.contains("${DATASHEET_SELF_URL")) {
-            Matcher matcher = SELF_URL_PLACEHOLDER.matcher(rawBaseUrl);
+            Matcher matcher = SELF_URL_PLACEHOLDER.matcher(resolved);
             StringBuilder out = new StringBuilder();
             while (matcher.find()) {
                 String replacement = self;
@@ -49,6 +59,20 @@ public class RestDatasourceCatalog extends AbstractNamedCatalog<RestDatasourceCo
                     replacement = matcher.group(1) != null ? matcher.group(1) : matcher.group(0);
                 }
                 matcher.appendReplacement(out, Matcher.quoteReplacement(replacement));
+            }
+            matcher.appendTail(out);
+            resolved = out.toString();
+        }
+        if (resolved.contains("${DATASHEET_ID")) {
+            Matcher matcher = DATASHEET_ID_PLACEHOLDER.matcher(resolved);
+            StringBuilder out = new StringBuilder();
+            while (matcher.find()) {
+                String replacement = this.datasheetId;
+                if (replacement == null || replacement.isBlank()) {
+                    replacement = matcher.group(1) != null ? matcher.group(1) : "default";
+                }
+                matcher.appendReplacement(out, Matcher.quoteReplacement(
+                        org.reldb.datasheet.util.UrlPathSupport.encodePathSegment(replacement)));
             }
             matcher.appendTail(out);
             resolved = out.toString();

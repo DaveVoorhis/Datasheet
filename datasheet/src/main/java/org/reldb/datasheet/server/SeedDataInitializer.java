@@ -37,7 +37,7 @@ public final class SeedDataInitializer {
     private static final String APP_MANIFEST_FILE = "application.json";
     private static final String BUNDLE_DATASHEET_DIR = "datasheet";
     private static final String DATASHEETS_DIR = "datasheets";
-    private static final String ACTIVE_POINTER_FILE = "active.txt";
+    private static final String DEFAULT_POINTER_FILE = "default.txt";
 
     /**
      * Copies {@code seedDir} into {@code dataDir} when {@code dataDir} has not yet been initialized
@@ -113,7 +113,7 @@ public final class SeedDataInitializer {
         FileTreeSupport.copyDirectoryRecursively(datasheetSourceDir, targetDatasheetDir);
         if (!"default".equals(datasheetId)) {
             Files.createDirectories(datasheetsRoot);
-            FileTreeSupport.writeStringAtomically(datasheetsRoot.resolve(ACTIVE_POINTER_FILE), datasheetId);
+            FileTreeSupport.writeStringAtomically(datasheetsRoot.resolve(DEFAULT_POINTER_FILE), datasheetId);
         }
         return targetDatasheetDir;
     }

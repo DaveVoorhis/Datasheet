@@ -32,7 +32,7 @@ class CellEngineIntegrationTest {
 
             // 1. Verify schema introspection + attached plugin metadata
             HttpResponse<String> schemaRes = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/datasources/inventory/tables/Inventory/schema"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/schema"))
                             .GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, schemaRes.statusCode());
@@ -43,7 +43,7 @@ class CellEngineIntegrationTest {
 
             // 2. Verify valid price update (+11% -> approved)
             HttpResponse<String> okPatch = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/datasources/inventory/tables/Inventory/rows/1"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows/1"))
                             .header("Content-Type", "application/json")
                             .method("PATCH", HttpRequest.BodyPublishers.ofString("{\"price\": 50.00}"))
                             .build(),
@@ -55,7 +55,7 @@ class CellEngineIntegrationTest {
 
             // 3. Verify excessive price increase (+100% -> rejected by PriceGuardPlugin with HTTP 422)
             HttpResponse<String> rejectedPatch = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/datasources/inventory/tables/Inventory/rows/1"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows/1"))
                             .header("Content-Type", "application/json")
                             .method("PATCH", HttpRequest.BodyPublishers.ofString("{\"price\": 99.99}"))
                             .build(),
@@ -66,14 +66,14 @@ class CellEngineIntegrationTest {
             assertTrue(rejBody.get("reason").asText().contains("20%"));
 
             // 4. Verify RestCellContext (used by containerized workers) can query the Cell over REST
-            RestCellContext restCtx = new RestCellContext("test-cell", baseUrl, "inventory");
+            RestCellContext restCtx = new RestCellContext("test-cell", baseUrl + "/datasheets/default", "inventory");
             QueryResult checkPrice = restCtx.executeQuery("SELECT price FROM Inventory WHERE id = ?", 1);
             assertEquals(1, checkPrice.rowCount());
             assertEquals(50.0, checkPrice.getValue(0, "price").asDouble(), 0.001);
 
             // 5. Verify Git-as-a-Database: edit a file via REST -> new Git commit appears in Commits grid
             HttpResponse<String> putFile = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/logic/repos/code/files/plugins/AuditRule.java"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/logic/repos/code/files/plugins/AuditRule.java"))
                             .header("Content-Type", "application/json")
                             .PUT(HttpRequest.BodyPublishers.ofString(
                                     "{\"content\":\"public class AuditRule {}\",\"message\":\"Add AuditRule\"}"))
@@ -82,7 +82,7 @@ class CellEngineIntegrationTest {
             assertEquals(200, putFile.statusCode());
 
             HttpResponse<String> commitsRes = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/logic/repos/code/commits"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/logic/repos/code/commits"))
                             .GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, commitsRes.statusCode());

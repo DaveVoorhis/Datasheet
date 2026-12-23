@@ -96,7 +96,7 @@ export function descriptorSignature(descriptor) {
 
 export function lastViewScopeKey(cellInfo = state.cellInfo) {
     const cellKey = cellInfo?.cellDataDir || cellInfo?.cellId || "local";
-    const wsId = cellInfo?.activeDatasheet?.id || "default";
+    const wsId = cellInfo?.datasheet?.id || cellInfo?.datasheetId || state.currentDatasheetId || "default";
     const subject = cellInfo?.iam?.authEnabled
         ? (cellInfo?.iam?.subject || "anonymous")
         : "local-admin";
@@ -157,7 +157,7 @@ export function resolveLastViewCandidate(cellInfo = state.cellInfo) {
     const scopeKey = lastViewScopeKey(cellInfo);
     const localMap = readLastViewMap();
     const localParsed = parseEntry(localMap[scopeKey]);
-    const serverParsed = parseEntry(cellInfo?.activeDatasheet?.lastDisplayedView);
+    const serverParsed = parseEntry(cellInfo?.datasheet?.lastDisplayedView);
 
     let chosen = null;
     let fromServer = false;
@@ -231,7 +231,7 @@ export function recordLastDisplayedView(activeView = state.activeView, { syncSer
     writeLocalLastViewEntry(scopeKey, descriptor, updatedAt);
 
     if (syncServer && !state.unloading) {
-        const dsId = state.cellInfo.activeDatasheet?.id || "default";
+        const dsId = state.cellInfo.datasheet?.id || state.cellInfo.datasheetId || state.currentDatasheetId || "default";
         void apiJson(`/api/v1/datasheets/${encodeURIComponent(dsId)}/last-view`, {
             method: "PUT",
             body: JSON.stringify({ view: descriptor, updatedAt }),
@@ -251,7 +251,7 @@ export function clearLastDisplayedView({ syncServer = true } = {}) {
     writeLocalLastViewEntry(scopeKey, null, updatedAt);
 
     if (syncServer && !state.unloading) {
-        const dsId = state.cellInfo.activeDatasheet?.id || "default";
+        const dsId = state.cellInfo.datasheet?.id || state.cellInfo.datasheetId || state.currentDatasheetId || "default";
         void apiJson(`/api/v1/datasheets/${encodeURIComponent(dsId)}/last-view`, {
             method: "PUT",
             body: JSON.stringify({ clear: true, updatedAt }),

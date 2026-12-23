@@ -55,7 +55,7 @@ Restore Behavior:
   --inspect-only                   Inspect and verify archive without restoring
   --target-id <id>                 Restore under a different Datasheet ID
   --overwrite                      Overwrite if target Datasheet ID already exists
-  --activate                       Activate the restored Datasheet immediately
+  --activate                       Mark the restored Datasheet as the Cell default
   --no-databases                   Skip restoring SQL databases
   --external-db-strategy <mode>    CONVERT_TO_SQLITE (default), RESTORE_TO_TARGET, or SKIP_DATA
   --datasource-override <id=url>   Override JDBC URL for an external DB (repeatable)

@@ -107,6 +107,7 @@ public final class DemoBootstrapper {
             "Merge matching rows from the parameterized inventory-stock-search View (:min_stock) back into Inventory.";
 
     public record BootstrapContext(
+            String datasheetId,
             Path datasheetDataDir,
             String cellId,
             DatasourceCatalog catalog,
@@ -121,6 +122,10 @@ public final class DemoBootstrapper {
             HookRegistry hookRegistry,
             GitEndpointManifestLoader manifestLoader,
             String runtimeMode) {
+
+        public BootstrapContext {
+            datasheetId = (datasheetId == null || datasheetId.isBlank()) ? "default" : datasheetId.trim();
+        }
     }
 
     private static final List<String> DEMO_CODE_RESOURCE_PATHS = List.of(
@@ -605,7 +610,7 @@ public final class DemoBootstrapper {
                             null));
             restCatalog.register(new RestDatasourceConfig(
                     "inventory-api",
-                    "${DATASHEET_SELF_URL:http://127.0.0.1:8080}/endpoints",
+                    "${DATASHEET_SELF_URL:http://127.0.0.1:8080}/datasheets/${DATASHEET_ID:default}/endpoints",
                     "NONE",
                     null,
                     null,
@@ -646,7 +651,7 @@ public final class DemoBootstrapper {
         if (!restCatalog.contains("cell-directory")) {
             restCatalog.register(new RestDatasourceConfig(
                     "cell-directory",
-                    "${DATASHEET_SELF_URL:http://127.0.0.1:8080}/api/v1",
+                    "${DATASHEET_SELF_URL:http://127.0.0.1:8080}/datasheets/${DATASHEET_ID:default}/api/v1",
                     "NONE",
                     null,
                     null,
@@ -693,6 +698,7 @@ public final class DemoBootstrapper {
 
     private static void seedExposedAndLinkedDs(BootstrapContext ctx) throws Exception {
         String cellId = (ctx.cellId() == null || ctx.cellId().isBlank()) ? "local-cell" : ctx.cellId();
+        String dsId = ctx.datasheetId();
         ExposedResourceService exposed = ctx.exposedResourceService();
         if (exposed != null) {
             // Keep inventory unexposed by default so inventory UI workflows keep direct SQL sharing semantics,
@@ -724,8 +730,9 @@ public final class DemoBootstrapper {
             if (!dsCatalog.contains("shared-finance")) {
                 dsCatalog.register(new ExternalDsConfig(
                         "shared-finance",
-                        CellUri.forResource(cellId, "finance-feed").toString(),
+                        CellUri.forResource(cellId, dsId, "finance-feed").toString(),
                         cellId,
+                        dsId,
                         null,
                         "RESOURCE",
                         "finance-feed",
@@ -740,8 +747,9 @@ public final class DemoBootstrapper {
             if (!dsCatalog.contains("shared-notes")) {
                 dsCatalog.register(new ExternalDsConfig(
                         "shared-notes",
-                        CellUri.forResource(cellId, "work-notes-feed").toString(),
+                        CellUri.forResource(cellId, dsId, "work-notes-feed").toString(),
                         cellId,
+                        dsId,
                         null,
                         "RESOURCE",
                         "work-notes-feed",

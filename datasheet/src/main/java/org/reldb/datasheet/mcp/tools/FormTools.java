@@ -137,7 +137,7 @@ public class FormTools implements McpToolModule {
                     throw new IllegalArgumentException("Form already exists: " + incoming.id());
                 }
                 FormDefinition saved = formService.saveForm(incoming);
-                ctx.getDatasheetManager().persistActive();
+                ctx.getRuntime().persist();
                 yield Map.of("status", "created", "form", saved);
             }
             case "update" -> {
@@ -158,10 +158,10 @@ public class FormTools implements McpToolModule {
                     saved = formService.renameForm(oldId, newId);
                     if (ctx.getIamService() != null) {
                         ctx.getIamService().renameResourcePermissions(
-                                ctx.getDatasheetManager().getActiveId(), IamResourceType.FORM, oldId, saved.id());
+                                ctx.getCurrentDatasheetId(), IamResourceType.FORM, oldId, saved.id());
                     }
                 }
-                ctx.getDatasheetManager().persistActive();
+                ctx.getRuntime().persist();
                 yield Map.of("status", "updated", "form", saved);
             }
             case "duplicate" -> {
@@ -171,7 +171,7 @@ public class FormTools implements McpToolModule {
                 ctx.requireResourcePermission(IamResourceType.FORM, "*", IamAction.ALTER);
                 String title = optText(args, "title");
                 FormDefinition duplicated = formService.duplicateForm(id, newId, title);
-                ctx.getDatasheetManager().persistActive();
+                ctx.getRuntime().persist();
                 yield Map.of("status", "created", "form", duplicated);
             }
             case "rename" -> {
@@ -182,9 +182,9 @@ public class FormTools implements McpToolModule {
                 FormDefinition renamed = formService.renameForm(id, newId);
                 if (ctx.getIamService() != null) {
                     ctx.getIamService().renameResourcePermissions(
-                            ctx.getDatasheetManager().getActiveId(), IamResourceType.FORM, normOld, renamed.id());
+                            ctx.getCurrentDatasheetId(), IamResourceType.FORM, normOld, renamed.id());
                 }
-                ctx.getDatasheetManager().persistActive();
+                ctx.getRuntime().persist();
                 yield Map.of("status", "renamed", "form", renamed);
             }
             case "delete" -> {
@@ -198,9 +198,9 @@ public class FormTools implements McpToolModule {
                 }
                 if (ctx.getIamService() != null) {
                     ctx.getIamService().cleanupDeletedResourcePermissions(
-                            ctx.getDatasheetManager().getActiveId(), IamResourceType.FORM, normId);
+                            ctx.getCurrentDatasheetId(), IamResourceType.FORM, normId);
                 }
-                ctx.getDatasheetManager().persistActive();
+                ctx.getRuntime().persist();
                 yield Map.of("status", "deleted", "id", normId);
             }
             case "generate_from_table" -> {
@@ -244,7 +244,7 @@ public class FormTools implements McpToolModule {
                     throw new IllegalArgumentException("Form already exists: " + generated.id());
                 }
                 FormDefinition saved = formService.saveForm(generated);
-                ctx.getDatasheetManager().persistActive();
+                ctx.getRuntime().persist();
                 yield Map.of("status", "created", "form", saved);
             }
             case "generate_from_endpoint" -> {
@@ -303,7 +303,7 @@ public class FormTools implements McpToolModule {
                     throw new IllegalArgumentException("Form already exists: " + generated.id());
                 }
                 FormDefinition saved = formService.saveForm(generated);
-                ctx.getDatasheetManager().persistActive();
+                ctx.getRuntime().persist();
                 yield Map.of("status", "created", "form", saved, "descriptor", descriptor);
             }
             case "related_tables" -> {

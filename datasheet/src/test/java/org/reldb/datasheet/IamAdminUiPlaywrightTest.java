@@ -76,9 +76,9 @@ class IamAdminUiPlaywrightTest {
                     IdentityProviderConfig.ProvisioningMode.JIT_ACTIVE, false,
                     List.of(), Map.of(), Map.of("preset", "keycloak"), now * 1000L, now * 1000L));
 
-            post(http, base + "/api/v1/forms", adminTok, Map.of(
+            post(http, base + "/datasheets/default/api/v1/forms", adminTok, Map.of(
                     "id", "visible-form", "title", "Visible Form", "datasourceId", "inventory", "tableName", "Inventory"));
-            post(http, base + "/api/v1/forms", adminTok, Map.of(
+            post(http, base + "/datasheets/default/api/v1/forms", adminTok, Map.of(
                     "id", "secret-form", "title", "Secret Form", "datasourceId", "inventory", "tableName", "Inventory"));
             post(http, base + "/api/v1/iam/permissions", adminTok, Map.of(
                     "principalType", "ROLE", "principalId", "viewer", "datasheetId", "*",

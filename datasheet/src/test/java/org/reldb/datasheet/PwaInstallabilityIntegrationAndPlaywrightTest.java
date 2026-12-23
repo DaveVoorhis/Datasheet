@@ -74,16 +74,16 @@ class PwaInstallabilityIntegrationAndPlaywrightTest {
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
 
             // Create app with no custom icon + app with raw custom SVG icon
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/applications", Map.of(
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/applications", Map.of(
                     "id", "no-icon-app",
                     "name", "No Icon App",
                     "homeFormId", "inventory-manager-cb")).statusCode());
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/applications", Map.of(
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/applications", Map.of(
                     "id", "raw-svg-app",
                     "name", "Raw SVG App",
                     "homeFormId", "inventory-manager-cb")).statusCode());
             HttpResponse<String> putSvg = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/applications/raw-svg-app/icon"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/applications/raw-svg-app/icon"))
                             .header("Content-Type", "image/svg+xml")
                             .PUT(HttpRequest.BodyPublishers.ofString(
                                     "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 32 32\"><rect width=\"32\" height=\"32\" fill=\"#0284c7\"/></svg>"))
@@ -119,50 +119,50 @@ class PwaInstallabilityIntegrationAndPlaywrightTest {
             assertTrue(wbSw.body().contains("datasheet-workbench-"));
 
             // Hosted app manifest + SW + icons
-            HttpResponse<String> opsManifestResp = get(http, baseUrl + "/apps/operations-portal/manifest.webmanifest");
+            HttpResponse<String> opsManifestResp = get(http, baseUrl + "/datasheets/default/apps/operations-portal/manifest.webmanifest");
             assertEquals(200, opsManifestResp.statusCode());
             JsonNode opsManifest = JsonSupport.MAPPER.readTree(opsManifestResp.body());
-            assertEquals("/apps/operations-portal", opsManifest.path("id").asText());
-            assertEquals("/apps/operations-portal", opsManifest.path("start_url").asText());
-            assertEquals("/apps/operations-portal", opsManifest.path("scope").asText());
+            assertEquals("/datasheets/default/apps/operations-portal", opsManifest.path("id").asText());
+            assertEquals("/datasheets/default/apps/operations-portal", opsManifest.path("start_url").asText());
+            assertEquals("/datasheets/default/apps/operations-portal", opsManifest.path("scope").asText());
             assertEquals("Operations Portal", opsManifest.path("name").asText());
             assertFalse(opsManifest.path("shortcuts").isEmpty());
             for (JsonNode icon : opsManifest.path("icons")) {
                 HttpResponse<byte[]> iconResp = getBytes(http, baseUrl + icon.path("src").asText());
                 assertEquals(200, iconResp.statusCode(), "Missing app icon: " + icon);
             }
-            assertEquals(200, getBytes(http, baseUrl + "/apps/operations-portal/icons/icon-180.png").statusCode());
+            assertEquals(200, getBytes(http, baseUrl + "/datasheets/default/apps/operations-portal/icons/icon-180.png").statusCode());
 
-            HttpResponse<String> opsSw = get(http, baseUrl + "/apps/operations-portal/sw.js");
+            HttpResponse<String> opsSw = get(http, baseUrl + "/datasheets/default/apps/operations-portal/sw.js");
             assertEquals(200, opsSw.statusCode());
-            assertEquals("/apps/operations-portal", opsSw.headers().firstValue("Service-Worker-Allowed").orElse(""));
-            assertTrue(opsSw.body().contains("datasheet-app-operations-portal-"));
+            assertEquals("/datasheets/default/apps/operations-portal", opsSw.headers().firstValue("Service-Worker-Allowed").orElse(""));
+            assertTrue(opsSw.body().contains("datasheet-app-default-operations-portal-"));
 
             // No-icon fallback to Datasheet PNG & raw-SVG fallback PNG + CSP-protected SVG
             for (String file : List.of("icon-180.png", "icon-192.png", "icon-512.png", "icon-maskable-192.png", "icon-maskable-512.png")) {
-                HttpResponse<byte[]> noIconPng = getBytes(http, baseUrl + "/apps/no-icon-app/icons/" + file);
+                HttpResponse<byte[]> noIconPng = getBytes(http, baseUrl + "/datasheets/default/apps/no-icon-app/icons/" + file);
                 assertEquals(200, noIconPng.statusCode());
                 assertEquals((byte) 0x89, noIconPng.body()[0]);
-                HttpResponse<byte[]> rawSvgPng = getBytes(http, baseUrl + "/apps/raw-svg-app/icons/" + file);
+                HttpResponse<byte[]> rawSvgPng = getBytes(http, baseUrl + "/datasheets/default/apps/raw-svg-app/icons/" + file);
                 assertEquals(200, rawSvgPng.statusCode());
                 assertEquals((byte) 0x89, rawSvgPng.body()[0]);
             }
-            HttpResponse<String> rawSvgPublic = get(http, baseUrl + "/apps/raw-svg-app/icon.svg");
+            HttpResponse<String> rawSvgPublic = get(http, baseUrl + "/datasheets/default/apps/raw-svg-app/icon.svg");
             assertEquals(200, rawSvgPublic.statusCode());
             assertTrue(rawSvgPublic.headers().firstValue("Content-Security-Policy").orElse("").contains("default-src 'none'"));
 
             // SPA subroutes serve injected app.html
-            HttpResponse<String> formSubroute = get(http, baseUrl + "/apps/operations-portal/forms/quick-quote-calculator");
+            HttpResponse<String> formSubroute = get(http, baseUrl + "/datasheets/default/apps/operations-portal/forms/quick-quote-calculator");
             assertEquals(200, formSubroute.statusCode());
-            assertTrue(formSubroute.body().contains("/apps/operations-portal/manifest.webmanifest"));
-            HttpResponse<String> reportSubroute = get(http, baseUrl + "/apps/operations-portal/reports/inventory-executive-summary");
+            assertTrue(formSubroute.body().contains("/datasheets/default/apps/operations-portal/manifest.webmanifest"));
+            HttpResponse<String> reportSubroute = get(http, baseUrl + "/datasheets/default/apps/operations-portal/reports/inventory-executive-summary");
             assertEquals(200, reportSubroute.statusCode());
             assertTrue(reportSubroute.body().contains("Operations Portal"));
 
             // Summary includes manifestPath & serviceWorkerPath
-            JsonNode appSummary = JsonSupport.MAPPER.readTree(get(http, baseUrl + "/api/v1/applications/operations-portal").body());
-            assertEquals("/apps/operations-portal/manifest.webmanifest", appSummary.path("manifestPath").asText());
-            assertEquals("/apps/operations-portal/sw.js", appSummary.path("serviceWorkerPath").asText());
+            JsonNode appSummary = JsonSupport.MAPPER.readTree(get(http, baseUrl + "/datasheets/default/api/v1/applications/operations-portal").body());
+            assertEquals("/datasheets/default/apps/operations-portal/manifest.webmanifest", appSummary.path("manifestPath").asText());
+            assertEquals("/datasheets/default/apps/operations-portal/sw.js", appSummary.path("serviceWorkerPath").asText());
         }
 
         // 2. Standalone mode (--app operations-portal)
@@ -188,15 +188,15 @@ class PwaInstallabilityIntegrationAndPlaywrightTest {
             HttpResponse<String> saSw = get(http, baseUrl + "/sw.js");
             assertEquals(200, saSw.statusCode());
             assertEquals("/", saSw.headers().firstValue("Service-Worker-Allowed").orElse(""));
-            assertTrue(saSw.body().contains("datasheet-app-operations-portal-"));
+            assertTrue(saSw.body().contains("datasheet-app-default-operations-portal-"));
 
             assertEquals(200, get(http, baseUrl + "/forms/quick-quote-calculator").statusCode());
             assertEquals(200, get(http, baseUrl + "/reports/inventory-executive-summary").statusCode());
 
             // Non-matching apps return 404 in standalone mode
-            assertEquals(404, get(http, baseUrl + "/apps/finance-console/manifest.webmanifest").statusCode());
-            assertEquals(404, get(http, baseUrl + "/apps/finance-console/sw.js").statusCode());
-            assertEquals(404, get(http, baseUrl + "/apps/finance-console/icons/icon-192.png").statusCode());
+            assertEquals(404, get(http, baseUrl + "/datasheets/default/apps/finance-console/manifest.webmanifest").statusCode());
+            assertEquals(404, get(http, baseUrl + "/datasheets/default/apps/finance-console/sw.js").statusCode());
+            assertEquals(404, get(http, baseUrl + "/datasheets/default/apps/finance-console/icons/icon-192.png").statusCode());
         }
 
         // 3. IAM enabled: public manifest/SW/icons return 200 without auth, shortcuts omitted until authenticated
@@ -207,14 +207,14 @@ class PwaInstallabilityIntegrationAndPlaywrightTest {
             iamServer.start();
             String baseUrl = "http://127.0.0.1:" + iamServer.getActualPort();
 
-            assertEquals(401, get(http, baseUrl + "/api/v1/applications/operations-portal/runtime").statusCode());
+            assertEquals(401, get(http, baseUrl + "/datasheets/default/api/v1/applications/operations-portal/runtime").statusCode());
             assertEquals(200, get(http, baseUrl + "/manifest.webmanifest").statusCode());
             assertEquals(200, get(http, baseUrl + "/sw.js").statusCode());
-            assertEquals(200, get(http, baseUrl + "/apps/operations-portal/sw.js").statusCode());
-            assertEquals(200, getBytes(http, baseUrl + "/apps/operations-portal/icons/icon-192.png").statusCode());
+            assertEquals(200, get(http, baseUrl + "/datasheets/default/apps/operations-portal/sw.js").statusCode());
+            assertEquals(200, getBytes(http, baseUrl + "/datasheets/default/apps/operations-portal/icons/icon-192.png").statusCode());
 
             JsonNode unauthManifest = JsonSupport.MAPPER.readTree(
-                    get(http, baseUrl + "/apps/operations-portal/manifest.webmanifest").body());
+                    get(http, baseUrl + "/datasheets/default/apps/operations-portal/manifest.webmanifest").body());
             assertTrue(unauthManifest.path("shortcuts").isMissingNode());
 
             String adminToken = JwtVerifier.signHs256(SHARED_SECRET, Map.of(
@@ -224,7 +224,7 @@ class PwaInstallabilityIntegrationAndPlaywrightTest {
                     "exp", Instant.now().getEpochSecond() + 300,
                     "roles", List.of("admin")));
             HttpResponse<String> authManifestResp = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/apps/operations-portal/manifest.webmanifest"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/apps/operations-portal/manifest.webmanifest"))
                             .header("Authorization", "Bearer " + adminToken)
                             .GET()
                             .build(),
@@ -286,14 +286,14 @@ class PwaInstallabilityIntegrationAndPlaywrightTest {
             wbPage.evaluate("() => window.dispatchEvent(new Event('appinstalled'))");
             assertThat(wbPage.locator("#pwa-install-btn")).isHidden();
 
-            // ?uri= deep link opens target datasource and cleans location back to /
-            wbPage.navigate(baseUrl + "/?uri=ds%3A%2F%2Fpw-pwa-cell%2Finventory%2FOrders");
+            // ?uri= deep link opens target datasource and cleans location back to /datasheets/default
+            wbPage.navigate(baseUrl + "/?uri=ds%3A%2F%2Fpw-pwa-cell%2Fdatasheets%2Fdefault%2Finventory%2FOrders");
             assertThat(wbPage.locator("#grid-title")).hasText("inventory / Orders");
-            assertEquals(baseUrl + "/", wbPage.url());
+            assertEquals(baseUrl + "/datasheets/default", wbPage.url());
 
             // Application Editor configures custom PWA Short Name, Display Mode, and Theme Color
             wbPage.locator("#apps-nav .nav-item[data-nav-key='app:operations-portal']").click();
-            assertThat(wbPage.locator("#app-detail-manifest-url")).containsText("/apps/operations-portal/manifest.webmanifest");
+            assertThat(wbPage.locator("#app-detail-manifest-url")).containsText("/datasheets/default/apps/operations-portal/manifest.webmanifest");
             wbPage.locator("#edit-app-btn").click();
             assertThat(wbPage.locator("#app-editor-panel")).isVisible();
             wbPage.locator("#app-editor-pwa-short-name").fill("OpsDesk");
@@ -305,7 +305,7 @@ class PwaInstallabilityIntegrationAndPlaywrightTest {
             assertThat(wbPage.locator("#app-detail-pwa-summary")).containsText("OpsDesk");
 
             JsonNode editedManifest = JsonSupport.MAPPER.readTree(
-                    get(http, baseUrl + "/apps/operations-portal/manifest.webmanifest").body());
+                    get(http, baseUrl + "/datasheets/default/apps/operations-portal/manifest.webmanifest").body());
             assertEquals("OpsDesk", editedManifest.path("short_name").asText());
             assertEquals("minimal-ui", editedManifest.path("display").asText());
             assertEquals("#1e40af", editedManifest.path("theme_color").asText());
@@ -317,10 +317,10 @@ class PwaInstallabilityIntegrationAndPlaywrightTest {
             Page appPage = context.newPage();
             attachErrorListeners(appPage, appErrors);
 
-            appPage.navigate(baseUrl + "/apps/operations-portal");
+            appPage.navigate(baseUrl + "/datasheets/default/apps/operations-portal");
             assertThat(appPage.locator("#app-runner-shell")).isVisible();
             assertThat(appPage.locator("#app-runner-title")).hasText("Operations Portal");
-            assertThat(appPage.locator("#app-runner-manifest")).hasAttribute("href", "/apps/operations-portal/manifest.webmanifest");
+            assertThat(appPage.locator("#app-runner-manifest")).hasAttribute("href", "/datasheets/default/apps/operations-portal/manifest.webmanifest");
             assertThat(appPage.locator("meta[name='theme-color']")).hasAttribute("content", "#1e40af");
 
             // Scoped SW takes control of /apps/operations-portal
@@ -332,11 +332,11 @@ class PwaInstallabilityIntegrationAndPlaywrightTest {
 
             // SPA routing updates pathname for forms and reports
             appPage.locator("#app-form-nav .app-form-nav-btn[data-app-form-id='quick-quote-calculator']").click();
-            assertEquals(baseUrl + "/apps/operations-portal/forms/quick-quote-calculator", appPage.url());
+            assertEquals(baseUrl + "/datasheets/default/apps/operations-portal/forms/quick-quote-calculator", appPage.url());
             assertThat(appPage.locator("#form-runtime-view")).isVisible();
 
             appPage.locator("#app-form-nav .app-form-nav-btn[data-app-report-id='inventory-executive-summary']").click();
-            assertEquals(baseUrl + "/apps/operations-portal/reports/inventory-executive-summary", appPage.url());
+            assertEquals(baseUrl + "/datasheets/default/apps/operations-portal/reports/inventory-executive-summary", appPage.url());
             assertThat(appPage.locator("#app-report-viewer-view")).isVisible();
 
             // Direct reload on report subpath restores the report view
@@ -346,7 +346,7 @@ class PwaInstallabilityIntegrationAndPlaywrightTest {
 
             // Browser Back triggers popstate and navigates cleanly back to the form
             appPage.goBack();
-            assertEquals(baseUrl + "/apps/operations-portal/forms/quick-quote-calculator", appPage.url());
+            assertEquals(baseUrl + "/datasheets/default/apps/operations-portal/forms/quick-quote-calculator", appPage.url());
             assertThat(appPage.locator("#form-runtime-view")).isVisible();
 
             // Install prompt flow in App Player
@@ -369,7 +369,7 @@ class PwaInstallabilityIntegrationAndPlaywrightTest {
             // Offline reload serves cached SPA shell via Service Worker instead of browser offline error page
             try {
                 context.setOffline(true);
-                appPage.navigate(baseUrl + "/apps/operations-portal");
+                appPage.navigate(baseUrl + "/datasheets/default/apps/operations-portal");
                 assertThat(appPage.locator("#app-runner-shell")).isVisible();
                 assertThat(appPage.locator("#connection-modal")).isVisible();
             } finally {

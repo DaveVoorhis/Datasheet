@@ -74,7 +74,7 @@ class GroupPackagingAndReportCodeBehindTest {
             server.start();
             String base = "http://127.0.0.1:" + server.getActualPort();
 
-            HttpResponse<String> viewResp = sendJson(http, "POST", base + "/api/v1/views", Map.of(
+            HttpResponse<String> viewResp = sendJson(http, "POST", base + "/datasheets/default/api/v1/views", Map.of(
                     "id", "sales-summary-view",
                     "kind", "SQL_QUERY",
                     "sourceDatasourceId", "inventory",
@@ -84,7 +84,7 @@ class GroupPackagingAndReportCodeBehindTest {
             assertEquals(201, viewResp.statusCode(), viewResp.body());
             assertEquals("Sales/Invoicing", JsonSupport.MAPPER.readTree(viewResp.body()).path("group").asText());
 
-            HttpResponse<String> formResp = sendJson(http, "POST", base + "/api/v1/forms", Map.of(
+            HttpResponse<String> formResp = sendJson(http, "POST", base + "/datasheets/default/api/v1/forms", Map.of(
                     "id", "sales-order-form",
                     "title", "Sales Order Form",
                     "datasourceId", "inventory",
@@ -94,7 +94,7 @@ class GroupPackagingAndReportCodeBehindTest {
             assertEquals(201, formResp.statusCode(), formResp.body());
             assertEquals("Sales/Orders", JsonSupport.MAPPER.readTree(formResp.body()).path("form").path("group").asText());
 
-            HttpResponse<String> rptResp = sendJson(http, "POST", base + "/api/v1/reports", Map.of(
+            HttpResponse<String> rptResp = sendJson(http, "POST", base + "/datasheets/default/api/v1/reports", Map.of(
                     "id", "ops-kpi-report",
                     "title", "Ops KPI Report",
                     "datasourceId", "inventory",
@@ -104,7 +104,7 @@ class GroupPackagingAndReportCodeBehindTest {
             assertEquals(201, rptResp.statusCode(), rptResp.body());
             assertEquals("Operations/Core", JsonSupport.MAPPER.readTree(rptResp.body()).path("report").path("group").asText());
 
-            HttpResponse<String> appResp = sendJson(http, "POST", base + "/api/v1/applications", Map.of(
+            HttpResponse<String> appResp = sendJson(http, "POST", base + "/datasheets/default/api/v1/applications", Map.of(
                     "id", "sales-portal-app",
                     "name", "Sales Portal",
                     "homeFormId", "sales-order-form",
@@ -113,7 +113,7 @@ class GroupPackagingAndReportCodeBehindTest {
             assertEquals(201, appResp.statusCode(), appResp.body());
             assertEquals("Sales/Portals", JsonSupport.MAPPER.readTree(appResp.body()).path("application").path("group").asText());
 
-            HttpResponse<String> updResp = sendJson(http, "POST", base + "/api/v1/updates", Map.of(
+            HttpResponse<String> updResp = sendJson(http, "POST", base + "/datasheets/default/api/v1/updates", Map.of(
                     "id", "ops-sync-update",
                     "operation", "MERGE",
                     "sourceDatasourceId", "views",
@@ -125,26 +125,26 @@ class GroupPackagingAndReportCodeBehindTest {
             assertEquals(201, updResp.statusCode(), updResp.body());
             assertEquals("Operations/Sync", JsonSupport.MAPPER.readTree(updResp.body()).path("group").asText());
 
-            HttpResponse<String> updPutResp = sendJson(http, "PUT", base + "/api/v1/updates/ops-sync-update", Map.of(
+            HttpResponse<String> updPutResp = sendJson(http, "PUT", base + "/datasheets/default/api/v1/updates/ops-sync-update", Map.of(
                     "group", "Operations / Pipelines"
             ));
             assertEquals(200, updPutResp.statusCode(), updPutResp.body());
             assertEquals("Operations/Pipelines", JsonSupport.MAPPER.readTree(updPutResp.body()).path("group").asText());
 
             // Check virtual schemas expose 'group'
-            JsonNode formsSchema = JsonSupport.MAPPER.readTree(get(http, base + "/api/v1/forms/tables/Forms/schema").body());
+            JsonNode formsSchema = JsonSupport.MAPPER.readTree(get(http, base + "/datasheets/default/api/v1/forms/tables/Forms/schema").body());
             assertTrue(hasColumn(formsSchema, "group"), "forms.Forms schema must include group column");
-            JsonNode reportsSchema = JsonSupport.MAPPER.readTree(get(http, base + "/api/v1/reports/tables/Reports/schema").body());
+            JsonNode reportsSchema = JsonSupport.MAPPER.readTree(get(http, base + "/datasheets/default/api/v1/reports/tables/Reports/schema").body());
             assertTrue(hasColumn(reportsSchema, "group"), "reports.Reports schema must include group column");
             assertTrue(hasColumn(reportsSchema, "codeBehind"), "reports.Reports schema must include codeBehind column");
-            JsonNode appsSchema = JsonSupport.MAPPER.readTree(get(http, base + "/api/v1/applications/tables/Applications/schema").body());
+            JsonNode appsSchema = JsonSupport.MAPPER.readTree(get(http, base + "/datasheets/default/api/v1/applications/tables/Applications/schema").body());
             assertTrue(hasColumn(appsSchema, "group"), "applications.Applications schema must include group column");
 
-            JsonNode formRows = JsonSupport.MAPPER.readTree(get(http, base + "/api/v1/forms/tables/Forms/rows").body());
+            JsonNode formRows = JsonSupport.MAPPER.readTree(get(http, base + "/datasheets/default/api/v1/forms/tables/Forms/rows").body());
             assertEquals("Sales/Orders", findRowGroupById(formRows, "sales-order-form"));
-            JsonNode reportRows = JsonSupport.MAPPER.readTree(get(http, base + "/api/v1/reports/tables/Reports/rows").body());
+            JsonNode reportRows = JsonSupport.MAPPER.readTree(get(http, base + "/datasheets/default/api/v1/reports/tables/Reports/rows").body());
             assertEquals("Operations/Core", findRowGroupById(reportRows, "ops-kpi-report"));
-            JsonNode appRows = JsonSupport.MAPPER.readTree(get(http, base + "/api/v1/applications/tables/Applications/rows").body());
+            JsonNode appRows = JsonSupport.MAPPER.readTree(get(http, base + "/datasheets/default/api/v1/applications/tables/Applications/rows").body());
             assertEquals("Sales/Portals", findRowGroupById(appRows, "sales-portal-app"));
         }
 
@@ -152,15 +152,15 @@ class GroupPackagingAndReportCodeBehindTest {
         try (CellEngineServer restarted = new CellEngineServer(cfg)) {
             restarted.start();
             String base = "http://127.0.0.1:" + restarted.getActualPort();
-            JsonNode view = JsonSupport.MAPPER.readTree(get(http, base + "/api/v1/views/sales-summary-view").body());
+            JsonNode view = JsonSupport.MAPPER.readTree(get(http, base + "/datasheets/default/api/v1/views/sales-summary-view").body());
             assertEquals("Sales/Invoicing", view.path("group").asText());
-            JsonNode form = JsonSupport.MAPPER.readTree(get(http, base + "/api/v1/forms/sales-order-form").body());
+            JsonNode form = JsonSupport.MAPPER.readTree(get(http, base + "/datasheets/default/api/v1/forms/sales-order-form").body());
             assertEquals("Sales/Orders", form.path("group").asText());
-            JsonNode report = JsonSupport.MAPPER.readTree(get(http, base + "/api/v1/reports/ops-kpi-report").body());
+            JsonNode report = JsonSupport.MAPPER.readTree(get(http, base + "/datasheets/default/api/v1/reports/ops-kpi-report").body());
             assertEquals("Operations/Core", report.path("group").asText());
-            JsonNode app = JsonSupport.MAPPER.readTree(get(http, base + "/api/v1/applications/sales-portal-app").body());
+            JsonNode app = JsonSupport.MAPPER.readTree(get(http, base + "/datasheets/default/api/v1/applications/sales-portal-app").body());
             assertEquals("Sales/Portals", app.path("group").asText());
-            JsonNode upd = JsonSupport.MAPPER.readTree(get(http, base + "/api/v1/updates/ops-sync-update").body());
+            JsonNode upd = JsonSupport.MAPPER.readTree(get(http, base + "/datasheets/default/api/v1/updates/ops-sync-update").body());
             assertEquals("Operations/Pipelines", upd.path("group").asText());
         }
     }
@@ -177,13 +177,13 @@ class GroupPackagingAndReportCodeBehindTest {
             Path codeDir = server.getCodeWorkspaceManager().getActiveCodeDir();
 
             // Create ungrouped form & report
-            assertEquals(201, sendJson(http, "POST", base + "/api/v1/forms", Map.of(
+            assertEquals(201, sendJson(http, "POST", base + "/datasheets/default/api/v1/forms", Map.of(
                     "id", "invoice-form",
                     "title", "Invoice Form",
                     "datasourceId", "inventory",
                     "tableName", "Inventory"
             )).statusCode());
-            assertEquals(201, sendJson(http, "POST", base + "/api/v1/reports", Map.of(
+            assertEquals(201, sendJson(http, "POST", base + "/datasheets/default/api/v1/reports", Map.of(
                     "id", "ops-report",
                     "title", "Ops Report",
                     "datasourceId", "inventory",
@@ -191,7 +191,7 @@ class GroupPackagingAndReportCodeBehindTest {
             )).statusCode());
 
             // 1. Scaffold Java FORM (ungrouped) -> verify root forms/ path
-            HttpResponse<String> formScaff = sendJson(http, "POST", base + "/api/v1/code/scaffold", Map.of(
+            HttpResponse<String> formScaff = sendJson(http, "POST", base + "/datasheets/default/api/v1/code/scaffold", Map.of(
                     "kind", "FORM",
                     "language", "java",
                     "pluginName", "InvoiceFormPlugin",
@@ -225,9 +225,9 @@ class GroupPackagingAndReportCodeBehindTest {
                     """, StandardCharsets.UTF_8);
 
             // Repackage FORM: null -> Sales/Invoicing
-            JsonNode formJson = JsonSupport.MAPPER.readTree(get(http, base + "/api/v1/forms/invoice-form").body());
+            JsonNode formJson = JsonSupport.MAPPER.readTree(get(http, base + "/datasheets/default/api/v1/forms/invoice-form").body());
             ((ObjectNode) formJson).put("group", "Sales/Invoicing");
-            HttpResponse<String> move1 = sendJson(http, "PUT", base + "/api/v1/forms/invoice-form", formJson);
+            HttpResponse<String> move1 = sendJson(http, "PUT", base + "/datasheets/default/api/v1/forms/invoice-form", formJson);
             assertEquals(200, move1.statusCode(), move1.body());
             String salesRel = "java/src/main/java/org/reldb/datasheet/workspace/forms/sales/invoicing/InvoiceFormPlugin.java";
             String salesTestRel = "java/src/test/java/org/reldb/datasheet/workspace/forms/sales/invoicing/InvoiceFormPluginTest.java";
@@ -241,20 +241,20 @@ class GroupPackagingAndReportCodeBehindTest {
             assertTrue(Files.readString(consumerFile).contains("import org.reldb.datasheet.workspace.forms.sales.invoicing.InvoiceFormPlugin;"));
 
             // Verify live compilation/reload and descriptor group in /api/v1/code/workspace
-            JsonNode ws1 = JsonSupport.MAPPER.readTree(get(http, base + "/api/v1/code/workspace").body());
+            JsonNode ws1 = JsonSupport.MAPPER.readTree(get(http, base + "/datasheets/default/api/v1/code/workspace").body());
             JsonNode invoiceComp = findArrayObjByField(ws1.path("components"), "pluginName", "InvoiceFormPlugin");
             assertNotNull(invoiceComp);
             assertEquals("Sales/Invoicing", invoiceComp.path("group").asText());
             assertEquals(salesRel, invoiceComp.path("relativePath").asText());
-            HttpResponse<String> invokeAfterMove1 = sendJson(http, "POST", base + "/api/v1/forms/invoice-form/events", Map.of(
+            HttpResponse<String> invokeAfterMove1 = sendJson(http, "POST", base + "/datasheets/default/api/v1/forms/invoice-form/events", Map.of(
                     "eventType", "DESCRIBE"
             ));
             assertEquals(200, invokeAfterMove1.statusCode(), invokeAfterMove1.body());
 
             // Repackage FORM: Sales/Invoicing -> Operations/Core (old intermediate dirs pruned)
-            JsonNode formJson2 = JsonSupport.MAPPER.readTree(get(http, base + "/api/v1/forms/invoice-form").body());
+            JsonNode formJson2 = JsonSupport.MAPPER.readTree(get(http, base + "/datasheets/default/api/v1/forms/invoice-form").body());
             ((ObjectNode) formJson2).put("group", "Operations/Core");
-            HttpResponse<String> move2 = sendJson(http, "PUT", base + "/api/v1/forms/invoice-form", formJson2);
+            HttpResponse<String> move2 = sendJson(http, "PUT", base + "/datasheets/default/api/v1/forms/invoice-form", formJson2);
             assertEquals(200, move2.statusCode(), move2.body());
             String opsRel = "java/src/main/java/org/reldb/datasheet/workspace/forms/operations/core/InvoiceFormPlugin.java";
             assertEquals(opsRel, JsonSupport.MAPPER.readTree(move2.body()).path("form").path("codeBehind").path("sourcePath").asText());
@@ -265,9 +265,9 @@ class GroupPackagingAndReportCodeBehindTest {
             assertTrue(Files.readString(consumerFile).contains("import org.reldb.datasheet.workspace.forms.operations.core.InvoiceFormPlugin;"));
 
             // Repackage FORM: Operations/Core -> null (back to root forms/, empty ops dir pruned, root forms/ preserved)
-            JsonNode formJson3 = JsonSupport.MAPPER.readTree(get(http, base + "/api/v1/forms/invoice-form").body());
+            JsonNode formJson3 = JsonSupport.MAPPER.readTree(get(http, base + "/datasheets/default/api/v1/forms/invoice-form").body());
             ((ObjectNode) formJson3).putNull("group");
-            HttpResponse<String> move3 = sendJson(http, "PUT", base + "/api/v1/forms/invoice-form", formJson3);
+            HttpResponse<String> move3 = sendJson(http, "PUT", base + "/datasheets/default/api/v1/forms/invoice-form", formJson3);
             assertEquals(200, move3.statusCode(), move3.body());
             assertEquals(formRootRel, JsonSupport.MAPPER.readTree(move3.body()).path("form").path("codeBehind").path("sourcePath").asText());
             assertTrue(Files.isRegularFile(codeDir.resolve(formRootRel)));
@@ -276,7 +276,7 @@ class GroupPackagingAndReportCodeBehindTest {
             assertTrue(Files.readString(consumerFile).contains("import org.reldb.datasheet.workspace.forms.InvoiceFormPlugin;"));
 
             // Shared-plugin safety guard: second form binds InvoiceFormPlugin in a different group -> must NOT move shared file
-            assertEquals(201, sendJson(http, "POST", base + "/api/v1/forms", Map.of(
+            assertEquals(201, sendJson(http, "POST", base + "/datasheets/default/api/v1/forms", Map.of(
                     "id", "invoice-form-shared",
                     "title", "Invoice Form Shared",
                     "datasourceId", "inventory",
@@ -288,22 +288,22 @@ class GroupPackagingAndReportCodeBehindTest {
                             "sourcePath", formRootRel
                     )
             )).statusCode());
-            JsonNode formTryMove = JsonSupport.MAPPER.readTree(get(http, base + "/api/v1/forms/invoice-form").body());
+            JsonNode formTryMove = JsonSupport.MAPPER.readTree(get(http, base + "/datasheets/default/api/v1/forms/invoice-form").body());
             ((ObjectNode) formTryMove).put("group", "SharedGuard");
-            HttpResponse<String> guardedResp = sendJson(http, "PUT", base + "/api/v1/forms/invoice-form", formTryMove);
+            HttpResponse<String> guardedResp = sendJson(http, "PUT", base + "/datasheets/default/api/v1/forms/invoice-form", formTryMove);
             assertEquals(200, guardedResp.statusCode(), guardedResp.body());
             assertTrue(Files.isRegularFile(codeDir.resolve(formRootRel)), "Shared plugin must remain at original path");
             assertEquals(formRootRel, JsonSupport.MAPPER.readTree(guardedResp.body()).path("form").path("codeBehind").path("sourcePath").asText());
 
             // 2. Python REPORT scaffold & repackage (verifies test import rewrite)
-            assertEquals(201, sendJson(http, "POST", base + "/api/v1/reports", Map.of(
+            assertEquals(201, sendJson(http, "POST", base + "/datasheets/default/api/v1/reports", Map.of(
                     "id", "py-rpt",
                     "title", "Python Report",
                     "group", "Sales/Invoicing",
                     "datasourceId", "inventory",
                     "tableName", "Inventory"
             )).statusCode());
-            HttpResponse<String> pyScaff = sendJson(http, "POST", base + "/api/v1/code/scaffold", Map.of(
+            HttpResponse<String> pyScaff = sendJson(http, "POST", base + "/datasheets/default/api/v1/code/scaffold", Map.of(
                     "kind", "REPORT",
                     "language", "python",
                     "pluginName", "PySalesReport",
@@ -317,7 +317,7 @@ class GroupPackagingAndReportCodeBehindTest {
             assertTrue(Files.isRegularFile(codeDir.resolve(pyOldRel)));
             assertTrue(Files.readString(pyTest).contains("from reports.sales.invoicing.py_sales_report import PySalesReport"));
 
-            HttpResponse<String> pyMove = sendJson(http, "PUT", base + "/api/v1/reports/py-rpt", Map.of("group", "Finance/Audit"));
+            HttpResponse<String> pyMove = sendJson(http, "PUT", base + "/datasheets/default/api/v1/reports/py-rpt", Map.of("group", "Finance/Audit"));
             assertEquals(200, pyMove.statusCode(), pyMove.body());
             String pyNewRel = "python/reports/finance/audit/py_sales_report.py";
             assertEquals(pyNewRel, JsonSupport.MAPPER.readTree(pyMove.body()).path("report").path("codeBehind").path("sourcePath").asText());
@@ -327,14 +327,14 @@ class GroupPackagingAndReportCodeBehindTest {
             assertTrue(Files.readString(pyTest).contains("from reports.finance.audit.py_sales_report import PySalesReport"));
 
             // 3. JS REPORT scaffold & repackage (verifies test require rewrite)
-            assertEquals(201, sendJson(http, "POST", base + "/api/v1/reports", Map.of(
+            assertEquals(201, sendJson(http, "POST", base + "/datasheets/default/api/v1/reports", Map.of(
                     "id", "js-rpt",
                     "title", "JS Report",
                     "group", "Analytics/Weekly",
                     "datasourceId", "inventory",
                     "tableName", "Inventory"
             )).statusCode());
-            HttpResponse<String> jsScaff = sendJson(http, "POST", base + "/api/v1/code/scaffold", Map.of(
+            HttpResponse<String> jsScaff = sendJson(http, "POST", base + "/datasheets/default/api/v1/code/scaffold", Map.of(
                     "kind", "REPORT",
                     "language", "js",
                     "pluginName", "JsWeeklyReport",
@@ -348,7 +348,7 @@ class GroupPackagingAndReportCodeBehindTest {
             assertTrue(Files.isRegularFile(codeDir.resolve(jsOldRel)));
             assertTrue(Files.readString(jsTest).contains("../reports/analytics/weekly/js-weekly-report.js"));
 
-            HttpResponse<String> jsMove = sendJson(http, "PUT", base + "/api/v1/reports/js-rpt", Map.of("group", "Exec/Board"));
+            HttpResponse<String> jsMove = sendJson(http, "PUT", base + "/datasheets/default/api/v1/reports/js-rpt", Map.of("group", "Exec/Board"));
             assertEquals(200, jsMove.statusCode(), jsMove.body());
             String jsNewRel = "js/reports/exec/board/js-weekly-report.js";
             assertEquals(jsNewRel, JsonSupport.MAPPER.readTree(jsMove.body()).path("report").path("codeBehind").path("sourcePath").asText());
@@ -358,7 +358,7 @@ class GroupPackagingAndReportCodeBehindTest {
             assertTrue(Files.readString(jsTest).contains("../reports/exec/board/js-weekly-report.js"));
 
             // Also verify /api/v1/reports/code-behind/plugins lists both live report plugins with group
-            JsonNode plugins = JsonSupport.MAPPER.readTree(get(http, base + "/api/v1/reports/code-behind/plugins").body()).path("plugins");
+            JsonNode plugins = JsonSupport.MAPPER.readTree(get(http, base + "/datasheets/default/api/v1/reports/code-behind/plugins").body()).path("plugins");
             assertNotNull(findArrayObjByField(plugins, "pluginName", "PySalesReport"));
             assertEquals("Finance/Audit", findArrayObjByField(plugins, "pluginName", "PySalesReport").path("group").asText());
             assertEquals("Exec/Board", findArrayObjByField(plugins, "pluginName", "JsWeeklyReport").path("group").asText());
@@ -377,7 +377,7 @@ class GroupPackagingAndReportCodeBehindTest {
             Path codeDir = server.getCodeWorkspaceManager().getActiveCodeDir();
 
             // Create report grouped under Finance/Quarterly
-            assertEquals(201, sendJson(http, "POST", base + "/api/v1/reports", Map.of(
+            assertEquals(201, sendJson(http, "POST", base + "/datasheets/default/api/v1/reports", Map.of(
                     "id", "quarterly-inv",
                     "title", "Original Title",
                     "subtitle", "Original Subtitle",
@@ -394,7 +394,7 @@ class GroupPackagingAndReportCodeBehindTest {
             )).statusCode());
 
             // Scaffold via /api/v1/reports/:id/code-behind/scaffold
-            HttpResponse<String> scaffResp = sendJson(http, "POST", base + "/api/v1/reports/quarterly-inv/code-behind/scaffold", Map.of(
+            HttpResponse<String> scaffResp = sendJson(http, "POST", base + "/datasheets/default/api/v1/reports/quarterly-inv/code-behind/scaffold", Map.of(
                     "language", "java",
                     "pluginName", "QuarterlyInvPlugin"
             ));
@@ -458,7 +458,7 @@ class GroupPackagingAndReportCodeBehindTest {
                     }
                     """;
             Files.writeString(codeDir.resolve(relPath), pluginSource, StandardCharsets.UTF_8);
-            HttpResponse<String> buildResp = sendJson(http, "POST", base + "/api/v1/code/build", Map.of("language", "java"));
+            HttpResponse<String> buildResp = sendJson(http, "POST", base + "/datasheets/default/api/v1/code/build", Map.of("language", "java"));
             assertEquals(200, buildResp.statusCode(), buildResp.body());
             JsonNode buildJson = JsonSupport.MAPPER.readTree(buildResp.body());
             JsonNode javaProj = findArrayObjByField(buildJson.path("projects"), "language", "java");
@@ -471,26 +471,26 @@ class GroupPackagingAndReportCodeBehindTest {
             cb.put("pluginName", "QuarterlyInvPlugin");
             cb.put("runtime", "jvm-inprocess");
             cb.put("sourcePath", relPath);
-            assertEquals(200, sendJson(http, "PUT", base + "/api/v1/reports/quarterly-inv", Map.of("codeBehind", cb)).statusCode());
+            assertEquals(200, sendJson(http, "PUT", base + "/datasheets/default/api/v1/reports/quarterly-inv", Map.of("codeBehind", cb)).statusCode());
 
             // List & describe & direct event dispatch
-            JsonNode plugins = JsonSupport.MAPPER.readTree(get(http, base + "/api/v1/reports/code-behind/plugins").body()).path("plugins");
+            JsonNode plugins = JsonSupport.MAPPER.readTree(get(http, base + "/datasheets/default/api/v1/reports/code-behind/plugins").body()).path("plugins");
             JsonNode entry = findArrayObjByField(plugins, "pluginName", "QuarterlyInvPlugin");
             assertNotNull(entry);
             assertEquals("Finance/Quarterly", entry.path("group").asText());
 
-            HttpResponse<String> describeResp = sendJson(http, "POST", base + "/api/v1/reports/quarterly-inv/code-behind/describe", Map.of());
+            HttpResponse<String> describeResp = sendJson(http, "POST", base + "/datasheets/default/api/v1/reports/quarterly-inv/code-behind/describe", Map.of());
             assertEquals(200, describeResp.statusCode(), describeResp.body());
             assertEquals("Quarterly hook plugin", JsonSupport.MAPPER.readTree(describeResp.body()).path("description").asText());
 
-            HttpResponse<String> eventResp = sendJson(http, "POST", base + "/api/v1/reports/quarterly-inv/events", Map.of(
+            HttpResponse<String> eventResp = sendJson(http, "POST", base + "/datasheets/default/api/v1/reports/quarterly-inv/events", Map.of(
                     "eventType", "BEFORE_EXECUTE"
             ));
             assertEquals(200, eventResp.statusCode(), eventResp.body());
             assertEquals("Hooked Title", JsonSupport.MAPPER.readTree(eventResp.body()).path("titleOverride").asText());
 
             // Preview executes BEFORE_EXECUTE, TRANSFORM_ROWS, and AFTER_EVALUATE
-            HttpResponse<String> previewResp = sendJson(http, "POST", base + "/api/v1/reports/quarterly-inv/preview", Map.of());
+            HttpResponse<String> previewResp = sendJson(http, "POST", base + "/datasheets/default/api/v1/reports/quarterly-inv/preview", Map.of());
             assertEquals(200, previewResp.statusCode(), previewResp.body());
             JsonNode ev = JsonSupport.MAPPER.readTree(previewResp.body());
             assertEquals("Hooked Title", ev.path("report").path("title").asText());
@@ -503,7 +503,7 @@ class GroupPackagingAndReportCodeBehindTest {
             assertEquals("Hooked Totals", ev.path("summaryBar").path("label").asText());
 
             // Cancel flag aborts execution
-            HttpResponse<String> cancelResp = sendJson(http, "POST", base + "/api/v1/reports/quarterly-inv/preview", Map.of(
+            HttpResponse<String> cancelResp = sendJson(http, "POST", base + "/datasheets/default/api/v1/reports/quarterly-inv/preview", Map.of(
                     "viewParams", Map.of("cancel", "true")
             ));
             assertTrue(cancelResp.statusCode() >= 400, "Expected cancel to fail report preview: " + cancelResp.body());

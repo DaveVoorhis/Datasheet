@@ -273,7 +273,7 @@ class FileDatasourcePlaywrightTest {
         assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(3);
 
         // Navigate to second sheet via ds:// location bar
-        page.locator("#ds-location-input").fill("ds://file-ui-cell/file:budgets-xlsx/Summary");
+        page.locator("#ds-location-input").fill("ds://file-ui-cell/datasheets/default/file:budgets-xlsx/Summary");
         page.locator("#ds-location-go-btn").click();
         assertThat(page.locator("#grid-title")).hasText("file:budgets-xlsx / Summary");
         assertThat(page.locator("#grid-body input.cell-input[data-col-name='note']").first()).hasValue("FY26 Q1");

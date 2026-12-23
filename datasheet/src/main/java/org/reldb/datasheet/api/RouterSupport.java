@@ -1,5 +1,6 @@
 package org.reldb.datasheet.api;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.vertx.core.Handler;
@@ -8,96 +9,52 @@ import io.vertx.core.http.HttpServerResponse;
 import io.vertx.ext.web.RoutingContext;
 import io.vertx.ext.web.handler.CorsHandler;
 import lombok.RequiredArgsConstructor;
-import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
-import org.reldb.datasheet.server.FrontendSessionTracker;
-import org.reldb.datasheet.app.ApplicationCatalog;
 import org.reldb.datasheet.app.ApplicationDefinition;
 import org.reldb.datasheet.app.ApplicationIconSupport;
-import org.reldb.datasheet.app.ApplicationPackageService;
 import org.reldb.datasheet.app.ApplicationSchemas;
-import org.reldb.datasheet.app.ApplicationService;
 import org.reldb.datasheet.app.ApplicationVersionSupport;
 import org.reldb.datasheet.backup.DatasheetBackupService;
-import org.reldb.datasheet.catalog.DatasourceCatalog;
-import org.reldb.datasheet.catalog.JdbcDataService;
-import org.reldb.datasheet.catalog.SchemaIntrospector;
-import org.reldb.datasheet.catalog.SqlSessionManager;
-import org.reldb.datasheet.code.CodeWorkspaceManager;
 import org.reldb.datasheet.config.CellConfig;
-import org.reldb.datasheet.debug.CodeDebugService;
-import org.reldb.datasheet.store.DatasourceRenameRecord;
-import org.reldb.datasheet.store.DatasourceRenamedException;
-import org.reldb.datasheet.store.DatasheetManager;
-import org.reldb.datasheet.derived.DerivedDataService;
-import org.reldb.datasheet.derived.DerivedDatasourceCatalog;
 import org.reldb.datasheet.derived.DerivedDatasourceConfig;
 import org.reldb.datasheet.derived.MissingViewParametersException;
-import org.reldb.datasheet.endpoint.EndpointDispatcher;
-import org.reldb.datasheet.endpoint.EndpointRegistry;
-import org.reldb.datasheet.endpoint.GitEndpointManifestLoader;
-import org.reldb.datasheet.erd.ErdExportService;
-import org.reldb.datasheet.erd.ErdService;
-import org.reldb.datasheet.execution.GitArtifactService;
 import org.reldb.datasheet.execution.GuardedMutationService;
-import org.reldb.datasheet.execution.HookRegistry;
-import org.reldb.datasheet.execution.LogicExecutor;
 import org.reldb.datasheet.execution.RowPrecondition;
 import org.reldb.datasheet.execution.WorkerPoolRegistry;
-import org.reldb.datasheet.file.FileDataService;
-import org.reldb.datasheet.file.FileDatasourceCatalog;
 import org.reldb.datasheet.file.FileDatasourceConfig;
-import org.reldb.datasheet.form.FormCatalog;
-import org.reldb.datasheet.form.FormCodeBehindService;
 import org.reldb.datasheet.form.FormDefinition;
 import org.reldb.datasheet.form.FormSchemas;
-import org.reldb.datasheet.form.FormService;
-import org.reldb.datasheet.form.FormViewWriteService;
-import org.reldb.datasheet.form.SubformQueryService;
-import org.reldb.datasheet.git.GitRepositoryManager;
 import org.reldb.datasheet.iam.IamAction;
 import org.reldb.datasheet.iam.IamContext;
 import org.reldb.datasheet.iam.IamPrincipal;
 import org.reldb.datasheet.iam.IamResourceType;
 import org.reldb.datasheet.iam.IamService;
 import org.reldb.datasheet.iam.UnauthorizedException;
-import org.reldb.datasheet.lookup.LookupRegistry;
-import org.reldb.datasheet.lookup.LookupService;
 import org.reldb.datasheet.mcp.McpHttpTransport;
 import org.reldb.datasheet.mcp.McpServerService;
-import org.reldb.datasheet.migration.LiquibaseMigrationService;
-import org.reldb.datasheet.migrator.DatabaseMigratorService;
-import org.reldb.datasheet.peer.CellRegistry;
-import org.reldb.datasheet.peer.PeerCellClient;
-import org.reldb.datasheet.programmatic.ProgrammaticDataService;
-import org.reldb.datasheet.programmatic.ProgrammaticDatasourceCatalog;
 import org.reldb.datasheet.programmatic.ProgrammaticDatasourceConfig;
-import org.reldb.datasheet.provider.DataProviderRegistry;
 import org.reldb.datasheet.provider.GridDataProvider;
-import org.reldb.datasheet.report.ReportCatalog;
-import org.reldb.datasheet.report.ReportCodeBehindService;
 import org.reldb.datasheet.report.ReportDefinition;
-import org.reldb.datasheet.report.ReportExportService;
 import org.reldb.datasheet.report.ReportSchemas;
-import org.reldb.datasheet.report.ReportService;
-import org.reldb.datasheet.resource.ExposedResourceService;
-import org.reldb.datasheet.resource.ExternalDsCatalog;
-import org.reldb.datasheet.resource.ExternalDsDataService;
 import org.reldb.datasheet.resource.RemoteRejectionException;
-import org.reldb.datasheet.rest.RestDataService;
-import org.reldb.datasheet.rest.RestDatasourceCatalog;
-import org.reldb.datasheet.stream.GridEventBus;
-import org.reldb.datasheet.stream.RowEditingRegistry;
-import org.reldb.datasheet.system.SystemSchemas;
-import org.reldb.datasheet.tx.TransactionCoordinator;
-import org.reldb.datasheet.type.DatasheetTypeService;
-import org.reldb.datasheet.update.MissingUpdateParametersException;
-import org.reldb.datasheet.update.UpdateCatalog;
-import org.reldb.datasheet.update.UpdateService;
 import org.reldb.datasheet.sdk.CellResponse;
 import org.reldb.datasheet.sdk.CellUri;
 import org.reldb.datasheet.sdk.QueryResult;
 import org.reldb.datasheet.sdk.TableMetadata;
+import org.reldb.datasheet.server.FrontendSessionTracker;
+import org.reldb.datasheet.store.DatasheetContext;
+import org.reldb.datasheet.store.DatasheetManager;
+import org.reldb.datasheet.store.DatasheetNotFoundException;
+import org.reldb.datasheet.store.DatasheetRuntime;
+import org.reldb.datasheet.store.DatasourceRenameRecord;
+import org.reldb.datasheet.store.DatasourceRenamedException;
+import org.reldb.datasheet.stream.GridEventBus;
+import org.reldb.datasheet.stream.RowEditingRegistry;
+import org.reldb.datasheet.system.SystemSchemas;
+import org.reldb.datasheet.tx.TransactionCoordinator;
+import org.reldb.datasheet.update.MissingUpdateParametersException;
+import org.reldb.datasheet.util.UrlPathSupport;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URLDecoder;
@@ -105,129 +62,66 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import com.fasterxml.jackson.core.JsonProcessingException;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Shared service registry, security middleware, exception mapping, and grid CRUD helpers
- * used across all decomposed {@link org.reldb.datasheet.api.routes.RouteModule} classes.
+ * Shared Cell-level service registry, security middleware, exception mapping,
+ * {@link DatasheetRuntime} route scoping, and grid CRUD helpers used across all
+ * {@link org.reldb.datasheet.api.routes.RouteModule} classes.
  */
 @Slf4j
 @RequiredArgsConstructor
 public class RouterSupport implements AutoCloseable {
 
+    public static final String DS_PREFIX = "/datasheets/:dsId";
     public static final String CTX_PRINCIPAL = "iamPrincipal";
     public static final String CTX_TOKEN = "iamToken";
 
-    public final CellConfig config;
-    public final DatasourceCatalog catalog;
-    public final RestDatasourceCatalog restCatalog;
-    public final ExternalDsCatalog externalDsCatalog;
-    public final DerivedDatasourceCatalog derivedCatalog;
-    public final SchemaIntrospector introspector;
-    public final JdbcDataService dataService;
-    public final RestDataService restDataService;
-    public final ExternalDsDataService externalDsDataService;
-    public final DerivedDataService derivedDataService;
-    public final ExposedResourceService exposedResourceService;
-    public final DataProviderRegistry providerRegistry;
-    public final GitRepositoryManager gitManager;
-    public final HookRegistry hookRegistry;
-    public final LogicExecutor logicExecutor;
-    public final GuardedMutationService mutationService;
-    public final EndpointRegistry endpointRegistry;
-    public final EndpointDispatcher endpointDispatcher;
-    public final GitEndpointManifestLoader manifestLoader;
-    public final CellRegistry cellRegistry;
-    public final PeerCellClient peerClient;
-    public final TransactionCoordinator txCoordinator;
-    public final DatasheetManager datasheetManager;
-    public final McpServerService mcpService;
-    public final GridEventBus eventBus;
-    public final IamService iamService;
-    public final GitArtifactService artifactService;
-    public final WorkerPoolRegistry workerPool;
-    @Setter
-    public volatile LiquibaseMigrationService migrationService;
-    @Setter
-    public volatile LookupRegistry lookupRegistry;
-    @Setter
-    public volatile LookupService lookupService;
-    @Setter
-    public volatile ProgrammaticDatasourceCatalog programmaticCatalog;
-    @Setter
-    public volatile ProgrammaticDataService programmaticDataService;
-    @Setter
-    public volatile FileDatasourceCatalog fileCatalog;
-    @Setter
-    public volatile FileDataService fileDataService;
-    @Setter
-    public volatile FormCatalog formCatalog;
-    @Setter
-    public volatile FormService formService;
-    @Setter
-    public volatile ApplicationCatalog applicationCatalog;
-    @Setter
-    public volatile ApplicationService applicationService;
-    @Setter
-    public volatile ApplicationPackageService applicationPackageService;
-    @Setter
-    public volatile DatasheetBackupService datasheetBackupService;
-    @Setter
-    public volatile ReportCatalog reportCatalog;
-    @Setter
-    public volatile ReportService reportService;
-    @Setter
-    public volatile ReportExportService reportExportService;
-    public volatile ReportCodeBehindService reportCodeBehindService;
-    @Setter
-    public volatile ErdService erdService;
-    @Setter
-    public volatile ErdExportService erdExportService;
-    @Setter
-    public volatile DatabaseMigratorService databaseMigratorService;
+    @FunctionalInterface
+    public interface RouteHandler {
+        void handle(RoutingContext ctx, DatasheetRuntime rt) throws Exception;
+    }
+
     public record StaticAssetEtagEntry(long mtimeMillis, String etag) {
     }
 
-    public volatile byte[] cachedPlotlyJs;
-    public volatile String cachedPlotlyEtag;
-    @Setter
-    public volatile FormCodeBehindService formCodeBehindService;
-    @Setter
-    public volatile FormViewWriteService formViewWriteService;
-    @Setter
-    public volatile SubformQueryService subformQueryService;
-    @Setter
-    public volatile DatasheetTypeService typeService;
-    @Setter
-    public volatile SqlSessionManager sqlSessionManager;
-    @Setter
-    public volatile FrontendSessionTracker frontendTracker;
-    @Setter
-    public volatile CodeWorkspaceManager codeWorkspaceManager;
-    @Setter
-    public volatile CodeDebugService codeDebugService;
-    @Setter
-    public volatile UpdateCatalog updateCatalog;
-    @Setter
-    public volatile UpdateService updateService;
-    @Setter
-    public volatile RowEditingRegistry rowEditingRegistry;
+    public final CellConfig config;
+    public final DatasheetManager datasheetManager;
+    public final DatasheetBackupService datasheetBackupService;
+    public final McpServerService mcpService;
+    public final GridEventBus eventBus;
+    public final RowEditingRegistry rowEditingRegistry;
+    public final IamService iamService;
+    public final WorkerPoolRegistry workerPool;
+    public final TransactionCoordinator txCoordinator;
+    public final FrontendSessionTracker frontendTracker;
 
     public volatile McpHttpTransport mcpHttp;
     public volatile String cachedAppPlayerHtml;
-    public final Set<String> staticAssetExistsCache = java.util.concurrent.ConcurrentHashMap.newKeySet();
-    public final Set<String> staticAssetMissingCache = java.util.concurrent.ConcurrentHashMap.newKeySet();
-    public final java.util.concurrent.ConcurrentHashMap<String, StaticAssetEtagEntry> staticAssetEtagCache =
-            new java.util.concurrent.ConcurrentHashMap<>();
+    public volatile String cachedIndexHtml;
+    public volatile byte[] cachedPlotlyJs;
+    public volatile String cachedPlotlyEtag;
+    public final Set<String> staticAssetExistsCache = ConcurrentHashMap.newKeySet();
+    public final Set<String> staticAssetMissingCache = ConcurrentHashMap.newKeySet();
+    public final ConcurrentHashMap<String, StaticAssetEtagEntry> staticAssetEtagCache = new ConcurrentHashMap<>();
 
     private static final Set<String> RESERVED_VIEW_QUERY_PARAMS = Set.of(
             "limit", "offset", "cursor", "sortBy", "sortDir", "filter", "filterColumn", "includeTotal", "format", "token");
 
     public static String pathParam(RoutingContext ctx, String name) {
         return ctx.pathParam(name);
+    }
+
+    public static String resolveDsIdParam(RoutingContext ctx) {
+        String raw = ctx.pathParam("dsId");
+        if (raw == null || raw.isBlank()) {
+            throw new IllegalArgumentException("Missing datasheet id in path");
+        }
+        return URLDecoder.decode(raw, StandardCharsets.UTF_8);
     }
 
     public static List<Object> safeParamsList(Map<String, Object> body) {
@@ -289,8 +183,7 @@ public class RouterSupport implements AutoCloseable {
         if (cached != null) {
             return cached;
         }
-        String resourcePath = "webroot/app.html";
-        try (InputStream in = RouterSupport.class.getClassLoader().getResourceAsStream(resourcePath)) {
+        try (InputStream in = RouterSupport.class.getClassLoader().getResourceAsStream("webroot/app.html")) {
             if (in == null) {
                 return null;
             }
@@ -300,11 +193,26 @@ public class RouterSupport implements AutoCloseable {
         }
     }
 
+    public String loadIndexHtml() throws IOException {
+        String cached = cachedIndexHtml;
+        if (cached != null) {
+            return cached;
+        }
+        try (InputStream in = RouterSupport.class.getClassLoader().getResourceAsStream("webroot/index.html")) {
+            if (in == null) {
+                return null;
+            }
+            String html = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            cachedIndexHtml = html;
+            return html;
+        }
+    }
+
     public static boolean isControlPlaneDatasource(String datasourceId) {
         if (datasourceId == null || datasourceId.isBlank()) {
             return false;
         }
-        String lower = datasourceId.trim().toLowerCase(java.util.Locale.ROOT);
+        String lower = datasourceId.trim().toLowerCase(Locale.ROOT);
         return SystemSchemas.SYSTEM_DATASOURCE_ID.equalsIgnoreCase(lower)
                 || FormSchemas.FORMS_DATASOURCE_ID.equalsIgnoreCase(lower)
                 || lower.startsWith(FormSchemas.FORM_PREFIX)
@@ -348,7 +256,6 @@ public class RouterSupport implements AutoCloseable {
             }
         }
     }
-
 
     public void authenticateRequest(RoutingContext ctx) {
         if (iamService == null) {
@@ -442,60 +349,73 @@ public class RouterSupport implements AutoCloseable {
             }
             try {
                 delegate.handle(ctx);
-            } catch (UnauthorizedException ue) {
-                if (!ctx.response().ended()) {
-                    ctx.response().putHeader("WWW-Authenticate", "Bearer");
-                    JsonSupport.sendError(ctx, 401, ue.getMessage());
-                }
-            } catch (SecurityException se) {
-                if (!ctx.response().ended()) {
-                    JsonSupport.sendError(ctx, 403, se.getMessage());
-                }
-            } catch (PreconditionFailedException pfe) {
-                if (!ctx.response().ended()) {
-                    HttpEtagSupport.sendPreconditionFailed(
-                            ctx, pfe.getStatusCode(), pfe.getCurrentEtag(), pfe.getMessage(), pfe.getDetails());
-                }
-            } catch (DatasourceRenamedException dre) {
-                if (!ctx.response().ended()) {
-                    sendDatasourceRenamedAdvice(ctx, dre.getRenameRecord());
-                }
-            } catch (RemoteRejectionException rre) {
-                if (!ctx.response().ended()) {
-                    Map<String, Object> err = new LinkedHashMap<>();
-                    err.put("status", "REJECTED");
-                    if (rre.getRejectedColumn() != null) err.put("column", rre.getRejectedColumn());
-                    err.put("reason", rre.getMessage());
-                    JsonSupport.sendJson(ctx, 422, err);
-                }
-            } catch (MissingViewParametersException mvpe) {
-                if (!ctx.response().ended()) {
-                    sendMissingViewParametersError(ctx, mvpe);
-                }
-            } catch (MissingUpdateParametersException mupe) {
-                if (!ctx.response().ended()) {
-                    sendMissingUpdateParametersError(ctx, mupe);
-                }
-            } catch (IllegalArgumentException | UnsupportedOperationException badReq) {
-                if (!ctx.response().ended()) {
-                    JsonSupport.sendError(ctx, 400, badReq.getMessage());
-                }
             } catch (Throwable t) {
-                JsonProcessingException jpe = findJsonProcessingCause(t);
-                if (jpe != null) {
-                    if (!ctx.response().ended()) {
-                        JsonSupport.sendError(ctx, 400, "Invalid JSON payload: " + jpe.getOriginalMessage());
-                    }
-                    return;
-                }
-                log.error("Unhandled error on {} {}", ctx.request().method(), ctx.request().path(), t);
-                if (!ctx.response().ended()) {
-                    JsonSupport.sendError(ctx, 500, "Internal server error");
-                }
+                handleRouteFailure(ctx, t);
             } finally {
+                DatasheetContext.clear();
                 IamContext.clear();
             }
         };
+    }
+
+    public Handler<RoutingContext> blockingDs(RouteHandler delegate) {
+        return ctx -> {
+            IamPrincipal principal = ctx.get(CTX_PRINCIPAL);
+            String token = ctx.get(CTX_TOKEN);
+            if (principal != null) {
+                IamContext.set(principal, token);
+            }
+            try {
+                String dsId = resolveDsIdParam(ctx);
+                DatasheetRuntime rt = datasheetManager.getOrLoadRuntime(dsId);
+                DatasheetContext.set(rt);
+                delegate.handle(ctx, rt);
+            } catch (Throwable t) {
+                handleRouteFailure(ctx, t);
+            } finally {
+                DatasheetContext.clear();
+                IamContext.clear();
+            }
+        };
+    }
+
+    private void handleRouteFailure(RoutingContext ctx, Throwable t) {
+        if (ctx.response().ended()) {
+            return;
+        }
+        if (t instanceof UnauthorizedException ue) {
+            ctx.response().putHeader("WWW-Authenticate", "Bearer");
+            JsonSupport.sendError(ctx, 401, ue.getMessage());
+        } else if (t instanceof SecurityException se) {
+            JsonSupport.sendError(ctx, 403, se.getMessage());
+        } else if (t instanceof DatasheetNotFoundException dnfe) {
+            JsonSupport.sendError(ctx, 404, dnfe.getMessage());
+        } else if (t instanceof PreconditionFailedException pfe) {
+            HttpEtagSupport.sendPreconditionFailed(
+                    ctx, pfe.getStatusCode(), pfe.getCurrentEtag(), pfe.getMessage(), pfe.getDetails());
+        } else if (t instanceof DatasourceRenamedException dre) {
+            sendDatasourceRenamedAdvice(ctx, dre.getRenameRecord());
+        } else if (t instanceof RemoteRejectionException rre) {
+            Map<String, Object> err = new LinkedHashMap<>();
+            err.put("status", "REJECTED");
+            if (rre.getRejectedColumn() != null) err.put("column", rre.getRejectedColumn());
+            err.put("reason", rre.getMessage());
+            JsonSupport.sendJson(ctx, 422, err);
+        } else if (t instanceof MissingViewParametersException mvpe) {
+            sendMissingViewParametersError(ctx, mvpe);
+        } else if (t instanceof MissingUpdateParametersException mupe) {
+            sendMissingUpdateParametersError(ctx, mupe);
+        } else if (t instanceof IllegalArgumentException || t instanceof UnsupportedOperationException) {
+            JsonSupport.sendError(ctx, 400, t.getMessage());
+        } else {
+            JsonProcessingException jpe = findJsonProcessingCause(t);
+            if (jpe != null) {
+                JsonSupport.sendError(ctx, 400, "Invalid JSON payload: " + jpe.getOriginalMessage());
+                return;
+            }
+            log.error("Unhandled error on {} {}", ctx.request().method(), ctx.request().path(), t);
+            JsonSupport.sendError(ctx, 500, "Internal server error");
+        }
     }
 
     private static JsonProcessingException findJsonProcessingCause(Throwable t) {
@@ -552,129 +472,123 @@ public class RouterSupport implements AutoCloseable {
         return sys;
     }
 
-    public List<Map<String, Object>> buildSystemDatasourcesSummary() {
+    public List<Map<String, Object>> buildSystemDatasourcesSummary(DatasheetRuntime rt) {
         List<Map<String, Object>> list = new ArrayList<>();
         list.add(buildSystemDatasourceSummary());
 
-        if (formCatalog != null) {
-            Map<String, Object> formsSys = new LinkedHashMap<>();
-            formsSys.put("id", FormSchemas.FORMS_DATASOURCE_ID);
-            formsSys.put("kind", "FORM");
-            formsSys.put("badge", "FORM");
-            formsSys.put("system", true);
-            formsSys.put("description", "Form definitions virtual datasource");
-            formsSys.put("tables", FormSchemas.catalogTables().stream()
-                    .map(t -> systemTableEntry(t, false))
-                    .toList());
-            List<Map<String, Object>> formChildren = new ArrayList<>();
-            List<Map<String, Object>> perFormTables = FormSchemas.perFormTables().stream()
-                    .map(t -> systemTableEntry(t, false))
-                    .toList();
-            for (FormDefinition form : formCatalog.listForms()) {
-                if (!canReadResource(IamResourceType.FORM, form.id())) {
-                    continue;
-                }
-                Map<String, Object> child = new LinkedHashMap<>();
-                child.put("id", form.fullDatasourceId());
-                child.put("shortId", form.id());
-                child.put("name", form.title());
-                child.put("kind", "FORM");
-                child.put("badge", "FORM");
-                child.put("system", true);
-                child.put("description", "Form '" + form.title() + "' (" + form.rowCount() + "x" + form.columnCount() + ")");
-                child.put("tables", perFormTables);
-                formChildren.add(child);
+        Map<String, Object> formsSys = new LinkedHashMap<>();
+        formsSys.put("id", FormSchemas.FORMS_DATASOURCE_ID);
+        formsSys.put("kind", "FORM");
+        formsSys.put("badge", "FORM");
+        formsSys.put("system", true);
+        formsSys.put("description", "Form definitions virtual datasource");
+        formsSys.put("tables", FormSchemas.catalogTables().stream()
+                .map(t -> systemTableEntry(t, false))
+                .toList());
+        List<Map<String, Object>> formChildren = new ArrayList<>();
+        List<Map<String, Object>> perFormTables = FormSchemas.perFormTables().stream()
+                .map(t -> systemTableEntry(t, false))
+                .toList();
+        for (FormDefinition form : rt.getFormCatalog().listForms()) {
+            if (!canReadResource(IamResourceType.FORM, form.id())) {
+                continue;
             }
-            formsSys.put("children", formChildren);
-            list.add(formsSys);
+            Map<String, Object> child = new LinkedHashMap<>();
+            child.put("id", form.fullDatasourceId());
+            child.put("shortId", form.id());
+            child.put("name", form.title());
+            child.put("kind", "FORM");
+            child.put("badge", "FORM");
+            child.put("system", true);
+            child.put("description", "Form '" + form.title() + "' (" + form.rowCount() + "x" + form.columnCount() + ")");
+            child.put("tables", perFormTables);
+            formChildren.add(child);
         }
+        formsSys.put("children", formChildren);
+        list.add(formsSys);
 
-        if (applicationCatalog != null) {
-            Map<String, Object> appsSys = new LinkedHashMap<>();
-            appsSys.put("id", ApplicationSchemas.APPLICATIONS_DATASOURCE_ID);
-            appsSys.put("kind", "APPLICATION");
-            appsSys.put("badge", "APP");
-            appsSys.put("system", true);
-            appsSys.put("description", "Application definitions virtual datasource");
-            appsSys.put("tables", ApplicationSchemas.catalogTables().stream()
-                    .map(t -> systemTableEntry(t, ApplicationSchemas.TABLE_APPLICATION_RELEASES.equalsIgnoreCase(t)))
-                    .toList());
-            List<Map<String, Object>> appChildren = new ArrayList<>();
-            List<Map<String, Object>> perAppTables = ApplicationSchemas.perAppTables().stream()
-                    .map(t -> systemTableEntry(t, ApplicationSchemas.TABLE_RELEASES.equalsIgnoreCase(t)))
-                    .toList();
-            for (ApplicationDefinition app : applicationCatalog.listApplications()) {
-                if (!canReadResource(IamResourceType.APPLICATION, app.id())) {
-                    continue;
-                }
-                Map<String, Object> child = new LinkedHashMap<>();
-                child.put("id", app.fullDatasourceId());
-                child.put("shortId", app.id());
-                child.put("name", app.name());
-                child.put("kind", "APPLICATION");
-                child.put("badge", "APP");
-                child.put("system", true);
-                child.put("description", "Application '" + app.name() + "' (home: " + app.homeFormId() + ")");
-                child.put("tables", perAppTables);
-                appChildren.add(child);
+        Map<String, Object> appsSys = new LinkedHashMap<>();
+        appsSys.put("id", ApplicationSchemas.APPLICATIONS_DATASOURCE_ID);
+        appsSys.put("kind", "APPLICATION");
+        appsSys.put("badge", "APP");
+        appsSys.put("system", true);
+        appsSys.put("description", "Application definitions virtual datasource");
+        appsSys.put("tables", ApplicationSchemas.catalogTables().stream()
+                .map(t -> systemTableEntry(t, ApplicationSchemas.TABLE_APPLICATION_RELEASES.equalsIgnoreCase(t)))
+                .toList());
+        List<Map<String, Object>> appChildren = new ArrayList<>();
+        List<Map<String, Object>> perAppTables = ApplicationSchemas.perAppTables().stream()
+                .map(t -> systemTableEntry(t, ApplicationSchemas.TABLE_RELEASES.equalsIgnoreCase(t)))
+                .toList();
+        for (ApplicationDefinition app : rt.getApplicationCatalog().listApplications()) {
+            if (!canReadResource(IamResourceType.APPLICATION, app.id())) {
+                continue;
             }
-            appsSys.put("children", appChildren);
-            list.add(appsSys);
+            Map<String, Object> child = new LinkedHashMap<>();
+            child.put("id", app.fullDatasourceId());
+            child.put("shortId", app.id());
+            child.put("name", app.name());
+            child.put("kind", "APPLICATION");
+            child.put("badge", "APP");
+            child.put("system", true);
+            child.put("description", "Application '" + app.name() + "' (home: " + app.homeFormId() + ")");
+            child.put("tables", perAppTables);
+            appChildren.add(child);
         }
+        appsSys.put("children", appChildren);
+        list.add(appsSys);
 
-        if (reportCatalog != null) {
-            Map<String, Object> reportsSys = new LinkedHashMap<>();
-            reportsSys.put("id", ReportSchemas.REPORTS_DATASOURCE_ID);
-            reportsSys.put("kind", "REPORT");
-            reportsSys.put("badge", "RPT");
-            reportsSys.put("system", true);
-            reportsSys.put("uri", CellUri.forReports(config.cellId()).toString());
-            reportsSys.put("description", "Summary report definitions virtual datasource");
-            reportsSys.put("tables", ReportSchemas.catalogTables().stream()
-                    .map(t -> systemTableEntry(t, false))
-                    .toList());
-            List<Map<String, Object>> reportChildren = new ArrayList<>();
-            List<Map<String, Object>> perReportTables = ReportSchemas.perReportTables().stream()
-                    .map(t -> systemTableEntry(t, false))
-                    .toList();
-            for (ReportDefinition r : reportCatalog.listReports()) {
-                if (!canReadResource(IamResourceType.REPORT, r.id())) {
-                    continue;
-                }
-                Map<String, Object> child = new LinkedHashMap<>();
-                child.put("id", r.fullDatasourceId());
-                child.put("shortId", r.id());
-                child.put("name", r.title());
-                child.put("kind", "REPORT");
-                child.put("badge", "RPT");
-                child.put("system", true);
-                child.put("uri", CellUri.forReport(config.cellId(), r.id()).toString());
-                String srcLabel = r.datasourceId() != null ? r.datasourceId() + "." + r.tableName() : "unbound";
-                child.put("description", "Report '" + r.title() + "' (" + srcLabel + ")");
-                child.put("tables", perReportTables);
-                reportChildren.add(child);
+        Map<String, Object> reportsSys = new LinkedHashMap<>();
+        reportsSys.put("id", ReportSchemas.REPORTS_DATASOURCE_ID);
+        reportsSys.put("kind", "REPORT");
+        reportsSys.put("badge", "RPT");
+        reportsSys.put("system", true);
+        reportsSys.put("uri", CellUri.forReports(config.cellId(), rt.getId()).toString());
+        reportsSys.put("description", "Summary report definitions virtual datasource");
+        reportsSys.put("tables", ReportSchemas.catalogTables().stream()
+                .map(t -> systemTableEntry(t, false))
+                .toList());
+        List<Map<String, Object>> reportChildren = new ArrayList<>();
+        List<Map<String, Object>> perReportTables = ReportSchemas.perReportTables().stream()
+                .map(t -> systemTableEntry(t, false))
+                .toList();
+        for (ReportDefinition r : rt.getReportCatalog().listReports()) {
+            if (!canReadResource(IamResourceType.REPORT, r.id())) {
+                continue;
             }
-            reportsSys.put("children", reportChildren);
-            list.add(reportsSys);
+            Map<String, Object> child = new LinkedHashMap<>();
+            child.put("id", r.fullDatasourceId());
+            child.put("shortId", r.id());
+            child.put("name", r.title());
+            child.put("kind", "REPORT");
+            child.put("badge", "RPT");
+            child.put("system", true);
+            child.put("uri", CellUri.forReport(config.cellId(), rt.getId(), r.id()).toString());
+            String srcLabel = r.datasourceId() != null ? r.datasourceId() + "." + r.tableName() : "unbound";
+            child.put("description", "Report '" + r.title() + "' (" + srcLabel + ")");
+            child.put("tables", perReportTables);
+            reportChildren.add(child);
         }
+        reportsSys.put("children", reportChildren);
+        list.add(reportsSys);
 
         return list;
     }
 
-    public void publishDatasourceRenamedEvent(Map<String, Object> result) {
+    public void publishDatasourceRenamedEvent(DatasheetRuntime rt, Map<String, Object> result) {
         if (eventBus != null && "renamed".equals(result.get("status"))) {
             String dsId = String.valueOf(result.getOrDefault("datasourceId", result.get("newId")));
-            eventBus.publish("DATASOURCE_RENAMED", dsId, String.valueOf(result.get("oldId")));
+            eventBus.publishForDatasheet(rt.getId(), "DATASOURCE_RENAMED", dsId, String.valueOf(result.get("oldId")));
         }
     }
 
-    public boolean rejectIfDatasourceRenamed(RoutingContext ctx, String kind, String requestedId) {
+    public boolean rejectIfDatasourceRenamed(RoutingContext ctx, DatasheetRuntime rt, String kind, String requestedId) {
         if (requestedId == null || requestedId.isBlank()) {
             return false;
         }
         Optional<DatasourceRenameRecord> recOpt = (kind == null || kind.isBlank())
-                ? datasheetManager.findDatasourceRenameAnyKind(requestedId)
-                : datasheetManager.findDatasourceRename(kind, requestedId);
+                ? rt.findDatasourceRenameAnyKind(requestedId)
+                : rt.findDatasourceRename(kind, requestedId);
         if (recOpt.isEmpty()) {
             return false;
         }
@@ -696,45 +610,36 @@ public class RouterSupport implements AutoCloseable {
 
     public void sendMissingOrRenamedError(
             RoutingContext ctx,
+            DatasheetRuntime rt,
             String kind,
             String requestedId,
             int fallbackStatus,
             String message) {
-        if (rejectIfDatasourceRenamed(ctx, kind, requestedId)) {
+        if (rejectIfDatasourceRenamed(ctx, rt, kind, requestedId)) {
             return;
         }
         JsonSupport.sendError(ctx, fallbackStatus, message);
     }
 
-    public boolean rejectIfDatasourceIdRenamed(RoutingContext ctx, String fullDatasourceId, String table) {
+    public boolean rejectIfDatasourceIdRenamed(RoutingContext ctx, DatasheetRuntime rt, String fullDatasourceId, String table) {
         if (fullDatasourceId == null || fullDatasourceId.isBlank()) {
             return false;
         }
-        String lower = fullDatasourceId.toLowerCase(java.util.Locale.ROOT);
+        String lower = fullDatasourceId.toLowerCase(Locale.ROOT);
         if (DerivedDatasourceConfig.DATASOURCE_ID.equalsIgnoreCase(fullDatasourceId) && table != null && !table.isBlank()) {
-            return rejectIfDatasourceRenamed(ctx, "VIEW", table);
+            return rejectIfDatasourceRenamed(ctx, rt, "VIEW", table);
         }
-        if (lower.startsWith("rest:")) {
-            return rejectIfDatasourceRenamed(ctx, "REST", fullDatasourceId);
-        }
-        if (lower.startsWith("ds:")) {
-            return rejectIfDatasourceRenamed(ctx, "DS", fullDatasourceId);
-        }
-        if (lower.startsWith("prog:")) {
-            return rejectIfDatasourceRenamed(ctx, "PROGRAMMATIC", fullDatasourceId);
-        }
-        if (lower.startsWith("file:")) {
-            return rejectIfDatasourceRenamed(ctx, "FILE", fullDatasourceId);
-        }
-        if (lower.startsWith("git:")) {
-            return rejectIfDatasourceRenamed(ctx, "GIT", fullDatasourceId);
-        }
-        return rejectIfDatasourceRenamed(ctx, "SQL", fullDatasourceId);
+        if (lower.startsWith("rest:")) return rejectIfDatasourceRenamed(ctx, rt, "REST", fullDatasourceId);
+        if (lower.startsWith("ds:")) return rejectIfDatasourceRenamed(ctx, rt, "DS", fullDatasourceId);
+        if (lower.startsWith("prog:")) return rejectIfDatasourceRenamed(ctx, rt, "PROGRAMMATIC", fullDatasourceId);
+        if (lower.startsWith("file:")) return rejectIfDatasourceRenamed(ctx, rt, "FILE", fullDatasourceId);
+        if (lower.startsWith("git:")) return rejectIfDatasourceRenamed(ctx, rt, "GIT", fullDatasourceId);
+        return rejectIfDatasourceRenamed(ctx, rt, "SQL", fullDatasourceId);
     }
 
-    public TableMetadata enrichSchema(TableMetadata meta) {
-        TableMetadata enriched = lookupService != null ? lookupService.enrichSchema(meta) : meta;
-        return typeService != null ? typeService.enrichSchema(enriched) : enriched;
+    public TableMetadata enrichSchema(DatasheetRuntime rt, TableMetadata meta) {
+        TableMetadata enriched = rt.getLookupService().enrichSchema(meta);
+        return rt.getTypeService().enrichSchema(enriched);
     }
 
     public static List<String> readStringList(JsonNode body, String field) {
@@ -838,12 +743,9 @@ public class RouterSupport implements AutoCloseable {
         }
     }
 
-    public List<Map<String, Object>> buildProgrammaticSummaries() {
-        if (programmaticCatalog == null) {
-            return List.of();
-        }
+    public List<Map<String, Object>> buildProgrammaticSummaries(DatasheetRuntime rt) {
         List<Map<String, Object>> out = new ArrayList<>();
-        for (ProgrammaticDatasourceConfig cfg : programmaticCatalog.listConfigs()) {
+        for (ProgrammaticDatasourceConfig cfg : rt.getProgrammaticCatalog().listConfigs()) {
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("id", cfg.id());
             item.put("datasourceId", cfg.fullDatasourceId());
@@ -856,12 +758,10 @@ public class RouterSupport implements AutoCloseable {
             item.put("config", cfg.config());
             boolean ro = cfg.readOnly();
             boolean sq = Boolean.TRUE.equals(cfg.supportsQuery());
-            if (programmaticDataService != null) {
-                try {
-                    ro = programmaticDataService.isReadOnly(cfg.id());
-                    sq = programmaticDataService.supportsQuery(cfg.id());
-                } catch (Exception ignored) {
-                }
+            try {
+                ro = rt.getProgrammaticDataService().isReadOnly(cfg.id());
+                sq = rt.getProgrammaticDataService().supportsQuery(cfg.id());
+            } catch (Exception ignored) {
             }
             item.put("readOnly", ro);
             item.put("supportsQuery", sq);
@@ -870,20 +770,17 @@ public class RouterSupport implements AutoCloseable {
         return out;
     }
 
-    public List<Map<String, Object>> buildFileSummaries() {
-        if (fileCatalog == null) {
-            return List.of();
-        }
+    public List<Map<String, Object>> buildFileSummaries(DatasheetRuntime rt) {
         List<Map<String, Object>> out = new ArrayList<>();
-        for (FileDatasourceConfig cfg : fileCatalog.listConfigs()) {
+        for (FileDatasourceConfig cfg : rt.getFileCatalog().listConfigs()) {
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("id", cfg.id());
             item.put("datasourceId", cfg.fullDatasourceId());
             item.put("filePath", cfg.filePath());
-            item.put("resolvedPath", fileCatalog.resolveFilePath(cfg).toString());
+            item.put("resolvedPath", rt.getFileCatalog().resolveFilePath(cfg).toString());
             String fmtName = cfg.effectiveFormat().name();
             try {
-                fmtName = fileCatalog.resolveFormat(cfg).name();
+                fmtName = rt.getFileCatalog().resolveFormat(cfg).name();
             } catch (Exception ignored) {
             }
             item.put("format", fmtName);
@@ -901,14 +798,12 @@ public class RouterSupport implements AutoCloseable {
             item.put("txtMode", cfg.effectiveTxtMode());
             item.put("description", cfg.description());
             boolean ro = cfg.readOnly();
-            if (fileDataService != null) {
-                try {
-                    ro = fileDataService.isReadOnly(cfg.id());
-                    item.put("tables", fileDataService.listTables(cfg.id()));
-                } catch (Exception e) {
-                    item.put("tables", List.of());
-                    item.put("probeError", e.getMessage());
-                }
+            try {
+                ro = rt.getFileDataService().isReadOnly(cfg.id());
+                item.put("tables", rt.getFileDataService().listTables(cfg.id()));
+            } catch (Exception e) {
+                item.put("tables", List.of());
+                item.put("probeError", e.getMessage());
             }
             item.put("readOnly", ro);
             item.put("supportsQuery", false);
@@ -963,7 +858,7 @@ public class RouterSupport implements AutoCloseable {
             return;
         }
         if (e instanceof IllegalStateException) {
-            int code = (e.getMessage() != null && e.getMessage().toLowerCase(java.util.Locale.ROOT).contains("disabled"))
+            int code = (e.getMessage() != null && e.getMessage().toLowerCase(Locale.ROOT).contains("disabled"))
                     ? 409 : defaultStatus;
             JsonSupport.sendError(ctx, code, e.getMessage());
             return;
@@ -986,7 +881,7 @@ public class RouterSupport implements AutoCloseable {
         return payload;
     }
 
-    public void executeGuardedInsert(RoutingContext ctx, String datasourceId, String table) {
+    public void executeGuardedInsert(RoutingContext ctx, DatasheetRuntime rt, String datasourceId, String table) {
         String txId = ctx.request().getHeader("X-Datasheet-Tx");
         try {
             if (isControlPlaneDatasource(datasourceId)) {
@@ -995,7 +890,7 @@ public class RouterSupport implements AutoCloseable {
                 iamService.requireTablePermission(datasourceId, table, "insert");
             }
             Map<String, Object> values = JsonSupport.readBodyMap(ctx);
-            GuardedMutationService.MutationResult res = mutationService.insertRow(datasourceId, table, values, txId);
+            GuardedMutationService.MutationResult res = rt.getMutationService().insertRow(datasourceId, table, values, txId);
             if (!res.approved()) {
                 Map<String, Object> err = new LinkedHashMap<>();
                 err.put("status", "REJECTED");
@@ -1005,7 +900,7 @@ public class RouterSupport implements AutoCloseable {
                 return;
             }
             if (shouldPersistAfterCatalogMutation(datasourceId)) {
-                datasheetManager.persistActive();
+                rt.persist();
             }
             String etag = HttpEtagSupport.strongEtagForRow(res.row());
             Map<String, Object> body = new LinkedHashMap<>();
@@ -1019,10 +914,10 @@ public class RouterSupport implements AutoCloseable {
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalStateException e) {
-            int code = (e.getMessage() != null && e.getMessage().toLowerCase(java.util.Locale.ROOT).contains("disabled")) ? 409 : 500;
+            int code = (e.getMessage() != null && e.getMessage().toLowerCase(Locale.ROOT).contains("disabled")) ? 409 : 500;
             JsonSupport.sendError(ctx, code, e.getMessage());
         } catch (IllegalArgumentException e) {
-            if (rejectIfDatasourceIdRenamed(ctx, datasourceId, table)) {
+            if (rejectIfDatasourceIdRenamed(ctx, rt, datasourceId, table)) {
                 return;
             }
             JsonSupport.sendError(ctx, 400, e.getMessage());
@@ -1033,6 +928,7 @@ public class RouterSupport implements AutoCloseable {
 
     public void executeGuardedUpdate(
             RoutingContext ctx,
+            DatasheetRuntime rt,
             String datasourceId,
             String table,
             String pk,
@@ -1046,7 +942,7 @@ public class RouterSupport implements AutoCloseable {
                 iamService.requireTablePermission(datasourceId, table, "update");
             }
             Map<String, Object> updates = JsonSupport.readBodyMap(ctx);
-            GuardedMutationService.MutationResult res = mutationService.updateRow(
+            GuardedMutationService.MutationResult res = rt.getMutationService().updateRow(
                     datasourceId, table, pk, updates, methodOverride, txId, RowPrecondition.ofIfMatch(ifMatch));
             if (res.notFound()) {
                 JsonSupport.sendError(ctx, 404, res.rejectionReason());
@@ -1061,7 +957,7 @@ public class RouterSupport implements AutoCloseable {
                 return;
             }
             if (shouldPersistAfterCatalogMutation(datasourceId)) {
-                datasheetManager.persistActive();
+                rt.persist();
             }
             String etag = HttpEtagSupport.strongEtagForRow(res.row());
             Map<String, Object> body = new LinkedHashMap<>();
@@ -1079,10 +975,10 @@ public class RouterSupport implements AutoCloseable {
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalStateException e) {
-            int code = (e.getMessage() != null && e.getMessage().toLowerCase(java.util.Locale.ROOT).contains("disabled")) ? 409 : 500;
+            int code = (e.getMessage() != null && e.getMessage().toLowerCase(Locale.ROOT).contains("disabled")) ? 409 : 500;
             JsonSupport.sendError(ctx, code, e.getMessage());
         } catch (IllegalArgumentException e) {
-            if (rejectIfDatasourceIdRenamed(ctx, datasourceId, table)) {
+            if (rejectIfDatasourceIdRenamed(ctx, rt, datasourceId, table)) {
                 return;
             }
             JsonSupport.sendError(ctx, 400, e.getMessage());
@@ -1091,7 +987,7 @@ public class RouterSupport implements AutoCloseable {
         }
     }
 
-    public void executeGuardedDelete(RoutingContext ctx, String datasourceId, String table, String pk) {
+    public void executeGuardedDelete(RoutingContext ctx, DatasheetRuntime rt, String datasourceId, String table, String pk) {
         String txId = ctx.request().getHeader("X-Datasheet-Tx");
         String ifMatch = ctx.request().getHeader("If-Match");
         try {
@@ -1100,7 +996,7 @@ public class RouterSupport implements AutoCloseable {
             } else {
                 iamService.requireTablePermission(datasourceId, table, "delete");
             }
-            GuardedMutationService.MutationResult res = mutationService.deleteRow(
+            GuardedMutationService.MutationResult res = rt.getMutationService().deleteRow(
                     datasourceId, table, pk, txId, RowPrecondition.ofIfMatch(ifMatch));
             if (res.notFound()) {
                 JsonSupport.sendError(ctx, 404, res.rejectionReason());
@@ -1111,7 +1007,7 @@ public class RouterSupport implements AutoCloseable {
                 return;
             }
             if (shouldPersistAfterCatalogMutation(datasourceId)) {
-                datasheetManager.persistActive();
+                rt.persist();
             }
             JsonSupport.sendJson(ctx, 200, Map.of("status", "APPROVED", "deleted", res.affected()));
         } catch (PreconditionFailedException pfe) {
@@ -1120,10 +1016,10 @@ public class RouterSupport implements AutoCloseable {
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalStateException e) {
-            int code = (e.getMessage() != null && e.getMessage().toLowerCase(java.util.Locale.ROOT).contains("disabled")) ? 409 : 500;
+            int code = (e.getMessage() != null && e.getMessage().toLowerCase(Locale.ROOT).contains("disabled")) ? 409 : 500;
             JsonSupport.sendError(ctx, code, e.getMessage());
         } catch (IllegalArgumentException e) {
-            if (rejectIfDatasourceIdRenamed(ctx, datasourceId, table)) {
+            if (rejectIfDatasourceIdRenamed(ctx, rt, datasourceId, table)) {
                 return;
             }
             JsonSupport.sendError(ctx, 400, e.getMessage());
@@ -1177,7 +1073,7 @@ public class RouterSupport implements AutoCloseable {
             return false;
         }
         String trimmed = datasourceId.trim();
-        String lower = trimmed.toLowerCase(java.util.Locale.ROOT);
+        String lower = trimmed.toLowerCase(Locale.ROOT);
         return SystemSchemas.SYSTEM_DATASOURCE_ID.equalsIgnoreCase(trimmed)
                 || FormSchemas.FORMS_DATASOURCE_ID.equalsIgnoreCase(trimmed)
                 || lower.startsWith(FormSchemas.FORM_PREFIX)
@@ -1195,7 +1091,7 @@ public class RouterSupport implements AutoCloseable {
         if ("/".equals(path) || "/index.html".equalsIgnoreCase(path) || "/app.html".equalsIgnoreCase(path)) {
             return false;
         }
-        String lower = path.toLowerCase(java.util.Locale.ROOT);
+        String lower = path.toLowerCase(Locale.ROOT);
         for (String ext : List.of(
                 ".js", ".mjs", ".css", ".map", ".svg", ".png", ".ico",
                 ".jpg", ".jpeg", ".webp", ".gif", ".woff", ".woff2")) {
@@ -1220,24 +1116,25 @@ public class RouterSupport implements AutoCloseable {
         return URLDecoder.decode(value, StandardCharsets.UTF_8);
     }
 
-    public List<Map<String, Object>> buildApplicationSummaries() {
-        if (applicationService == null) {
-            return List.of();
-        }
-        return applicationService.listApplications().stream()
-                .map(this::toApplicationSummary)
+    public List<Map<String, Object>> buildApplicationSummaries(DatasheetRuntime rt) {
+        return rt.getApplicationService().listApplications().stream()
+                .map(app -> toApplicationSummary(rt, app))
                 .toList();
     }
 
-    public Map<String, Object> toApplicationSummary(ApplicationDefinition app) {
+    public Map<String, Object> toApplicationSummary(DatasheetRuntime rt, ApplicationDefinition app) {
+        String encDs = UrlPathSupport.encodePathSegment(rt.getId());
+        String encApp = UrlPathSupport.encodePathSegment(app.id());
+        String appBase = "/datasheets/" + encDs + "/apps/" + encApp;
         Map<String, Object> item = JsonSupport.MAPPER.convertValue(app, new TypeReference<>() {});
-        item.put("launchPath", "/apps/" + app.id());
-        item.put("manifestPath", "/apps/" + app.id() + "/manifest.webmanifest");
-        item.put("serviceWorkerPath", "/apps/" + app.id() + "/sw.js");
-        item.put("uri", CellUri.forApp(config.cellId(), app.id()).toString());
+        item.put("datasheetId", rt.getId());
+        item.put("launchPath", appBase);
+        item.put("manifestPath", appBase + "/manifest.webmanifest");
+        item.put("serviceWorkerPath", appBase + "/sw.js");
+        item.put("uri", CellUri.forApp(config.cellId(), rt.getId(), app.id()).toString());
         item.put("hasIcon", app.hasIcon());
         item.put("iconUrl", app.hasIcon()
-                ? "/api/v1/applications/" + app.id() + "/icon?v=" + ApplicationIconSupport.shortHash(app.icon())
+                ? "/datasheets/" + encDs + "/api/v1/applications/" + encApp + "/icon?v=" + ApplicationIconSupport.shortHash(app.icon())
                 : null);
         item.put("versionBumpMode", app.effectiveVersionBumpMode());
         item.put("lastReleasedVersion", app.lastReleasedVersion());
@@ -1263,11 +1160,11 @@ public class RouterSupport implements AutoCloseable {
         JsonSupport.sendJson(ctx, outerStatus, response);
     }
 
-    public void handleVirtualSchema(RoutingContext ctx, String dsId, String table) {
+    public void handleVirtualSchema(RoutingContext ctx, DatasheetRuntime rt, String dsId, String table) {
         try {
             iamService.requireTablePermission(dsId, table, "read");
-            GridDataProvider provider = providerRegistry.resolve(dsId);
-            TableMetadata meta = enrichSchema(provider.inspectTable(dsId, table));
+            GridDataProvider provider = rt.getProviderRegistry().resolve(dsId);
+            TableMetadata meta = enrichSchema(rt, provider.inspectTable(dsId, table));
             JsonSupport.sendJsonWithEtag(ctx, 200, meta, "no-cache");
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
@@ -1278,11 +1175,11 @@ public class RouterSupport implements AutoCloseable {
         }
     }
 
-    public void handleVirtualRows(RoutingContext ctx, String dsId, String table) {
+    public void handleVirtualRows(RoutingContext ctx, DatasheetRuntime rt, String dsId, String table) {
         RowPageQuery q = RowPageQuery.from(ctx);
         try {
             iamService.requireTablePermission(dsId, table, "read");
-            GridDataProvider provider = providerRegistry.resolve(dsId);
+            GridDataProvider provider = rt.getProviderRegistry().resolve(dsId);
             QueryResult result = provider.listRows(
                     dsId, table, collectQueryParams(ctx), q.limit(), q.offset(),
                     q.cursor(), q.sortBy(), q.sortDir(), q.filter(), q.filterColumn(), q.includeTotal());
@@ -1296,18 +1193,16 @@ public class RouterSupport implements AutoCloseable {
         }
     }
 
-    public List<Map<String, Object>> buildReportSummaries() {
-        if (reportService == null) {
-            return List.of();
-        }
-        return reportService.listReports().stream()
-                .map(this::toReportSummary)
+    public List<Map<String, Object>> buildReportSummaries(DatasheetRuntime rt) {
+        return rt.getReportService().listReports().stream()
+                .map(report -> toReportSummary(rt, report))
                 .toList();
     }
 
-    public Map<String, Object> toReportSummary(ReportDefinition report) {
+    public Map<String, Object> toReportSummary(DatasheetRuntime rt, ReportDefinition report) {
         Map<String, Object> item = JsonSupport.MAPPER.convertValue(report, new TypeReference<>() {});
-        item.put("uri", CellUri.forReport(config.cellId(), report.id()).toString());
+        item.put("datasheetId", rt.getId());
+        item.put("uri", CellUri.forReport(config.cellId(), rt.getId(), report.id()).toString());
         item.put("reportDatasourceId", report.fullDatasourceId());
         item.put("columnCount", report.columns().size());
         item.put("breakpointCount", report.breakpoints().size());

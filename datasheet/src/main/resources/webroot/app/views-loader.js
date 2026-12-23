@@ -4,7 +4,7 @@ import { writeStorage } from "./storage.js";
 import { closeAllWorkspacePanels, els } from "./dom.js";
 import { connectionState, state } from "./state.js";
 import { clearBanner, formatApiErrorMessage, isConnectionModalOpen, showBanner } from "./utils.js";
-import { apiJson } from "./api.js";
+import { apiJson, getCurrentDatasheetId } from "./api.js";
 import {
     applyRestoredScroll,
     buildServerRowsQuery,
@@ -706,7 +706,8 @@ export function renderHookDetailView(hook) {
     const hasColumn = Boolean(hook.columnName && String(hook.columnName).trim());
     const targetLabel = `${hook.datasourceId || ""}.${hook.tableName || ""}${hasColumn ? "." + hook.columnName : ""}`;
     const cellId = state.cellInfo?.cellId || "";
-    const hookUri = `ds://${cellId}/logic/${hook.hookId}`;
+    const dsId = getCurrentDatasheetId();
+    const hookUri = `ds://${cellId}/datasheets/${encodeURIComponent(dsId)}/logic/${hook.hookId}`;
     const pluginLower = String(hook.pluginName || "").toLowerCase();
     const isLoaded = Boolean(pluginLower && (
         (state.cellInfo?.plugins || []).some(p => String(p || "").toLowerCase() === pluginLower)
@@ -793,7 +794,7 @@ export function renderHookDetailView(hook) {
         };
 
         if (hook.datasourceId && hook.tableName) {
-            const targetUri = `ds://${cellId}/${hook.datasourceId}/${hook.tableName}`;
+            const targetUri = `ds://${cellId}/datasheets/${encodeURIComponent(dsId)}/${hook.datasourceId}/${hook.tableName}`;
             addLinkChip(`${hook.datasourceId} / ${hook.tableName}`, `Open ${targetUri}`, () => {
                 if (typeof appActions.navigateToDsUri === "function") {
                     void appActions.navigateToDsUri(targetUri);

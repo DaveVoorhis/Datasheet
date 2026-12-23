@@ -18,7 +18,7 @@ import {
     isTextCellModalOpen,
     showBanner
 } from "./app/utils.js";
-import { apiJson } from "./app/api.js";
+import { apiJson, dsUrl, getCurrentDatasheetId } from "./app/api.js";
 import {
     dismissConnectionModal,
     getFrontendClientId,
@@ -206,7 +206,7 @@ import {
 import { openSqlSessionPanel, openSqlSessionWithQuery, syncSqlSessionUiFromCellInfo, wireSqlSessionsEvents } from "./app/sql-sessions.js";
 import { openHostedTryEndpoint, openRestProxyTryEndpoint, wireTryEndpointEvents } from "./app/try-endpoint.js";
 import { wireTypesModalEvents } from "./app/types-modal.js";
-import { wireDatasheetWorkspaceEvents } from "./app/datasheet-workspace.js";
+import { openDatasheet, wireDatasheetWorkspaceEvents } from "./app/datasheet-workspace.js";
 import { openSchemaModal, wireSchemaModalEvents } from "./app/schema-modal.js";
 import { initThemeController } from "./app/theme.js";
 import { initPwaController } from "./app/pwa.js";
@@ -530,7 +530,8 @@ function wireWorkspaceToolbarEvents(formsController) {
                 h => String(h.hookId || "").toLowerCase() === String(state.activeView.id || "").toLowerCase()
             ) || state.activeView.meta;
             if (hook?.datasourceId && hook?.tableName && state.cellInfo?.cellId) {
-                void navigateToDsUri(`ds://${state.cellInfo.cellId}/${hook.datasourceId}/${hook.tableName}`);
+                const dsId = getCurrentDatasheetId();
+                void navigateToDsUri(`ds://${state.cellInfo.cellId}/datasheets/${encodeURIComponent(dsId)}/${hook.datasourceId}/${hook.tableName}`);
             }
         });
     }
@@ -685,7 +686,7 @@ function wireWorkspaceToolbarEvents(formsController) {
     if (els.launchAppBtn) {
         els.launchAppBtn.addEventListener("click", () => {
             if (state.activeView?.kind !== "app") return;
-            const path = state.activeView.meta?.launchPath || `/apps/${state.activeView.id}`;
+            const path = state.activeView.meta?.launchPath || dsUrl(`/apps/${encodeURIComponent(state.activeView.id)}`);
             window.open(path, "_blank", "noopener,noreferrer");
         });
     }
@@ -961,6 +962,36 @@ function dismissBootSplash() {
 window.addEventListener("error", () => dismissBootSplash(), { once: true });
 window.addEventListener("unhandledrejection", () => dismissBootSplash(), { once: true });
 
+function parseDatasheetIdFromPathname(pathname) {
+    const m = String(pathname || "").match(/^\/datasheets\/([^/?#]+)(?:\/|$)/i);
+    if (!m || !m[1]) return null;
+    try {
+        return decodeURIComponent(m[1]).trim() || null;
+    } catch {
+        return m[1].trim() || null;
+    }
+}
+
+async function resolveInitialDatasheetId() {
+    const fromPath = parseDatasheetIdFromPathname(window.location.pathname);
+    if (fromPath) {
+        return fromPath;
+    }
+    const fromStorage = String(readStorage("datasheet.currentDatasheetId", "") || "").trim();
+    if (fromStorage) {
+        return fromStorage;
+    }
+    const cellRes = await apiJson("/api/v1/cell/info", {
+        actionLabel: "Load Cell Engine info",
+        isMutation: false,
+        skipDisconnectModal: true
+    });
+    if (cellRes.ok && cellRes.data?.defaultDatasheetId) {
+        return String(cellRes.data.defaultDatasheetId).trim();
+    }
+    return "default";
+}
+
 async function bootstrapApp() {
     try {
         updateBootSplashStatus("Connecting to Cell Engine…");
@@ -991,7 +1022,31 @@ async function bootstrapApp() {
         updateBootSplashStatus("Loading workspace metadata…");
         const rawSearchUri = new URLSearchParams(window.location.search).get("uri");
         const initialUri = rawSearchUri ? rawSearchUri.trim() : "";
-        const loaded = await loadCellInfo({ autoOpenDefault: !initialUri });
+        let initialDsId = await resolveInitialDatasheetId();
+        state.currentDatasheetId = initialDsId;
+        let loaded = await loadCellInfo({ autoOpenDefault: !initialUri, datasheetId: initialDsId });
+        if (!loaded && initialDsId !== "default") {
+            const cellRes = await apiJson("/api/v1/cell/info", { isMutation: false, skipDisconnectModal: true });
+            const fallbackId = cellRes.ok && cellRes.data?.defaultDatasheetId
+                ? String(cellRes.data.defaultDatasheetId).trim()
+                : null;
+            if (fallbackId && fallbackId !== initialDsId) {
+                initialDsId = fallbackId;
+                state.currentDatasheetId = initialDsId;
+                loaded = await loadCellInfo({ autoOpenDefault: !initialUri, datasheetId: initialDsId });
+            }
+        }
+        if (loaded) {
+            const activeId = getCurrentDatasheetId();
+            state.currentDatasheetId = activeId;
+            writeStorage("datasheet.currentDatasheetId", activeId);
+            if (!initialUri && window.history?.replaceState) {
+                const targetPath = `/datasheets/${encodeURIComponent(activeId)}`;
+                if (window.location.pathname !== targetPath || window.location.search) {
+                    window.history.replaceState({ datasheetId: activeId }, "", targetPath);
+                }
+            }
+        }
         startHeartbeatLoop();
         if (loaded) {
             connectLiveStream();
@@ -999,8 +1054,9 @@ async function bootstrapApp() {
                 updateBootSplashStatus("Opening requested resource…");
                 const normalizedUri = initialUri.replace(/^web\+ds:\/\//i, "ds://");
                 await navigateToDsUri(normalizedUri);
-                if (window.location.search && window.history?.replaceState) {
-                    window.history.replaceState(null, "", "/");
+                if (window.history?.replaceState) {
+                    const targetPath = `/datasheets/${encodeURIComponent(getCurrentDatasheetId())}`;
+                    window.history.replaceState({ datasheetId: getCurrentDatasheetId() }, "", targetPath);
                 }
             }
         }
@@ -1008,6 +1064,13 @@ async function bootstrapApp() {
         dismissBootSplash();
     }
 }
+
+window.addEventListener("popstate", (event) => {
+    const targetDs = event.state?.datasheetId || parseDatasheetIdFromPathname(window.location.pathname);
+    if (targetDs && targetDs !== state.currentDatasheetId) {
+        void openDatasheet(targetDs, { pushHistory: false, autoOpenDefault: true });
+    }
+});
 
 registerActions({
     clearPendingModeSwitch,

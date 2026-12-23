@@ -91,7 +91,7 @@ class FormRunUpdateIntegrationAndPlaywrightTest {
                         + "note VARCHAR(255), "
                         + "stock INT)");
 
-        HttpResponse<String> viewRes = post(http, base + "/api/v1/views", Map.of(
+        HttpResponse<String> viewRes = post(http, base + "/datasheets/default/api/v1/views", Map.of(
                 "id", "alerts-for-threshold",
                 "kind", "SQL_QUERY",
                 "sourceDatasourceId", "inventory",
@@ -103,7 +103,7 @@ class FormRunUpdateIntegrationAndPlaywrightTest {
                         Map.of("name", "note_tag", "type", "STRING", "required", true))));
         assertEquals(201, viewRes.statusCode(), viewRes.body());
 
-        HttpResponse<String> updRes = post(http, base + "/api/v1/updates", Map.of(
+        HttpResponse<String> updRes = post(http, base + "/datasheets/default/api/v1/updates", Map.of(
                 "id", "merge-threshold-alerts",
                 "operation", "MERGE",
                 "sourceDatasourceId", "views",
@@ -112,7 +112,7 @@ class FormRunUpdateIntegrationAndPlaywrightTest {
                 "targetTableName", "RunUpdateLog"));
         assertEquals(201, updRes.statusCode(), updRes.body());
 
-        HttpResponse<String> logSubformRes = post(http, base + "/api/v1/forms", Map.of(
+        HttpResponse<String> logSubformRes = post(http, base + "/datasheets/default/api/v1/forms", Map.of(
                 "id", "run-update-log-subform",
                 "title", "Logged Alerts",
                 "datasourceId", "inventory",
@@ -143,7 +143,7 @@ class FormRunUpdateIntegrationAndPlaywrightTest {
             setupThresholdFixture(server, http, base);
 
             // Create form with threshold/note inputs, empty button slot (1,0), and embedded RunUpdateLog subform
-            HttpResponse<String> formRes = post(http, base + "/api/v1/forms", Map.of(
+            HttpResponse<String> formRes = post(http, base + "/datasheets/default/api/v1/forms", Map.of(
                     "id", "upd-btn-form",
                     "title", "Alert Sync Console",
                     "readOnly", false,
@@ -173,7 +173,7 @@ class FormRunUpdateIntegrationAndPlaywrightTest {
                 page.navigate(base + "/");
 
                 // Navigate to form via location bar
-                page.locator("#ds-location-input").fill("ds://upd-btn-ws/forms/upd-btn-form");
+                page.locator("#ds-location-input").fill("ds://upd-btn-ws/datasheets/default/forms/upd-btn-form");
                 page.locator("#ds-location-input").press("Enter");
                 assertThat(page.locator("#form-runtime-view")).isVisible();
 
@@ -270,7 +270,7 @@ class FormRunUpdateIntegrationAndPlaywrightTest {
                 assertThat(page.locator("#form-action-result")).containsText("PROMPTED");
 
                 // Add a second confirmed execute button via REST and reload form
-                JsonNode existingForm = json(get(http, base + "/api/v1/forms/upd-btn-form"));
+                JsonNode existingForm = json(get(http, base + "/datasheets/default/api/v1/forms/upd-btn-form"));
                 var updatedCells = new ArrayList<Map<String, Object>>();
                 for (JsonNode cell : existingForm.path("cells")) {
                     updatedCells.add(JsonSupport.MAPPER.convertValue(cell, new TypeReference<>() {}));
@@ -286,10 +286,10 @@ class FormRunUpdateIntegrationAndPlaywrightTest {
                                         "confirmMessage", "Merge alerts tagged {{note_tag}}?"))));
                 Map<String, Object> putBody = JsonSupport.MAPPER.convertValue(existingForm, new TypeReference<>() {});
                 putBody.put("cells", updatedCells);
-                assertEquals(200, put(http, base + "/api/v1/forms/upd-btn-form", putBody).statusCode());
+                assertEquals(200, put(http, base + "/datasheets/default/api/v1/forms/upd-btn-form", putBody).statusCode());
 
                 page.reload();
-                page.locator("#ds-location-input").fill("ds://upd-btn-ws/forms/upd-btn-form");
+                page.locator("#ds-location-input").fill("ds://upd-btn-ws/datasheets/default/forms/upd-btn-form");
                 page.locator("#ds-location-input").press("Enter");
                 assertThat(page.locator("#form-runtime-view button:has-text(\"Apply Confirmed\")")).isVisible();
                 page.locator("#form-runtime-view .form-grid-cell[data-row=\"0\"][data-col=\"1\"] input").fill("BETA");
@@ -320,13 +320,13 @@ class FormRunUpdateIntegrationAndPlaywrightTest {
             assertTrue(pageErrors.isEmpty(), "Unexpected Playwright page errors: " + pageErrors);
 
             // Rename propagation updates RUN_UPDATE references in forms
-            HttpResponse<String> renameRes = post(http, base + "/api/v1/updates/merge-threshold-alerts/rename",
+            HttpResponse<String> renameRes = post(http, base + "/datasheets/default/api/v1/updates/merge-threshold-alerts/rename",
                     Map.of("newId", "merge-threshold-alerts-v2"));
             assertEquals(200, renameRes.statusCode(), renameRes.body());
             JsonNode renameJson = json(renameRes);
             assertEquals(1, renameJson.path("updatedReferences").path("forms").asInt(), renameRes.body());
 
-            JsonNode formAfterRename = json(get(http, base + "/api/v1/forms/upd-btn-form"));
+            JsonNode formAfterRename = json(get(http, base + "/datasheets/default/api/v1/forms/upd-btn-form"));
             int v2Refs = 0;
             for (JsonNode cell : formAfterRename.path("cells")) {
                 JsonNode props = cell.path("widget").path("properties");
@@ -350,7 +350,7 @@ class FormRunUpdateIntegrationAndPlaywrightTest {
             setupThresholdFixture(setup, http, base);
 
             // Extra unreferenced Update that must be blocked in standalone mode
-            HttpResponse<String> blockedUpd = post(http, base + "/api/v1/updates", Map.of(
+            HttpResponse<String> blockedUpd = post(http, base + "/datasheets/default/api/v1/updates", Map.of(
                     "id", "blocked-upd",
                     "operation", "INSERT",
                     "sourceDatasourceId", "views",
@@ -359,7 +359,7 @@ class FormRunUpdateIntegrationAndPlaywrightTest {
                     "targetTableName", "RunUpdateLog"));
             assertEquals(201, blockedUpd.statusCode(), blockedUpd.body());
 
-            HttpResponse<String> appForm = post(http, base + "/api/v1/forms", Map.of(
+            HttpResponse<String> appForm = post(http, base + "/datasheets/default/api/v1/forms", Map.of(
                     "id", "app-upd-form",
                     "title", "Standalone Alerts",
                     "readOnly", false,
@@ -395,14 +395,14 @@ class FormRunUpdateIntegrationAndPlaywrightTest {
                                             "displayMode", "TABULAR", "linkMode", "NONE", "readOnly", true)))));
             assertEquals(201, appForm.statusCode(), appForm.body());
 
-            assertEquals(201, post(http, base + "/api/v1/applications", Map.of(
+            assertEquals(201, post(http, base + "/datasheets/default/api/v1/applications", Map.of(
                     "id", "alerts-app",
                     "name", "Alerts App",
                     "homeFormId", "app-upd-form",
                     "formIds", List.of("app-upd-form"),
                     "readOnly", false)).statusCode());
 
-            assertEquals(201, post(http, base + "/api/v1/applications", Map.of(
+            assertEquals(201, post(http, base + "/datasheets/default/api/v1/applications", Map.of(
                     "id", "ro-alerts-app",
                     "name", "RO Alerts App",
                     "homeFormId", "app-upd-form",
@@ -418,25 +418,25 @@ class FormRunUpdateIntegrationAndPlaywrightTest {
             server.start();
             String base = server.getSelfUrl();
 
-            JsonNode runtime = json(get(http, base + "/api/v1/applications/alerts-app/runtime"));
+            JsonNode runtime = json(get(http, base + "/datasheets/default/api/v1/applications/alerts-app/runtime"));
             assertEquals(1, runtime.path("allowedUpdateIds").size());
             assertEquals("merge-threshold-alerts", runtime.path("allowedUpdateIds").get(0).asText());
             assertEquals(1, runtime.path("updates").size());
             assertEquals("merge-threshold-alerts", runtime.path("updates").get(0).path("id").asText());
 
-            assertEquals(200, get(http, base + "/api/v1/updates/merge-threshold-alerts").statusCode());
-            assertEquals(200, post(http, base + "/api/v1/updates/merge-threshold-alerts/preview",
+            assertEquals(200, get(http, base + "/datasheets/default/api/v1/updates/merge-threshold-alerts").statusCode());
+            assertEquals(200, post(http, base + "/datasheets/default/api/v1/updates/merge-threshold-alerts/preview",
                     Map.of("paramValues", Map.of("max_stock", 30, "note_tag", "API-DRY"))).statusCode());
-            assertEquals(200, post(http, base + "/api/v1/updates/merge-threshold-alerts/execute",
+            assertEquals(200, post(http, base + "/datasheets/default/api/v1/updates/merge-threshold-alerts/execute",
                     Map.of("paramValues", Map.of("max_stock", 30, "note_tag", "API-EXEC"))).statusCode());
 
             for (HttpResponse<String> blocked : List.of(
-                    get(http, base + "/api/v1/updates"),
-                    post(http, base + "/api/v1/updates", Map.of()),
-                    delete(http, base + "/api/v1/updates/merge-threshold-alerts"),
-                    get(http, base + "/api/v1/updates/blocked-upd"),
-                    post(http, base + "/api/v1/updates/blocked-upd/preview", Map.of()),
-                    post(http, base + "/api/v1/updates/blocked-upd/execute", Map.of()))) {
+                    get(http, base + "/datasheets/default/api/v1/updates"),
+                    post(http, base + "/datasheets/default/api/v1/updates", Map.of()),
+                    delete(http, base + "/datasheets/default/api/v1/updates/merge-threshold-alerts"),
+                    get(http, base + "/datasheets/default/api/v1/updates/blocked-upd"),
+                    post(http, base + "/datasheets/default/api/v1/updates/blocked-upd/preview", Map.of()),
+                    post(http, base + "/datasheets/default/api/v1/updates/blocked-upd/execute", Map.of()))) {
                 assertEquals(403, blocked.statusCode(), blocked.body());
                 assertTrue(blocked.body().contains("STANDALONE_APP_MODE"), blocked.body());
             }
@@ -467,15 +467,15 @@ class FormRunUpdateIntegrationAndPlaywrightTest {
             server.start();
             String base = server.getSelfUrl();
 
-            assertEquals(200, post(http, base + "/api/v1/updates/merge-threshold-alerts/preview",
+            assertEquals(200, post(http, base + "/datasheets/default/api/v1/updates/merge-threshold-alerts/preview",
                     Map.of("paramValues", Map.of("max_stock", 30, "note_tag", "RO-DRY"))).statusCode());
 
-            HttpResponse<String> blockedExec = post(http, base + "/api/v1/updates/merge-threshold-alerts/execute",
+            HttpResponse<String> blockedExec = post(http, base + "/datasheets/default/api/v1/updates/merge-threshold-alerts/execute",
                     Map.of("paramValues", Map.of("max_stock", 30, "note_tag", "RO-EXEC")));
             assertEquals(403, blockedExec.statusCode(), blockedExec.body());
             assertTrue(blockedExec.body().contains("STANDALONE_APP_MODE"));
 
-            HttpResponse<String> blockedInvoke = post(http, base + "/api/v1/updates/merge-threshold-alerts/invoke",
+            HttpResponse<String> blockedInvoke = post(http, base + "/datasheets/default/api/v1/updates/merge-threshold-alerts/invoke",
                     Map.of("paramValues", Map.of("max_stock", 30, "note_tag", "RO-INV")));
             assertEquals(403, blockedInvoke.statusCode(), blockedInvoke.body());
             assertTrue(blockedInvoke.body().contains("STANDALONE_APP_MODE"));

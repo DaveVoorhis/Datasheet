@@ -6,14 +6,15 @@ import java.time.Instant;
 import java.util.Map;
 
 /**
- * Event emitted over SSE ({@code /api/v1/stream/events}) and WebSocket
- * ({@code /api/v1/ws/grid}) whenever grid data, schemas, endpoints, hooks,
+ * Event emitted over SSE ({@code /datasheets/:dsId/api/v1/stream/events}) and WebSocket
+ * ({@code /datasheets/:dsId/api/v1/ws/grid}) whenever grid data, schemas, endpoints, hooks,
  * datasheets, or transactions change.
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record GridChangeEvent(
         long seq,
         String cellId,
+        String datasheetId,
         String eventType,
         String datasourceId,
         String tableName,
@@ -22,7 +23,12 @@ public record GridChangeEvent(
         String txId,
         Instant timestamp) {
 
-    public boolean matchesFilter(String dsFilter, String tableFilter) {
+    public boolean matchesFilter(String dsScope, String dsFilter, String tableFilter) {
+        if (dsScope != null && !dsScope.isBlank()
+                && datasheetId != null && !datasheetId.isBlank()
+                && !datasheetId.equalsIgnoreCase(dsScope.trim())) {
+            return false;
+        }
         if (dsFilter != null && !dsFilter.isBlank() && !"*".equals(dsFilter.trim())
                 && (datasourceId == null || !datasourceId.equalsIgnoreCase(dsFilter.trim()))) {
             return false;

@@ -226,7 +226,7 @@ public class DataCrudAndQueryTools implements McpToolModule {
             throw new ToolExecutionException("Insert rejected: " + res.rejectionReason(), details);
         }
         if (McpServerContext.shouldPersistCatalogMutation(canonical)) {
-            ctx.getDatasheetManager().persistActive();
+            ctx.getRuntime().persist();
         }
         return Map.of("status", "APPROVED", "row", res.row());
     }
@@ -264,7 +264,7 @@ public class DataCrudAndQueryTools implements McpToolModule {
             throw new ToolExecutionException("Update rejected: " + res.rejectionReason(), details);
         }
         if (McpServerContext.shouldPersistCatalogMutation(canonical)) {
-            ctx.getDatasheetManager().persistActive();
+            ctx.getRuntime().persist();
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("status", "APPROVED");
@@ -300,7 +300,7 @@ public class DataCrudAndQueryTools implements McpToolModule {
                     Map.of("status", "REJECTED", "reason", res.rejectionReason()));
         }
         if (McpServerContext.shouldPersistCatalogMutation(canonical)) {
-            ctx.getDatasheetManager().persistActive();
+            ctx.getRuntime().persist();
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("status", "APPROVED");

@@ -58,7 +58,7 @@ class EndpointFormsIntegrationAndPlaywrightTest {
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
 
             // 1. Hosted endpoint form-spec (PLUGIN, SQL, TABLE_RESOURCE)
-            JsonNode quoteSpec = getJson(http, baseUrl + "/api/v1/endpoints/ep-get-quote/form-spec");
+            JsonNode quoteSpec = getJson(http, baseUrl + "/datasheets/default/api/v1/endpoints/ep-get-quote/form-spec");
             assertEquals("HOSTED", quoteSpec.path("scope").asText());
             assertEquals("GET", quoteSpec.path("method").asText());
             assertEquals("NONE", quoteSpec.path("bodyMode").asText());
@@ -66,48 +66,48 @@ class EndpointFormsIntegrationAndPlaywrightTest {
             assertEquals("sku", quoteSpec.path("pathParams").get(0).path("name").asText());
             assertTrue(quoteSpec.path("queryParams").size() >= 2);
 
-            JsonNode patchPriceSpec = getJson(http, baseUrl + "/api/v1/endpoints/ep-patch-quote-price/form-spec");
+            JsonNode patchPriceSpec = getJson(http, baseUrl + "/datasheets/default/api/v1/endpoints/ep-patch-quote-price/form-spec");
             assertEquals("FIELDS", patchPriceSpec.path("bodyMode").asText());
             assertEquals("price", patchPriceSpec.path("bodyFields").get(0).path("name").asText());
             assertEquals("NUMBER_INPUT", patchPriceSpec.path("bodyFields").get(0).path("widgetType").asText());
 
-            JsonNode invPostSpec = getJson(http, baseUrl + "/api/v1/endpoints/ep-inventory-create/form-spec");
+            JsonNode invPostSpec = getJson(http, baseUrl + "/datasheets/default/api/v1/endpoints/ep-inventory-create/form-spec");
             assertEquals("FIELDS", invPostSpec.path("bodyMode").asText());
             assertTrue(invPostSpec.path("bodyFields").size() >= 5);
 
             // 2. External REST operation form-spec and invoke
-            JsonNode restQuoteSpec = getJson(http, baseUrl + "/api/v1/rest/inventory-api/operations/getQuote/form-spec");
+            JsonNode restQuoteSpec = getJson(http, baseUrl + "/datasheets/default/api/v1/rest/inventory-api/operations/getQuote/form-spec");
             assertEquals("REST_OPERATION", restQuoteSpec.path("scope").asText());
             assertEquals("inventory-api", restQuoteSpec.path("restId").asText());
             assertEquals("getQuote", restQuoteSpec.path("operationName").asText());
             assertEquals("sku", restQuoteSpec.path("pathParams").get(0).path("name").asText());
 
-            JsonNode restAdjustSpec = getJson(http, baseUrl + "/api/v1/rest/inventory-api/operations/adjustSkuPrice/form-spec");
+            JsonNode restAdjustSpec = getJson(http, baseUrl + "/datasheets/default/api/v1/rest/inventory-api/operations/adjustSkuPrice/form-spec");
             assertEquals("FIELDS", restAdjustSpec.path("bodyMode").asText());
             assertEquals("price", restAdjustSpec.path("bodyFields").get(0).path("name").asText());
 
-            HttpResponse<String> invokeGet = postJson(http, baseUrl + "/api/v1/rest/inventory-api/operations/getQuote/invoke", Map.of(
+            HttpResponse<String> invokeGet = postJson(http, baseUrl + "/datasheets/default/api/v1/rest/inventory-api/operations/getQuote/invoke", Map.of(
                     "pathParams", Map.of("sku", "SKU-1001"),
                     "queryParams", Map.of("qty", "3", "discount", "0.1")));
             assertEquals(200, invokeGet.statusCode(), invokeGet.body());
             assertTrue(invokeGet.body().contains("SKU-1001"), invokeGet.body());
 
-            HttpResponse<String> invokePatch = postJson(http, baseUrl + "/api/v1/rest/inventory-api/operations/adjustSkuPrice/invoke", Map.of(
+            HttpResponse<String> invokePatch = postJson(http, baseUrl + "/datasheets/default/api/v1/rest/inventory-api/operations/adjustSkuPrice/invoke", Map.of(
                     "pathParams", Map.of("sku", "SKU-1001"),
                     "body", Map.of("price", 47.0)));
             assertEquals(200, invokePatch.statusCode(), invokePatch.body());
 
-            HttpResponse<String> invokeMissingPath = postJson(http, baseUrl + "/api/v1/rest/inventory-api/operations/getQuote/invoke", Map.of(
+            HttpResponse<String> invokeMissingPath = postJson(http, baseUrl + "/datasheets/default/api/v1/rest/inventory-api/operations/getQuote/invoke", Map.of(
                     "pathParams", Map.of()));
             assertEquals(400, invokeMissingPath.statusCode(), invokeMissingPath.body());
 
-            HttpResponse<String> invokeUnknownOp = postJson(http, baseUrl + "/api/v1/rest/inventory-api/operations/nonexistent/invoke", Map.of());
+            HttpResponse<String> invokeUnknownOp = postJson(http, baseUrl + "/datasheets/default/api/v1/rest/inventory-api/operations/nonexistent/invoke", Map.of());
             assertEquals(404, invokeUnknownOp.statusCode(), invokeUnknownOp.body());
 
             // Read-only REST datasource blocks mutating operation invoke
-            HttpResponse<String> regRo = postJson(http, baseUrl + "/api/v1/rest", Map.of(
+            HttpResponse<String> regRo = postJson(http, baseUrl + "/datasheets/default/api/v1/rest", Map.of(
                     "id", "ro-api",
-                    "baseUrl", baseUrl + "/endpoints",
+                    "baseUrl", baseUrl + "/datasheets/default/endpoints",
                     "authType", "NONE",
                     "readOnly", true,
                     "resources", List.of(),
@@ -117,13 +117,13 @@ class EndpointFormsIntegrationAndPlaywrightTest {
                             "pathTemplate", "/quotes/{sku}/price",
                             "pathParams", List.of(Map.of("name", "sku", "required", true, "type", "string"))))));
             assertEquals(201, regRo.statusCode(), regRo.body());
-            HttpResponse<String> blockedRo = postJson(http, baseUrl + "/api/v1/rest/ro-api/operations/mutatePrice/invoke", Map.of(
+            HttpResponse<String> blockedRo = postJson(http, baseUrl + "/datasheets/default/api/v1/rest/ro-api/operations/mutatePrice/invoke", Map.of(
                     "pathParams", Map.of("sku", "SKU-1001"),
                     "body", Map.of("price", 46.0)));
             assertEquals(403, blockedRo.statusCode(), blockedRo.body());
 
             // 3. Generate forms (preview & save) via /api/v1/forms/generate
-            HttpResponse<String> genHostedPreview = postJson(http, baseUrl + "/api/v1/forms/generate", Map.of(
+            HttpResponse<String> genHostedPreview = postJson(http, baseUrl + "/datasheets/default/api/v1/forms/generate", Map.of(
                     "endpointId", "ep-patch-quote-price",
                     "layout", "COMPACT_2COL",
                     "save", false));
@@ -132,7 +132,7 @@ class EndpointFormsIntegrationAndPlaywrightTest {
             assertEquals("generated", hostedPreviewNode.path("status").asText());
             assertEquals("HOSTED", hostedPreviewNode.path("form").path("properties").path("endpointBinding").path("scope").asText());
 
-            HttpResponse<String> genRestSaved = postJson(http, baseUrl + "/api/v1/forms/generate", Map.of(
+            HttpResponse<String> genRestSaved = postJson(http, baseUrl + "/datasheets/default/api/v1/forms/generate", Map.of(
                     "id", "partner-adjust-form",
                     "restId", "inventory-api",
                     "operationName", "adjustSkuPrice",
@@ -141,10 +141,10 @@ class EndpointFormsIntegrationAndPlaywrightTest {
             assertEquals(201, genRestSaved.statusCode(), genRestSaved.body());
 
             // 4. Rename REST datasource updates generated form's endpointBinding and endpointCall.restId
-            HttpResponse<String> renameRes = postJson(http, baseUrl + "/api/v1/rest/inventory-api/rename", Map.of(
+            HttpResponse<String> renameRes = postJson(http, baseUrl + "/datasheets/default/api/v1/rest/inventory-api/rename", Map.of(
                     "newId", "warehouse-api"));
             assertEquals(200, renameRes.statusCode(), renameRes.body());
-            JsonNode reloadedForm = getJson(http, baseUrl + "/api/v1/forms/partner-adjust-form");
+            JsonNode reloadedForm = getJson(http, baseUrl + "/datasheets/default/api/v1/forms/partner-adjust-form");
             assertEquals("warehouse-api", reloadedForm.path("properties").path("endpointBinding").path("restId").asText());
             String callRestId = findFirstEndpointCallRestId(reloadedForm.path("cells"));
             assertEquals("warehouse-api", callRestId);
@@ -186,16 +186,16 @@ class EndpointFormsIntegrationAndPlaywrightTest {
             setup.start();
             String baseUrl = "http://127.0.0.1:" + setup.getActualPort();
 
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/forms/generate", Map.of(
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/forms/generate", Map.of(
                     "id", "sa-hosted-quote",
                     "endpointId", "ep-get-quote",
                     "save", true)).statusCode());
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/forms/generate", Map.of(
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/forms/generate", Map.of(
                     "id", "sa-rest-quote",
                     "restId", "inventory-api",
                     "operationName", "getQuote",
                     "save", true)).statusCode());
-            assertEquals(201, postJson(http, baseUrl + "/api/v1/applications", Map.of(
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/applications", Map.of(
                     "id", "quote-only-app",
                     "name", "Quote Only App",
                     "homeFormId", "sa-hosted-quote",
@@ -211,19 +211,19 @@ class EndpointFormsIntegrationAndPlaywrightTest {
 
             // Allowed hosted GET endpoint
             HttpResponse<String> allowedHosted = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/endpoints/quotes/SKU-1001?qty=2")).GET().build(),
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/endpoints/quotes/SKU-1001?qty=2")).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, allowedHosted.statusCode(), allowedHosted.body());
 
             // Blocked unreferenced hosted endpoint & blocked mutation in readOnly standalone app
             HttpResponse<String> blockedUnref = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/endpoints/inventory/low-stock")).GET().build(),
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/endpoints/inventory/low-stock")).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(403, blockedUnref.statusCode(), blockedUnref.body());
             assertTrue(blockedUnref.body().contains("STANDALONE_APP_MODE"));
 
             HttpResponse<String> blockedMut = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/endpoints/quotes/SKU-1001/price"))
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/endpoints/quotes/SKU-1001/price"))
                             .method("PATCH", HttpRequest.BodyPublishers.ofString("{\"price\":50}"))
                             .header("Content-Type", "application/json")
                             .build(),
@@ -231,13 +231,13 @@ class EndpointFormsIntegrationAndPlaywrightTest {
             assertEquals(403, blockedMut.statusCode(), blockedMut.body());
 
             // Allowed read-only REST operation invoke
-            HttpResponse<String> allowedRestOp = postJson(http, baseUrl + "/api/v1/rest/inventory-api/operations/getQuote/invoke", Map.of(
+            HttpResponse<String> allowedRestOp = postJson(http, baseUrl + "/datasheets/default/api/v1/rest/inventory-api/operations/getQuote/invoke", Map.of(
                     "pathParams", Map.of("sku", "SKU-1001"),
                     "queryParams", Map.of("qty", "2")));
             assertEquals(200, allowedRestOp.statusCode(), allowedRestOp.body());
 
             // Blocked unreferenced REST operation invoke
-            HttpResponse<String> blockedRestOp = postJson(http, baseUrl + "/api/v1/rest/inventory-api/operations/adjustSkuPrice/invoke", Map.of(
+            HttpResponse<String> blockedRestOp = postJson(http, baseUrl + "/datasheets/default/api/v1/rest/inventory-api/operations/adjustSkuPrice/invoke", Map.of(
                     "pathParams", Map.of("sku", "SKU-1001"),
                     "body", Map.of("price", 46)));
             assertEquals(403, blockedRestOp.statusCode(), blockedRestOp.body());

@@ -159,7 +159,7 @@ public class ResourceAndEndpointTools implements McpToolModule {
                 ExposedDatasourceResource saved = ctx.getExposedResourceService().expose(
                         cellId,
                         new ExposedResourceRequest(resourceName, dsId, description, includedTables, readOnly, allowQuery, enabled));
-                ctx.getDatasheetManager().persistActive();
+                ctx.getRuntime().persist();
                 return ctx.getExposedResourceService().toSummary(cellId, saved, false);
             }
             case "update" -> {
@@ -169,7 +169,7 @@ public class ResourceAndEndpointTools implements McpToolModule {
                 updates.remove("action");
                 updates.remove("resourceName");
                 ExposedDatasourceResource updated = ctx.getExposedResourceService().patch(resourceName, updates);
-                ctx.getDatasheetManager().persistActive();
+                ctx.getRuntime().persist();
                 return ctx.getExposedResourceService().toSummary(cellId, updated, false);
             }
             case "unexpose" -> {
@@ -179,7 +179,7 @@ public class ResourceAndEndpointTools implements McpToolModule {
                 if (!removed) {
                     throw new IllegalArgumentException("Exposed resource not found: " + resourceName);
                 }
-                ctx.getDatasheetManager().persistActive();
+                ctx.getRuntime().persist();
                 return Map.of("status", "unexposed", "resourceName", resourceName);
             }
             default -> throw new IllegalArgumentException("Unknown expose_resource action: " + action);
@@ -204,7 +204,7 @@ public class ResourceAndEndpointTools implements McpToolModule {
         String description = optText(args, "description");
 
         ExternalDsConfig cfg = ctx.getExternalDsDataService().link(id, resourceUri, peerBaseUrl, readOnly, description);
-        ctx.getDatasheetManager().persistActive();
+        ctx.getRuntime().persist();
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("status", "linked");
         out.put("id", cfg.id());
@@ -226,7 +226,7 @@ public class ResourceAndEndpointTools implements McpToolModule {
         out.put("endpoints", ctx.getEndpointRegistry().listAll());
         if (includeOpenApi) {
             out.put("openApi", OpenApiGenerator.generate(
-                    ctx.getConfig().cellId(), ctx.getConfig().selfBaseUrl(), ctx.getEndpointRegistry().listAll()));
+                    ctx.getConfig().cellId(), ctx.getCurrentDatasheetId(), ctx.getConfig().selfBaseUrl(), ctx.getEndpointRegistry().listAll()));
         }
         return out;
     }
@@ -240,7 +240,7 @@ public class ResourceAndEndpointTools implements McpToolModule {
                 map.remove("action");
                 EndpointDefinition def = JsonSupport.MAPPER.convertValue(map, EndpointDefinition.class);
                 EndpointDefinition saved = ctx.getEndpointRegistry().register(def);
-                ctx.getDatasheetManager().persistActive();
+                ctx.getRuntime().persist();
                 return Map.of("status", "registered", "endpoint", saved);
             }
             case "update" -> {
@@ -249,7 +249,7 @@ public class ResourceAndEndpointTools implements McpToolModule {
                 updates.remove("action");
                 updates.remove("endpointId");
                 EndpointDefinition updated = ctx.getEndpointRegistry().patch(endpointId, updates);
-                ctx.getDatasheetManager().persistActive();
+                ctx.getRuntime().persist();
                 return Map.of("status", "updated", "endpoint", updated);
             }
             case "delete" -> {
@@ -257,7 +257,7 @@ public class ResourceAndEndpointTools implements McpToolModule {
                 if (!ctx.getEndpointRegistry().remove(endpointId)) {
                     throw new IllegalArgumentException("Endpoint not found: " + endpointId);
                 }
-                ctx.getDatasheetManager().persistActive();
+                ctx.getRuntime().persist();
                 return Map.of("status", "deleted", "endpointId", endpointId);
             }
             default -> throw new IllegalArgumentException("Unknown manage_endpoint action: " + action);

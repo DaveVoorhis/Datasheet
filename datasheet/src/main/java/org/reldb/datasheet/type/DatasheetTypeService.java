@@ -73,6 +73,8 @@ public class DatasheetTypeService implements AutoCloseable {
     private final LogicExecutor logicExecutor;
     private final CellRegistry cellRegistry;
     @Setter
+    private volatile String datasheetId = "default";
+    @Setter
     private volatile GuardedMutationService mutationService;
 
     private final Map<String, CustomDatasheetTypeConfig> customTypes = new ConcurrentHashMap<>();
@@ -327,7 +329,7 @@ public class DatasheetTypeService implements AutoCloseable {
             out.put(builtin.name(), builtin);
         }
         for (CustomDatasheetTypeConfig cfg : listCustomTypeConfigs()) {
-            out.put(cfg.name(), cfg.toDefinition(cellId));
+            out.put(cfg.name(), cfg.toDefinition(cellId, datasheetId));
         }
         for (DatasheetTypeDefinition discovered : getDiscoveredTypesCached()) {
             if (discovered != null && !isBuiltInName(discovered.name())
@@ -360,7 +362,7 @@ public class DatasheetTypeService implements AutoCloseable {
         }
         CustomDatasheetTypeConfig custom = customTypes.get(norm);
         if (custom != null) {
-            return Optional.of(custom.toDefinition(cellId));
+            return Optional.of(custom.toDefinition(cellId, datasheetId));
         }
         if (suppressedPluginTypes.contains(norm)) {
             return Optional.empty();
@@ -497,7 +499,7 @@ public class DatasheetTypeService implements AutoCloseable {
 
         String uri = incoming.sourceUri();
         if (uri == null && incoming.shareable() && cellId != null && !cellId.isBlank()) {
-            uri = CellUri.forType(cellId, name).toString();
+            uri = CellUri.forType(cellId, datasheetId, name).toString();
         }
         CustomDatasheetTypeConfig normalized = new CustomDatasheetTypeConfig(
                 name,
@@ -547,7 +549,7 @@ public class DatasheetTypeService implements AutoCloseable {
                     discovered.gitRepo(), discovered.gitCommitHash(), discovered.config(), shareable,
                     discovered.sourceCellId(), null);
         }
-        CustomDatasheetTypeConfig updated = existing.withShareable(shareable, cellId);
+        CustomDatasheetTypeConfig updated = existing.withShareable(shareable, cellId, datasheetId);
         customTypes.put(norm, updated);
         return updated;
     }
@@ -584,7 +586,13 @@ public class DatasheetTypeService implements AutoCloseable {
     public List<DatasheetTypeDefinition> discoverPeerSharedTypes(String peerOrUrl) {
         String baseUrl = resolveBaseUrl(peerOrUrl);
         boolean sendAuth = isRegisteredPeerUrl(peerOrUrl, baseUrl);
-        JsonNode root = getJson(baseUrl + "/api/v1/types/shared", sendAuth);
+        String targetDsId = extractDatasheetIdHint(peerOrUrl);
+        if (targetDsId == null) {
+            JsonNode infoNode = getJson(baseUrl + "/api/v1/cell/info", sendAuth);
+            targetDsId = infoNode.path("defaultDatasheetId").asText("default");
+        }
+        JsonNode root = getJson(baseUrl + "/datasheets/"
+                + UrlPathSupport.encodePathSegment(targetDsId) + "/api/v1/types/shared", sendAuth);
         JsonNode typesNode = root.has("types") ? root.get("types") : root;
         if (typesNode == null || !typesNode.isArray()) {
             return List.of();
@@ -599,21 +607,29 @@ public class DatasheetTypeService implements AutoCloseable {
     }
 
     /**
-     * Links a shareable type from a peer Cell ({@code ds://<cellId>/types/<typeName>}) into the active Datasheet.
+     * Links a shareable type from a peer Cell ({@code ds://<cellId>/datasheets/<dsId>/types/<typeName>}) into this Datasheet.
      */
     public CustomDatasheetTypeConfig linkRemoteType(String rawUri, String peerBaseUrl, String localNameOverride) {
         CellUri uri = CellUri.parse(rawUri);
+        if (!uri.hasDatasheetScope()) {
+            throw new IllegalArgumentException(
+                    "Expected ds://<cellId>/datasheets/<dsId>/types/<typeName> URI, got: " + rawUri);
+        }
         String peerCellId = uri.getCellId();
+        String remoteDsId = uri.getDatasheetId();
         String remoteTypeName = uri.isTypeUri() ? uri.getTypeName() : uri.getFunctionName();
         if (remoteTypeName == null || remoteTypeName.isBlank()) {
-            throw new IllegalArgumentException("Expected ds://<cellId>/types/<typeName> URI, got: " + rawUri);
+            throw new IllegalArgumentException(
+                    "Expected ds://<cellId>/datasheets/<dsId>/types/<typeName> URI, got: " + rawUri);
         }
         String resolvedBaseUrl = resolveBaseUrlForLink(peerCellId, peerBaseUrl);
         if (peerBaseUrl != null && !peerBaseUrl.isBlank()) {
             cellRegistry.register(peerCellId, resolvedBaseUrl);
         }
 
-        JsonNode remoteNode = getJson(resolvedBaseUrl + "/api/v1/types/"
+        JsonNode remoteNode = getJson(resolvedBaseUrl + "/datasheets/"
+                + UrlPathSupport.encodePathSegment(remoteDsId)
+                + "/api/v1/types/"
                 + UrlPathSupport.encodePathSegment(remoteTypeName.trim().toUpperCase(Locale.ROOT)), true);
         DatasheetTypeDefinition remoteDef = mapper.convertValue(
                 remoteNode.has("type") ? remoteNode.get("type") : remoteNode,
@@ -627,7 +643,7 @@ public class DatasheetTypeService implements AutoCloseable {
         }
         validateSqlType(remoteDef.defaultSqlType(), targetName);
         Pattern compiledPattern = compilePattern(remoteDef.pattern(), targetName);
-        String canonicalUri = CellUri.forType(peerCellId, remoteDef.name()).toString();
+        String canonicalUri = CellUri.forType(peerCellId, remoteDsId, remoteDef.name()).toString();
         CustomDatasheetTypeConfig linked = new CustomDatasheetTypeConfig(
                 targetName,
                 remoteDef.baseType(),
@@ -803,8 +819,10 @@ public class DatasheetTypeService implements AutoCloseable {
             Optional<String> baseUrlOpt = cellRegistry.resolveBaseUrl(def.sourceCellId());
             if (baseUrlOpt.isPresent()) {
                 try {
-                    String remoteName = def.sourceUri() != null ? CellUri.parse(def.sourceUri()).getTypeName() : def.name();
-                    return postRemoteTypeOperation(baseUrlOpt.get(), remoteName, "validate",
+                    CellUri parsed = def.sourceUri() != null ? CellUri.parse(def.sourceUri()) : null;
+                    String remoteDsId = (parsed != null && parsed.hasDatasheetScope()) ? parsed.getDatasheetId() : "default";
+                    String remoteName = (parsed != null && parsed.getTypeName() != null) ? parsed.getTypeName() : def.name();
+                    return postRemoteTypeOperation(baseUrlOpt.get(), remoteDsId, remoteName, "validate",
                             Map.of("value", value == null ? "" : value,
                                     "nullValue", value == null,
                                     "datasourceId", datasourceId == null ? "" : datasourceId,
@@ -840,8 +858,10 @@ public class DatasheetTypeService implements AutoCloseable {
             Optional<String> baseUrlOpt = cellRegistry.resolveBaseUrl(def.sourceCellId());
             if (baseUrlOpt.isPresent()) {
                 try {
-                    String remoteName = def.sourceUri() != null ? CellUri.parse(def.sourceUri()).getTypeName() : def.name();
-                    return postRemoteTypeOperation(baseUrlOpt.get(), remoteName, "format", Map.of("value", value));
+                    CellUri parsed = def.sourceUri() != null ? CellUri.parse(def.sourceUri()) : null;
+                    String remoteDsId = (parsed != null && parsed.hasDatasheetScope()) ? parsed.getDatasheetId() : "default";
+                    String remoteName = (parsed != null && parsed.getTypeName() != null) ? parsed.getTypeName() : def.name();
+                    return postRemoteTypeOperation(baseUrlOpt.get(), remoteDsId, remoteName, "format", Map.of("value", value));
                 } catch (Exception ignored) {
                     // Fallback below
                 }
@@ -1143,6 +1163,31 @@ public class DatasheetTypeService implements AutoCloseable {
         return false;
     }
 
+    private static String extractDatasheetIdHint(String peerOrUrl) {
+        if (peerOrUrl == null || peerOrUrl.isBlank()) {
+            return null;
+        }
+        String trimmed = peerOrUrl.trim();
+        if (trimmed.toLowerCase(Locale.ROOT).startsWith("ds://")) {
+            CellUri parsed = CellUri.parse(trimmed);
+            return parsed.hasDatasheetScope() ? parsed.getDatasheetId() : null;
+        }
+        try {
+            URI u = URI.create(trimmed);
+            String path = u.getRawPath();
+            if (path != null) {
+                String[] parts = path.split("/");
+                for (int i = 0; i < parts.length - 1; i++) {
+                    if ("datasheets".equalsIgnoreCase(parts[i]) && !parts[i + 1].isBlank()) {
+                        return UrlPathSupport.decodePathSegment(parts[i + 1]);
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
     private String resolveBaseUrl(String peerOrUrl) {
         String trimmed = peerOrUrl == null ? "" : peerOrUrl.trim();
         if (trimmed.isEmpty()) {
@@ -1150,7 +1195,9 @@ public class DatasheetTypeService implements AutoCloseable {
         }
         if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
             UrlPathSupport.assertSafeOutboundUrl(trimmed);
-            return trimmed.endsWith("/") ? trimmed.substring(0, trimmed.length() - 1) : trimmed;
+            URI parsed = URI.create(trimmed);
+            String origin = parsed.getScheme() + "://" + parsed.getAuthority();
+            return origin.endsWith("/") ? origin.substring(0, origin.length() - 1) : origin;
         }
         String targetCellId = trimmed.toLowerCase(Locale.ROOT).startsWith("ds://")
                 ? CellUri.parse(trimmed).getCellId()
@@ -1225,10 +1272,13 @@ public class DatasheetTypeService implements AutoCloseable {
 
     private DatasheetTypeResponse postRemoteTypeOperation(
             String baseUrl,
+            String remoteDatasheetId,
             String typeName,
             String opPath,
             Map<String, Object> body) throws Exception {
-        String url = baseUrl + "/api/v1/types/"
+        String url = baseUrl + "/datasheets/"
+                + UrlPathSupport.encodePathSegment(remoteDatasheetId)
+                + "/api/v1/types/"
                 + UrlPathSupport.encodePathSegment(typeName) + "/" + opPath;
         UrlPathSupport.assertSafeOutboundUrl(url);
         HttpRequest.Builder req = HttpRequest.newBuilder(URI.create(url))

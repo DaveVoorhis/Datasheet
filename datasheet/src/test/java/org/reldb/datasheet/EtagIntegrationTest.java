@@ -101,10 +101,10 @@ class EtagIntegrationTest {
             // 2. Static webroot assets, Plotly bundle, manifests, cell/info, OpenAPI, ERD
             for (String path : List.of(
                     "/styles.css", "/logo.svg", "/vendor/plotly.min.js",
-                    "/manifest.webmanifest", "/apps/operations-portal/manifest.webmanifest",
-                    "/api/v1/cell/info", "/api/v1/endpoints/openapi.json",
-                    "/api/v1/datasources/inventory/erd",
-                    "/api/v1/datasources/inventory/tables/Inventory/schema")) {
+                    "/manifest.webmanifest", "/datasheets/default/apps/operations-portal/manifest.webmanifest",
+                    "/api/v1/cell/info", "/datasheets/default/api/v1/endpoints/openapi.json",
+                    "/datasheets/default/api/v1/datasources/inventory/erd",
+                    "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/schema")) {
                 HttpResponse<byte[]> first = http.send(
                         HttpRequest.newBuilder(URI.create(base + path)).GET().build(),
                         HttpResponse.BodyHandlers.ofByteArray());
@@ -133,12 +133,12 @@ class EtagIntegrationTest {
 
             // 3. Content negotiation produces distinct ETags and Vary: Accept
             HttpResponse<byte[]> jsonSchema = http.send(
-                    HttpRequest.newBuilder(URI.create(base + "/api/v1/datasources/inventory/tables/Inventory/schema"))
+                    HttpRequest.newBuilder(URI.create(base + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/schema"))
                             .header("Accept", "application/json")
                             .GET().build(),
                     HttpResponse.BodyHandlers.ofByteArray());
             HttpResponse<byte[]> cborSchema = http.send(
-                    HttpRequest.newBuilder(URI.create(base + "/api/v1/datasources/inventory/tables/Inventory/schema"))
+                    HttpRequest.newBuilder(URI.create(base + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/schema"))
                             .header("Accept", "application/cbor")
                             .GET().build(),
                     HttpResponse.BodyHandlers.ofByteArray());
@@ -148,31 +148,31 @@ class EtagIntegrationTest {
             assertTrue(cborEtag.endsWith("-cbor\""), cborEtag);
             assertTrue(cborSchema.headers().firstValue("Vary").orElse("").toLowerCase().contains("accept"));
             assertEquals(304, http.send(
-                    HttpRequest.newBuilder(URI.create(base + "/api/v1/datasources/inventory/tables/Inventory/schema"))
+                    HttpRequest.newBuilder(URI.create(base + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/schema"))
                             .header("Accept", "application/cbor")
                             .header("If-None-Match", cborEtag)
                             .GET().build(),
                     HttpResponse.BodyHandlers.ofByteArray()).statusCode());
             assertEquals(200, http.send(
-                    HttpRequest.newBuilder(URI.create(base + "/api/v1/datasources/inventory/tables/Inventory/schema"))
+                    HttpRequest.newBuilder(URI.create(base + "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/schema"))
                             .header("Accept", "application/cbor")
                             .header("If-None-Match", jsonEtag)
                             .GET().build(),
                     HttpResponse.BodyHandlers.ofByteArray()).statusCode());
 
             // 4. Application & PWA icons: 200 -> 304 -> icon change invalidates ETag
-            assertEquals(201, sendJson(http, "POST", base + "/api/v1/applications", Map.of(
+            assertEquals(201, sendJson(http, "POST", base + "/datasheets/default/api/v1/applications", Map.of(
                     "id", "etag-icon-app", "name", "ETag Icon App", "homeFormId", "inventory-manager-cb"), null).statusCode());
             byte[] png1 = createSamplePngBytes(0xFF0F766E);
             assertEquals(200, http.send(
-                    HttpRequest.newBuilder(URI.create(base + "/api/v1/applications/etag-icon-app/icon"))
+                    HttpRequest.newBuilder(URI.create(base + "/datasheets/default/api/v1/applications/etag-icon-app/icon"))
                             .header("Content-Type", "image/png")
                             .PUT(HttpRequest.BodyPublishers.ofByteArray(png1)).build(),
                     HttpResponse.BodyHandlers.ofString()).statusCode());
             for (String iconPath : List.of(
-                    "/api/v1/applications/etag-icon-app/icon",
-                    "/apps/etag-icon-app/icon.svg",
-                    "/apps/etag-icon-app/icons/icon-192.png")) {
+                    "/datasheets/default/api/v1/applications/etag-icon-app/icon",
+                    "/datasheets/default/apps/etag-icon-app/icon.svg",
+                    "/datasheets/default/apps/etag-icon-app/icons/icon-192.png")) {
                 HttpResponse<byte[]> r1 = http.send(
                         HttpRequest.newBuilder(URI.create(base + iconPath)).GET().build(),
                         HttpResponse.BodyHandlers.ofByteArray());
@@ -185,16 +185,16 @@ class EtagIntegrationTest {
                         HttpResponse.BodyHandlers.ofByteArray()).statusCode(), iconPath);
             }
             String oldIconEtag = http.send(
-                    HttpRequest.newBuilder(URI.create(base + "/api/v1/applications/etag-icon-app/icon")).GET().build(),
+                    HttpRequest.newBuilder(URI.create(base + "/datasheets/default/api/v1/applications/etag-icon-app/icon")).GET().build(),
                     HttpResponse.BodyHandlers.ofByteArray()).headers().firstValue("ETag").orElse("");
             byte[] png2 = createSamplePngBytes(0xFF2563EB);
             assertEquals(200, http.send(
-                    HttpRequest.newBuilder(URI.create(base + "/api/v1/applications/etag-icon-app/icon"))
+                    HttpRequest.newBuilder(URI.create(base + "/datasheets/default/api/v1/applications/etag-icon-app/icon"))
                             .header("Content-Type", "image/png")
                             .PUT(HttpRequest.BodyPublishers.ofByteArray(png2)).build(),
                     HttpResponse.BodyHandlers.ofString()).statusCode());
             HttpResponse<byte[]> changedIcon = http.send(
-                    HttpRequest.newBuilder(URI.create(base + "/api/v1/applications/etag-icon-app/icon"))
+                    HttpRequest.newBuilder(URI.create(base + "/datasheets/default/api/v1/applications/etag-icon-app/icon"))
                             .header("If-None-Match", oldIconEtag).GET().build(),
                     HttpResponse.BodyHandlers.ofByteArray());
             assertEquals(200, changedIcon.statusCode());
@@ -217,162 +217,162 @@ class EtagIntegrationTest {
                     }
                     """;
             // Missing file with If-Match: * must return 412
-            assertEquals(412, sendJson(http, "PUT", base + "/api/v1/code/files/missing-etag-file.txt",
+            assertEquals(412, sendJson(http, "PUT", base + "/datasheets/default/api/v1/code/files/missing-etag-file.txt",
                     Map.of("content", "x", "autoBuild", false), Map.of("If-Match", "*")).statusCode());
 
-            HttpResponse<String> putPlugin = sendJson(http, "PUT", base + "/api/v1/code/files/" + codeRel,
+            HttpResponse<String> putPlugin = sendJson(http, "PUT", base + "/datasheets/default/api/v1/code/files/" + codeRel,
                     Map.of("content", pluginSrc, "autoBuild", true), null);
             assertEquals(200, putPlugin.statusCode(), putPlugin.body());
             String codeEtag1 = putPlugin.headers().firstValue("ETag").orElse("");
             assertTrue(HttpEtagSupport.isStrongEtag(codeEtag1), codeEtag1);
 
             HttpResponse<String> readPlugin304 = http.send(
-                    HttpRequest.newBuilder(URI.create(base + "/api/v1/code/files/" + codeRel))
+                    HttpRequest.newBuilder(URI.create(base + "/datasheets/default/api/v1/code/files/" + codeRel))
                             .header("If-None-Match", codeEtag1).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(304, readPlugin304.statusCode());
 
             // Weak If-Match rejected with 412
-            assertEquals(412, sendJson(http, "PUT", base + "/api/v1/code/files/" + codeRel,
+            assertEquals(412, sendJson(http, "PUT", base + "/datasheets/default/api/v1/code/files/" + codeRel,
                     Map.of("content", pluginSrc + "// weak", "autoBuild", false),
                     Map.of("If-Match", "W/" + codeEtag1)).statusCode());
 
             // Stale If-Match rejected with 412 + current ETag
-            HttpResponse<String> staleCodePut = sendJson(http, "PUT", base + "/api/v1/code/files/" + codeRel,
+            HttpResponse<String> staleCodePut = sendJson(http, "PUT", base + "/datasheets/default/api/v1/code/files/" + codeRel,
                     Map.of("content", pluginSrc + "// stale", "autoBuild", false),
                     Map.of("If-Match", "\"0000\""));
             assertEquals(412, staleCodePut.statusCode());
             assertEquals(codeEtag1, staleCodePut.headers().firstValue("ETag").orElse(""));
 
             // Legacy JSON expectedSha256 mismatch still returns 409
-            assertEquals(409, sendJson(http, "PUT", base + "/api/v1/code/files/" + codeRel,
+            assertEquals(409, sendJson(http, "PUT", base + "/datasheets/default/api/v1/code/files/" + codeRel,
                     Map.of("content", pluginSrc + "// sha", "expectedSha256", "deadbeef", "autoBuild", false),
                     null).statusCode());
 
             // Matching quoted If-Match succeeds with new ETag
             String tempRel = "temp-etag-check.txt";
-            HttpResponse<String> putTemp1 = sendJson(http, "PUT", base + "/api/v1/code/files/" + tempRel,
+            HttpResponse<String> putTemp1 = sendJson(http, "PUT", base + "/datasheets/default/api/v1/code/files/" + tempRel,
                     Map.of("content", "v1", "autoBuild", false), null);
             assertEquals(200, putTemp1.statusCode());
             String tempEtag1 = putTemp1.headers().firstValue("ETag").orElse("");
-            HttpResponse<String> putTemp2 = sendJson(http, "PUT", base + "/api/v1/code/files/" + tempRel,
+            HttpResponse<String> putTemp2 = sendJson(http, "PUT", base + "/datasheets/default/api/v1/code/files/" + tempRel,
                     Map.of("content", "v2", "autoBuild", false), Map.of("If-Match", tempEtag1));
             assertEquals(200, putTemp2.statusCode());
             String tempEtag2 = putTemp2.headers().firstValue("ETag").orElse("");
             assertNotEquals(tempEtag1, tempEtag2);
             assertEquals(412, http.send(
-                    HttpRequest.newBuilder(URI.create(base + "/api/v1/code/files/" + tempRel))
+                    HttpRequest.newBuilder(URI.create(base + "/datasheets/default/api/v1/code/files/" + tempRel))
                             .header("If-Match", tempEtag1).DELETE().build(),
                     HttpResponse.BodyHandlers.ofString()).statusCode());
             assertEquals(200, http.send(
-                    HttpRequest.newBuilder(URI.create(base + "/api/v1/code/files/" + tempRel))
+                    HttpRequest.newBuilder(URI.create(base + "/datasheets/default/api/v1/code/files/" + tempRel))
                             .header("If-Match", tempEtag2).DELETE().build(),
                     HttpResponse.BodyHandlers.ofString()).statusCode());
 
             // 6. Definitions (Application, Form, Report, View) and raw .txt File datasource
             HttpResponse<String> getApp = http.send(
-                    HttpRequest.newBuilder(URI.create(base + "/api/v1/applications/etag-icon-app")).GET().build(),
+                    HttpRequest.newBuilder(URI.create(base + "/datasheets/default/api/v1/applications/etag-icon-app")).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             String appEtag = getApp.headers().firstValue("ETag").orElse("");
             assertEquals(304, http.send(
-                    HttpRequest.newBuilder(URI.create(base + "/api/v1/applications/etag-icon-app"))
+                    HttpRequest.newBuilder(URI.create(base + "/datasheets/default/api/v1/applications/etag-icon-app"))
                             .header("If-None-Match", appEtag).GET().build(),
                     HttpResponse.BodyHandlers.ofString()).statusCode());
-            assertEquals(412, sendJson(http, "PATCH", base + "/api/v1/applications/etag-icon-app",
+            assertEquals(412, sendJson(http, "PATCH", base + "/datasheets/default/api/v1/applications/etag-icon-app",
                     Map.of("name", "Bad"), Map.of("If-Match", "\"stale\"")).statusCode());
-            HttpResponse<String> updApp = sendJson(http, "PATCH", base + "/api/v1/applications/etag-icon-app",
+            HttpResponse<String> updApp = sendJson(http, "PATCH", base + "/datasheets/default/api/v1/applications/etag-icon-app",
                     Map.of("name", "ETag Icon App Updated"), Map.of("If-Match", appEtag));
             assertEquals(200, updApp.statusCode());
             String appEtag2 = updApp.headers().firstValue("ETag").orElse("");
             assertNotEquals(appEtag, appEtag2);
             assertEquals(412, http.send(
-                    HttpRequest.newBuilder(URI.create(base + "/api/v1/applications/etag-icon-app"))
+                    HttpRequest.newBuilder(URI.create(base + "/datasheets/default/api/v1/applications/etag-icon-app"))
                             .header("If-Match", appEtag).DELETE().build(),
                     HttpResponse.BodyHandlers.ofString()).statusCode());
             assertEquals(200, http.send(
-                    HttpRequest.newBuilder(URI.create(base + "/api/v1/applications/etag-icon-app"))
+                    HttpRequest.newBuilder(URI.create(base + "/datasheets/default/api/v1/applications/etag-icon-app"))
                             .header("If-Match", appEtag2).DELETE().build(),
                     HttpResponse.BodyHandlers.ofString()).statusCode());
 
             // Form create -> GET 304 -> PATCH 412/200 -> DELETE 412/200
-            HttpResponse<String> createForm = sendJson(http, "POST", base + "/api/v1/forms",
+            HttpResponse<String> createForm = sendJson(http, "POST", base + "/datasheets/default/api/v1/forms",
                     Map.of("id", "etag-form", "title", "ETag Form"), null);
             assertEquals(201, createForm.statusCode(), createForm.body());
             String formEtag = createForm.headers().firstValue("ETag").orElse("");
             assertTrue(HttpEtagSupport.isStrongEtag(formEtag));
             assertEquals(304, http.send(
-                    HttpRequest.newBuilder(URI.create(base + "/api/v1/forms/etag-form"))
+                    HttpRequest.newBuilder(URI.create(base + "/datasheets/default/api/v1/forms/etag-form"))
                             .header("If-None-Match", formEtag).GET().build(),
                     HttpResponse.BodyHandlers.ofString()).statusCode());
-            assertEquals(412, sendJson(http, "PATCH", base + "/api/v1/forms/etag-form",
+            assertEquals(412, sendJson(http, "PATCH", base + "/datasheets/default/api/v1/forms/etag-form",
                     Map.of("title", "Fail"), Map.of("If-Match", "\"wrong\"")).statusCode());
-            HttpResponse<String> patchForm = sendJson(http, "PATCH", base + "/api/v1/forms/etag-form",
+            HttpResponse<String> patchForm = sendJson(http, "PATCH", base + "/datasheets/default/api/v1/forms/etag-form",
                     Map.of("title", "ETag Form v2"), Map.of("If-Match", formEtag));
             assertEquals(200, patchForm.statusCode());
             String formEtag2 = patchForm.headers().firstValue("ETag").orElse("");
             assertEquals(200, http.send(
-                    HttpRequest.newBuilder(URI.create(base + "/api/v1/forms/etag-form"))
+                    HttpRequest.newBuilder(URI.create(base + "/datasheets/default/api/v1/forms/etag-form"))
                             .header("If-Match", formEtag2).DELETE().build(),
                     HttpResponse.BodyHandlers.ofString()).statusCode());
 
             // Report create -> GET 304 -> PATCH 412/200 -> DELETE
-            HttpResponse<String> createReport = sendJson(http, "POST", base + "/api/v1/reports",
+            HttpResponse<String> createReport = sendJson(http, "POST", base + "/datasheets/default/api/v1/reports",
                     Map.of("id", "etag-report", "title", "ETag Report", "datasourceId", "inventory", "tableName", "Inventory"), null);
             assertEquals(201, createReport.statusCode(), createReport.body());
             String rptEtag = createReport.headers().firstValue("ETag").orElse("");
             assertEquals(304, http.send(
-                    HttpRequest.newBuilder(URI.create(base + "/api/v1/reports/etag-report"))
+                    HttpRequest.newBuilder(URI.create(base + "/datasheets/default/api/v1/reports/etag-report"))
                             .header("If-None-Match", rptEtag).GET().build(),
                     HttpResponse.BodyHandlers.ofString()).statusCode());
-            assertEquals(412, sendJson(http, "PATCH", base + "/api/v1/reports/etag-report",
+            assertEquals(412, sendJson(http, "PATCH", base + "/datasheets/default/api/v1/reports/etag-report",
                     Map.of("title", "Fail"), Map.of("If-Match", "\"wrong\"")).statusCode());
-            HttpResponse<String> patchReport = sendJson(http, "PATCH", base + "/api/v1/reports/etag-report",
+            HttpResponse<String> patchReport = sendJson(http, "PATCH", base + "/datasheets/default/api/v1/reports/etag-report",
                     Map.of("title", "ETag Report v2"), Map.of("If-Match", rptEtag));
             assertEquals(200, patchReport.statusCode());
             String rptEtag2 = patchReport.headers().firstValue("ETag").orElse("");
             assertEquals(200, http.send(
-                    HttpRequest.newBuilder(URI.create(base + "/api/v1/reports/etag-report"))
+                    HttpRequest.newBuilder(URI.create(base + "/datasheets/default/api/v1/reports/etag-report"))
                             .header("If-Match", rptEtag2).DELETE().build(),
                     HttpResponse.BodyHandlers.ofString()).statusCode());
 
             // View create -> GET 304 -> PATCH 412/200 -> DELETE
-            HttpResponse<String> createView = sendJson(http, "POST", base + "/api/v1/views",
+            HttpResponse<String> createView = sendJson(http, "POST", base + "/datasheets/default/api/v1/views",
                     Map.of("id", "etag-view", "kind", "SQL_QUERY", "sourceDatasourceId", "inventory",
                             "sql", "SELECT * FROM Inventory", "materialized", false), null);
             assertEquals(201, createView.statusCode(), createView.body());
             String viewEtag = createView.headers().firstValue("ETag").orElse("");
             assertEquals(304, http.send(
-                    HttpRequest.newBuilder(URI.create(base + "/api/v1/views/etag-view"))
+                    HttpRequest.newBuilder(URI.create(base + "/datasheets/default/api/v1/views/etag-view"))
                             .header("If-None-Match", viewEtag).GET().build(),
                     HttpResponse.BodyHandlers.ofString()).statusCode());
-            assertEquals(412, sendJson(http, "PATCH", base + "/api/v1/views/etag-view",
+            assertEquals(412, sendJson(http, "PATCH", base + "/datasheets/default/api/v1/views/etag-view",
                     Map.of("description", "bad"), Map.of("If-Match", "\"bad\"")).statusCode());
-            HttpResponse<String> patchView = sendJson(http, "PATCH", base + "/api/v1/views/etag-view",
+            HttpResponse<String> patchView = sendJson(http, "PATCH", base + "/datasheets/default/api/v1/views/etag-view",
                     Map.of("description", "updated"), Map.of("If-Match", viewEtag));
             assertEquals(200, patchView.statusCode());
             String viewEtag2 = patchView.headers().firstValue("ETag").orElse("");
             assertEquals(200, http.send(
-                    HttpRequest.newBuilder(URI.create(base + "/api/v1/views/etag-view"))
+                    HttpRequest.newBuilder(URI.create(base + "/datasheets/default/api/v1/views/etag-view"))
                             .header("If-Match", viewEtag2).DELETE().build(),
                     HttpResponse.BodyHandlers.ofString()).statusCode());
 
             // Raw .txt File datasource GET 304 + PUT If-Match 412/200
             Path txtFile = tempDir.resolve("etag-notes.txt");
             Files.writeString(txtFile, "line1\nline2\n", StandardCharsets.UTF_8);
-            assertEquals(201, sendJson(http, "POST", base + "/api/v1/files",
+            assertEquals(201, sendJson(http, "POST", base + "/datasheets/default/api/v1/files",
                     Map.of("id", "etag-notes", "filePath", txtFile.toString(), "format", "TXT", "txtMode", "TEXT"), null).statusCode());
             HttpResponse<String> getTxt = http.send(
-                    HttpRequest.newBuilder(URI.create(base + "/api/v1/files/etag-notes/text")).GET().build(),
+                    HttpRequest.newBuilder(URI.create(base + "/datasheets/default/api/v1/files/etag-notes/text")).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, getTxt.statusCode(), getTxt.body());
             String txtEtag = getTxt.headers().firstValue("ETag").orElse("");
             assertEquals(304, http.send(
-                    HttpRequest.newBuilder(URI.create(base + "/api/v1/files/etag-notes/text"))
+                    HttpRequest.newBuilder(URI.create(base + "/datasheets/default/api/v1/files/etag-notes/text"))
                             .header("If-None-Match", txtEtag).GET().build(),
                     HttpResponse.BodyHandlers.ofString()).statusCode());
-            assertEquals(412, sendJson(http, "PUT", base + "/api/v1/files/etag-notes/text",
+            assertEquals(412, sendJson(http, "PUT", base + "/datasheets/default/api/v1/files/etag-notes/text",
                     Map.of("content", "bad"), Map.of("If-Match", "\"stale\"")).statusCode());
-            HttpResponse<String> putTxt = sendJson(http, "PUT", base + "/api/v1/files/etag-notes/text",
+            HttpResponse<String> putTxt = sendJson(http, "PUT", base + "/datasheets/default/api/v1/files/etag-notes/text",
                     Map.of("content", "line1\nline2\nline3\n"), Map.of("If-Match", txtEtag));
             assertEquals(200, putTxt.statusCode(), putTxt.body());
             assertNotEquals(txtEtag, putTxt.headers().firstValue("ETag").orElse(""));
@@ -383,12 +383,12 @@ class EtagIntegrationTest {
                     "EtagEchoEndpointPlugin", null, null, null, Map.of(), null, null, "jvm-inprocess",
                     "ETag plugin test", null, null, true, false));
             HttpResponse<String> pl1 = http.send(
-                    HttpRequest.newBuilder(URI.create(base + "/endpoints/etag-plugin")).GET().build(),
+                    HttpRequest.newBuilder(URI.create(base + "/datasheets/default/endpoints/etag-plugin")).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, pl1.statusCode(), pl1.body());
             assertEquals("\"plugin-v1\"", pl1.headers().firstValue("ETag").orElse(""));
             HttpResponse<String> pl304 = http.send(
-                    HttpRequest.newBuilder(URI.create(base + "/endpoints/etag-plugin"))
+                    HttpRequest.newBuilder(URI.create(base + "/datasheets/default/endpoints/etag-plugin"))
                             .header("If-None-Match", "\"plugin-v1\"").GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(304, pl304.statusCode());
@@ -399,31 +399,31 @@ class EtagIntegrationTest {
                     null, "inventory", null, "SELECT sku, price FROM Inventory ORDER BY sku",
                     Map.of(), null, null, null, "ETag SQL test", null, null, true, false));
             HttpResponse<String> sql1 = http.send(
-                    HttpRequest.newBuilder(URI.create(base + "/endpoints/etag-sql")).GET().build(),
+                    HttpRequest.newBuilder(URI.create(base + "/datasheets/default/endpoints/etag-sql")).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, sql1.statusCode(), sql1.body());
             String sqlEtag = sql1.headers().firstValue("ETag").orElse("");
             assertTrue(HttpEtagSupport.isStrongEtag(sqlEtag));
             assertEquals(304, http.send(
-                    HttpRequest.newBuilder(URI.create(base + "/endpoints/etag-sql"))
+                    HttpRequest.newBuilder(URI.create(base + "/datasheets/default/endpoints/etag-sql"))
                             .header("If-None-Match", sqlEtag).GET().build(),
                     HttpResponse.BodyHandlers.ofString()).statusCode());
 
             // Non-JSON content negotiation on hosted endpoint produces distinct ETag
             HttpResponse<byte[]> sqlCbor = http.send(
-                    HttpRequest.newBuilder(URI.create(base + "/endpoints/etag-sql"))
+                    HttpRequest.newBuilder(URI.create(base + "/datasheets/default/endpoints/etag-sql"))
                             .header("Accept", "application/cbor").GET().build(),
                     HttpResponse.BodyHandlers.ofByteArray());
             assertEquals(200, sqlCbor.statusCode());
             String sqlCborEtag = sqlCbor.headers().firstValue("ETag").orElse("");
             assertTrue(sqlCborEtag.endsWith("-cbor\""), sqlCborEtag);
             assertEquals(200, http.send(
-                    HttpRequest.newBuilder(URI.create(base + "/endpoints/etag-sql"))
+                    HttpRequest.newBuilder(URI.create(base + "/datasheets/default/endpoints/etag-sql"))
                             .header("Accept", "application/cbor")
                             .header("If-None-Match", sqlEtag).GET().build(),
                     HttpResponse.BodyHandlers.ofByteArray()).statusCode());
             assertEquals(304, http.send(
-                    HttpRequest.newBuilder(URI.create(base + "/endpoints/etag-sql"))
+                    HttpRequest.newBuilder(URI.create(base + "/datasheets/default/endpoints/etag-sql"))
                             .header("Accept", "application/cbor")
                             .header("If-None-Match", sqlCborEtag).GET().build(),
                     HttpResponse.BodyHandlers.ofByteArray()).statusCode());
@@ -435,32 +435,32 @@ class EtagIntegrationTest {
                     "ep-etag-tr-patch", "PATCH", "/etag-inv/{id}", EndpointDefinition.HandlerKind.TABLE_RESOURCE,
                     null, "inventory", "Inventory", null, Map.of(), null, null, null, null, null, null, true, false));
             HttpResponse<String> tr1 = http.send(
-                    HttpRequest.newBuilder(URI.create(base + "/endpoints/etag-inv/1")).GET().build(),
+                    HttpRequest.newBuilder(URI.create(base + "/datasheets/default/endpoints/etag-inv/1")).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, tr1.statusCode(), tr1.body());
             String trEtag = tr1.headers().firstValue("ETag").orElse("");
             assertEquals(304, http.send(
-                    HttpRequest.newBuilder(URI.create(base + "/endpoints/etag-inv/1"))
+                    HttpRequest.newBuilder(URI.create(base + "/datasheets/default/endpoints/etag-inv/1"))
                             .header("If-None-Match", trEtag).GET().build(),
                     HttpResponse.BodyHandlers.ofString()).statusCode());
-            assertEquals(412, sendJson(http, "PATCH", base + "/endpoints/etag-inv/1",
+            assertEquals(412, sendJson(http, "PATCH", base + "/datasheets/default/endpoints/etag-inv/1",
                     Map.of("stock", 50), Map.of("If-Match", "\"stale\"")).statusCode());
-            HttpResponse<String> trPatch = sendJson(http, "PATCH", base + "/endpoints/etag-inv/1",
+            HttpResponse<String> trPatch = sendJson(http, "PATCH", base + "/datasheets/default/endpoints/etag-inv/1",
                     Map.of("stock", 50), Map.of("If-Match", trEtag));
             assertEquals(200, trPatch.statusCode(), trPatch.body());
             assertNotEquals(trEtag, trPatch.headers().firstValue("ETag").orElse(""));
 
             // 8. RestCellContext caches schema using ETag/304 & forwards conditional headers to /api/v1/peers/request
-            RestCellContext restCtx = new RestCellContext("etag-cell", base, "inventory");
+            RestCellContext restCtx = new RestCellContext("etag-cell", base + "/datasheets/default", "inventory");
             TableMetadata tm1 = restCtx.getTableMetadata("Inventory");
             TableMetadata tm2 = restCtx.getTableMetadata("Inventory");
             assertEquals(tm1.tableName(), tm2.tableName());
 
-            CellResponse peerGet = restCtx.callEndpoint("GET", "ds://etag-cell/endpoints/etag-plugin", Map.of(), null);
+            CellResponse peerGet = restCtx.callEndpoint("GET", "ds://etag-cell/datasheets/default/endpoints/etag-plugin", Map.of(), null);
             assertEquals(200, peerGet.statusCode());
             assertEquals("\"plugin-v1\"", peerGet.etag());
             CellResponse peer304 = restCtx.callEndpoint(
-                    "GET", "ds://etag-cell/endpoints/etag-plugin", Map.of(), Map.of("If-None-Match", "\"plugin-v1\""), null);
+                    "GET", "ds://etag-cell/datasheets/default/endpoints/etag-plugin", Map.of(), Map.of("If-None-Match", "\"plugin-v1\""), null);
             assertEquals(304, peer304.statusCode());
             assertTrue(peer304.success());
             assertEquals("\"plugin-v1\"", peer304.etag());
@@ -528,7 +528,7 @@ class EtagIntegrationTest {
             }
             writeJson(ex, 404, null, "{\"error\":\"not found\"}");
         });
-        upstream.createContext("/api/v1/datasources/inventory/tables/Inventory", ex -> {
+        upstream.createContext("/datasheets/default/api/v1/datasources/inventory/tables/Inventory", ex -> {
             String path = ex.getRequestURI().getPath();
             if (path.endsWith("/schema") && "GET".equals(ex.getRequestMethod())) {
                 String inm = ex.getRequestHeaders().getFirst("If-None-Match");
@@ -605,7 +605,7 @@ class EtagIntegrationTest {
             assertEquals("Gadget", qr3.getRows().getFirst().get("name"));
 
             // 4. Proxy forwards If-None-Match and returns valid HTTP 200 envelope for upstream 304
-            HttpResponse<String> proxy304 = sendJson(http, "POST", base + "/api/v1/rest/etag-up/proxy",
+            HttpResponse<String> proxy304 = sendJson(http, "POST", base + "/datasheets/default/api/v1/rest/etag-up/proxy",
                     Map.of("method", "GET", "path", "/items", "headers", Map.of("If-None-Match", currentEtag.get())), null);
             assertEquals(200, proxy304.statusCode(), proxy304.body());
             JsonNode proxyJson = JsonSupport.MAPPER.readTree(proxy304.body());
@@ -614,7 +614,7 @@ class EtagIntegrationTest {
             assertEquals(currentEtag.get(), proxyJson.path("headers").path("ETag").asText());
 
             // 5. Proxy returns 412 envelope when If-Match fails upstream
-            HttpResponse<String> proxy412 = sendJson(http, "POST", base + "/api/v1/rest/etag-up/proxy",
+            HttpResponse<String> proxy412 = sendJson(http, "POST", base + "/datasheets/default/api/v1/rest/etag-up/proxy",
                     Map.of("method", "PUT", "path", "/items/1",
                             "headers", Map.of("If-Match", "\"stale\""),
                             "body", Map.of("name", "ShouldFail")), null);
@@ -630,13 +630,13 @@ class EtagIntegrationTest {
 
             // 7. ExternalDsDataService caches GET schema via ETag/304 & maps 412 to PreconditionFailedException
             server.getExternalDsCatalog().register(new org.reldb.datasheet.resource.ExternalDsConfig(
-                    "self-ds", "ds://client-cell/inventory/Inventory", "client-cell", base,
+                    "self-ds", "ds://client-cell/datasheets/default/inventory/Inventory", "client-cell", base,
                     "SQL_TABLE", "inventory", "Inventory", List.of("Inventory"), Map.of(), false, false, false, null));
             TableMetadata selfMeta = server.getExternalDsDataService().inspectTable("self-ds", "Inventory");
             extSchemaJson.set(JsonSupport.MAPPER.writeValueAsString(selfMeta));
 
             server.getExternalDsCatalog().register(new org.reldb.datasheet.resource.ExternalDsConfig(
-                    "mock-ds", "ds://mock-cell/inventory/Inventory", "mock-cell", upstreamUrl,
+                    "mock-ds", "ds://mock-cell/datasheets/default/inventory/Inventory", "mock-cell", upstreamUrl,
                     "SQL_TABLE", "inventory", "Inventory", List.of("Inventory"), Map.of(), false, false, false, null));
             TableMetadata ext1 = server.getExternalDsDataService().inspectTable("mock-ds", "Inventory");
             TableMetadata ext2 = server.getExternalDsDataService().inspectTable("mock-ds", "Inventory");

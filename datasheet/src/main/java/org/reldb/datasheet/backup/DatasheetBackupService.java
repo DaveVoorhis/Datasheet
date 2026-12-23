@@ -12,7 +12,6 @@ import org.reldb.datasheet.api.JsonSupport;
 import org.reldb.datasheet.catalog.DatasourceCatalog;
 import org.reldb.datasheet.catalog.DatasourceConfig;
 import org.reldb.datasheet.catalog.SchemaIntrospector;
-import org.reldb.datasheet.code.CodeWorkspaceManager;
 import org.reldb.datasheet.config.CellConfig;
 import org.reldb.datasheet.config.EnvPlaceholderResolver;
 import org.reldb.datasheet.file.FileDatasourceConfig;
@@ -24,9 +23,9 @@ import org.reldb.datasheet.sdk.SdkVersion;
 import org.reldb.datasheet.server.EngineVersion;
 import org.reldb.datasheet.store.DatasheetManager;
 import org.reldb.datasheet.store.DatasheetManifest;
+import org.reldb.datasheet.store.DatasheetRuntime;
 import org.reldb.datasheet.stream.GridEventBus;
 import org.reldb.datasheet.type.CustomDatasheetTypeConfig;
-import org.reldb.datasheet.type.DatasheetTypeService;
 import org.reldb.datasheet.util.FileTreeSupport;
 import org.reldb.datasheet.util.UrlPathSupport;
 
@@ -96,26 +95,20 @@ public class DatasheetBackupService {
 
     private final CellConfig config;
     private final DatasheetManager datasheetManager;
-    private final DatasourceCatalog catalog;
-    private final SchemaIntrospector introspector;
-    @Setter
-    private volatile DatasheetTypeService typeService;
-    @Setter
-    private volatile CodeWorkspaceManager codeWorkspaceManager;
-    @Setter
-    private volatile CellRegistry cellRegistry;
     @Setter
     private volatile GridEventBus eventBus;
+
+    public DatasheetBackupService(CellConfig config, DatasheetManager datasheetManager) {
+        this(config, datasheetManager, null);
+    }
 
     public DatasheetBackupService(
             CellConfig config,
             DatasheetManager datasheetManager,
-            DatasourceCatalog catalog,
-            SchemaIntrospector introspector) {
+            GridEventBus eventBus) {
         this.config = Objects.requireNonNull(config, "config must not be null");
         this.datasheetManager = Objects.requireNonNull(datasheetManager, "datasheetManager must not be null");
-        this.catalog = catalog;
-        this.introspector = introspector;
+        this.eventBus = eventBus;
     }
 
     public static long maxBackupBytes() {
@@ -243,18 +236,18 @@ public class DatasheetBackupService {
     public BackupResult createBackupToFile(String datasheetId, Path outputZipFile, BackupOptions rawOptions) throws Exception {
         BackupOptions options = rawOptions == null ? BackupOptions.defaults() : rawOptions;
         String resolvedId = resolveDatasheetId(datasheetId);
-        boolean isActive = resolvedId.equals(datasheetManager.getActiveId());
+        DatasheetRuntime loaded = datasheetManager.getLoadedRuntime(resolvedId);
         DatasheetManifest manifest;
         Path dsDir;
-        if (isActive) {
+        if (loaded != null) {
             if (options.includeDatabases()) {
-                datasheetManager.checkpointActiveDatasources();
+                loaded.checkpointDatasources();
             }
-            if (options.includeCodeBuildCache() && codeWorkspaceManager != null) {
-                codeWorkspaceManager.ensurePrebuiltJavaArtifact();
+            if (options.includeCodeBuildCache()) {
+                loaded.getCodeWorkspaceManager().ensurePrebuiltJavaArtifact();
             }
-            manifest = datasheetManager.persistActive();
-            dsDir = datasheetManager.getActiveDataDir().toAbsolutePath().normalize();
+            manifest = loaded.persist();
+            dsDir = loaded.getDataDir().toAbsolutePath().normalize();
         } else {
             manifest = datasheetManager.readStoredManifest(resolvedId);
             dsDir = datasheetManager.getDataDir(resolvedId).toAbsolutePath().normalize();
@@ -266,8 +259,8 @@ public class DatasheetBackupService {
                 manifest,
                 dsDir,
                 codeDir,
-                isActive ? catalog : null,
-                isActive ? introspector : null,
+                loaded != null ? loaded.getCatalog() : null,
+                loaded != null ? loaded.getIntrospector() : null,
                 outputZipFile,
                 options);
     }
@@ -284,7 +277,6 @@ public class DatasheetBackupService {
                 config.cellId(),
                 datasheetManager,
                 null,
-                typeService,
                 eventBus);
     }
 
@@ -293,17 +285,17 @@ public class DatasheetBackupService {
     public TransferResult transferToRemoteCell(String rawDatasheetId, TransferRequest req) throws Exception {
         Objects.requireNonNull(req, "Transfer request must not be null");
         String sourceId = resolveDatasheetId(rawDatasheetId);
-        String targetUrl = resolveCellUrl(req.targetCellUrl(), req.peerCellId(), "targetCellUrl");
+        String targetUrl = resolveCellUrl(req.targetCellUrl(), req.peerCellId(), sourceId, "targetCellUrl");
         String mode = normalizeTransferMode(req.mode());
         boolean deleteSource = "MIGRATE".equals(mode) && (req.deleteSource() == null || req.deleteSource());
-        boolean isActive = sourceId.equals(datasheetManager.getActiveId());
+        boolean isDefault = sourceId.equals(datasheetManager.getDefaultDatasheetId());
 
         String chosenFallback = null;
         if (deleteSource) {
             if (!datasheetManager.exists(sourceId)) {
                 throw new IllegalArgumentException("Datasheet not found: " + sourceId);
             }
-            if (isActive) {
+            if (isDefault) {
                 chosenFallback = selectFallbackDatasheetId(sourceId, req.fallbackDatasheetId());
             }
         }
@@ -375,18 +367,15 @@ public class DatasheetBackupService {
             boolean sourceDeleted = false;
             String switchedTo = null;
             if (deleteSource) {
-                if (sourceId.equals(datasheetManager.getActiveId())) {
+                if (sourceId.equals(datasheetManager.getDefaultDatasheetId())) {
                     String fallback = selectFallbackDatasheetId(sourceId, chosenFallback);
-                    datasheetManager.switchDatasheet(fallback);
+                    datasheetManager.setDefaultDatasheetId(fallback);
                     switchedTo = fallback;
-                    if (eventBus != null) {
-                        eventBus.publish("DATASHEET_SWITCHED", null, fallback);
-                    }
                 }
                 datasheetManager.deleteDatasheet(sourceId, false);
                 sourceDeleted = true;
                 if (eventBus != null) {
-                    eventBus.publish("DATASHEET_DELETED", null, sourceId);
+                    eventBus.publishCellEvent("DATASHEET_DELETED", null, sourceId, null);
                 }
             }
 
@@ -412,7 +401,7 @@ public class DatasheetBackupService {
 
     public TransferResult pullFromRemoteCell(PullRequest req) throws Exception {
         Objects.requireNonNull(req, "Pull request must not be null");
-        String sourceUrl = resolveCellUrl(req.sourceCellUrl(), req.peerCellId(), "sourceCellUrl");
+        String sourceUrl = resolveCellUrl(req.sourceCellUrl(), req.peerCellId(), null, "sourceCellUrl");
         String requestedSourceId = (req.sourceDatasheetId() == null || req.sourceDatasheetId().isBlank())
                 ? "active"
                 : req.sourceDatasheetId().trim();
@@ -522,7 +511,7 @@ public class DatasheetBackupService {
     }
 
     public Map<String, Object> listRemoteDatasheets(String remoteCellUrl, String bearerToken) throws IOException, InterruptedException {
-        String baseUrl = resolveCellUrl(remoteCellUrl, null, "remoteCellUrl");
+        String baseUrl = resolveCellUrl(remoteCellUrl, null, null, "remoteCellUrl");
         URI uri = UrlPathSupport.assertSafeOutboundUrl(baseUrl + "/api/v1/datasheets");
         HttpRequest.Builder rb = HttpRequest.newBuilder(uri)
                 .timeout(Duration.ofSeconds(30))
@@ -597,7 +586,7 @@ public class DatasheetBackupService {
         RestoreOptions options = rawOptions == null ? RestoreOptions.defaults() : rawOptions;
         Path normCellDir = cellDataDir.toAbsolutePath().normalize();
         String effectiveCellId = (cellId == null || cellId.isBlank()) ? "local-cell" : cellId.trim();
-        return restoreBackupInternal(backupZip, options, effectiveCellId, null, normCellDir, null, null);
+        return restoreBackupInternal(backupZip, options, effectiveCellId, null, normCellDir, null);
     }
 
     // ==================== Shared Core Archive Writer ====================
@@ -1047,7 +1036,7 @@ public class DatasheetBackupService {
             boolean targetIsActive;
             if (liveManager != null) {
                 targetExists = liveManager.exists(suggestedId);
-                targetIsActive = suggestedId.equals(liveManager.getActiveId());
+                targetIsActive = suggestedId.equals(liveManager.getDefaultDatasheetId());
             } else if (offlineCellDataDir != null) {
                 targetExists = offlineDatasheetExists(offlineCellDataDir, suggestedId);
                 targetIsActive = suggestedId.equals(readOfflineActivePointer(offlineCellDataDir));
@@ -1082,7 +1071,6 @@ public class DatasheetBackupService {
             String targetCellId,
             DatasheetManager liveManager,
             Path offlineCellDataDir,
-            DatasheetTypeService typeService,
             GridEventBus eventBus) throws Exception {
         if (backupZip == null || !Files.isRegularFile(backupZip)) {
             throw new IllegalArgumentException("Backup archive does not exist: " + backupZip);
@@ -1249,7 +1237,7 @@ public class DatasheetBackupService {
                                     cfg.id(), "jdbc:sqlite:" + destDb.toAbsolutePath(), null, null,
                                     "org.sqlite.JDBC", false, 1, null, Map.of(), true, List.of());
                             ExternalDatabaseSnapshot.DatabaseRestoreResult res =
-                                    ExternalDatabaseSnapshot.restoreExternalDatabase(snapDir, tempTarget, true, typeService);
+                                    ExternalDatabaseSnapshot.restoreExternalDatabase(snapDir, tempTarget, true, null);
                             dbResults.add(res);
                             warnings.addAll(res.warnings());
                             DatasourceConfig storedCfg = new DatasourceConfig(
@@ -1272,7 +1260,7 @@ public class DatasheetBackupService {
                                     effectiveTarget.xaDataSourceClassName(), effectiveTarget.xaProperties(),
                                     true, List.of());
                             ExternalDatabaseSnapshot.DatabaseRestoreResult res =
-                                    ExternalDatabaseSnapshot.restoreExternalDatabase(snapDir, writableTarget, options.overwrite(), typeService);
+                                    ExternalDatabaseSnapshot.restoreExternalDatabase(snapDir, writableTarget, options.overwrite(), null);
                             dbResults.add(res);
                             warnings.addAll(res.warnings());
                             sqlByIdLower.put(key, effectiveTarget);
@@ -1288,15 +1276,12 @@ public class DatasheetBackupService {
             Path finalDir;
             boolean activated;
             if (liveManager != null) {
-                boolean wasActive = targetId.equals(liveManager.getActiveId());
+                boolean wasDefault = targetId.equals(liveManager.getDefaultDatasheetId());
                 installed = liveManager.installRestoredDatasheet(stagingDir, merged, customDir, options.overwrite(), options.activate());
                 finalDir = liveManager.getDataDir(targetId).toAbsolutePath().normalize();
-                activated = options.activate() || wasActive;
+                activated = options.activate() || wasDefault;
                 if (eventBus != null) {
-                    eventBus.publish("DATASHEET_RESTORED", null, targetId);
-                    if (activated) {
-                        eventBus.publish("DATASHEET_SWITCHED", null, targetId);
-                    }
+                    eventBus.publishCellEvent("DATASHEET_RESTORED", null, targetId, null);
                 }
             } else {
                 finalDir = installOffline(offlineCellDataDir, stagingDir, merged, customDir, options.overwrite(), options.activate());
@@ -1462,7 +1447,7 @@ public class DatasheetBackupService {
                     ? newPrefix + uri.substring(oldPrefix.length())
                     : uri;
             return new ExternalDsConfig(
-                    ds.id(), nextUri, targetCellId, null, ds.targetKind(),
+                    ds.id(), nextUri, targetCellId, ds.remoteDatasheetId(), null, ds.targetKind(),
                     ds.remoteResourceName(), ds.scopedTableName(), ds.tables(),
                     ds.defaultQueryParams(), ds.readOnly(), ds.remoteReadOnly(),
                     ds.allowQuery(), ds.description());
@@ -1478,7 +1463,7 @@ public class DatasheetBackupService {
             String nextSourceCell = sourceCellId.equals(t.sourceCellId()) ? targetCellId : t.sourceCellId();
             String nextUri = hasOldPrefix
                     ? newPrefix + uri.substring(oldPrefix.length())
-                    : (t.shareable() ? CellUri.forType(targetCellId, t.name()).toString() : uri);
+                    : (t.shareable() ? CellUri.forType(targetCellId, manifest.id(), t.name()).toString() : uri);
             return new CustomDatasheetTypeConfig(
                     t.name(), t.baseType(), t.description(), t.defaultSqlType(), t.maxLength(),
                     t.defaultValue(), t.pattern(), t.placeholder(), t.inputHint(), t.align(),
@@ -1567,7 +1552,7 @@ public class DatasheetBackupService {
         }
 
         if (activate) {
-            FileTreeSupport.writeStringAtomically(dsRoot.resolve("active.txt"), cleanId);
+            FileTreeSupport.writeStringAtomically(dsRoot.resolve("default.txt"), cleanId);
         }
         return targetDir;
     }
@@ -1627,16 +1612,20 @@ public class DatasheetBackupService {
     }
 
     private static String readOfflineActivePointer(Path cellDataDir) {
-        Path ptr = cellDataDir.resolve("datasheets").resolve("active.txt");
-        if (!Files.isRegularFile(ptr)) {
-            return null;
+        Path dsRoot = cellDataDir.resolve("datasheets");
+        for (Path ptr : List.of(dsRoot.resolve("default.txt"), dsRoot.resolve("active.txt"))) {
+            if (!Files.isRegularFile(ptr)) {
+                continue;
+            }
+            try {
+                String raw = Files.readString(ptr, StandardCharsets.UTF_8).trim();
+                if (!raw.isEmpty()) {
+                    return raw;
+                }
+            } catch (IOException ignored) {
+            }
         }
-        try {
-            String raw = Files.readString(ptr, StandardCharsets.UTF_8).trim();
-            return raw.isEmpty() ? null : raw;
-        } catch (IOException ignored) {
-            return null;
-        }
+        return null;
     }
 
     private static Map<String, Path> readOfflineRegistry(Path cellDataDir) {
@@ -1697,7 +1686,7 @@ public class DatasheetBackupService {
 
     private String resolveDatasheetId(String rawId) {
         if (rawId == null || rawId.isBlank() || "active".equalsIgnoreCase(rawId.trim())) {
-            return datasheetManager.getActiveId();
+            return datasheetManager.getDefaultDatasheetId();
         }
         return validateId(rawId);
     }
@@ -1722,13 +1711,10 @@ public class DatasheetBackupService {
                                 + "' is the only active datasheet on this Cell."));
     }
 
-    private String resolveCellUrl(String explicitUrl, String peerCellId, String label) {
+    private String resolveCellUrl(String explicitUrl, String peerCellId, String preferredDatasheetId, String label) {
         String raw = explicitUrl;
         if ((raw == null || raw.isBlank()) && peerCellId != null && !peerCellId.isBlank()) {
-            if (cellRegistry == null) {
-                throw new IllegalArgumentException("Peer registry is unavailable; supply '" + label + "'");
-            }
-            raw = cellRegistry.resolveBaseUrl(peerCellId.trim())
+            raw = datasheetManager.resolvePeerBaseUrl(peerCellId.trim(), preferredDatasheetId)
                     .orElseThrow(() -> new IllegalArgumentException("Unknown peer Cell: " + peerCellId));
         }
         if (raw == null || raw.isBlank()) {

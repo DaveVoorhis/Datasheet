@@ -142,8 +142,8 @@ public class UpdateTools implements McpToolModule {
         }
         ctx.requireResourcePermission(IamResourceType.UPDATE, "*", IamAction.ALTER);
         UpdateConfig saved = ctx.getUpdateService().createOrUpdate(cfg);
-        ctx.getDatasheetManager().clearRenameRecord("UPDATE", saved.id());
-        ctx.getDatasheetManager().persistActive();
+        ctx.getRuntime().clearRenameRecord("UPDATE", saved.id());
+        ctx.getRuntime().persist();
         Map<String, Object> out = new LinkedHashMap<>(
                 ctx.getUpdateService().summaryMap(ctx.getUpdateCatalog().findEntry(saved.id()).orElseThrow()));
         out.put("status", "created");
@@ -198,11 +198,11 @@ public class UpdateTools implements McpToolModule {
 
         String newId = optText(args, "newId");
         if (newId != null && !UpdateConfig.normalizeId(newId).equals(updated.id())) {
-            Map<String, Object> renameRes = ctx.getDatasheetManager().renameDatasource("UPDATE", updated.id(), newId);
+            Map<String, Object> renameRes = ctx.getRuntime().renameDatasource("UPDATE", updated.id(), newId);
             String finalId = String.valueOf(renameRes.get("bareNewId"));
             if (ctx.getIamService() != null) {
                 ctx.getIamService().renameResourcePermissions(
-                        ctx.getDatasheetManager().getActiveId(), IamResourceType.UPDATE, updated.id(), finalId);
+                        ctx.getCurrentDatasheetId(), IamResourceType.UPDATE, updated.id(), finalId);
             }
             Map<String, Object> out = new LinkedHashMap<>(
                     ctx.getUpdateService().summaryMap(ctx.getUpdateCatalog().findEntry(finalId).orElseThrow()));
@@ -212,7 +212,7 @@ public class UpdateTools implements McpToolModule {
             out.put("updatedReferences", renameRes.get("updatedReferences"));
             return out;
         }
-        ctx.getDatasheetManager().persistActive();
+        ctx.getRuntime().persist();
 
         Map<String, Object> out = new LinkedHashMap<>(
                 ctx.getUpdateService().summaryMap(ctx.getUpdateCatalog().findEntry(updated.id()).orElseThrow()));
@@ -246,9 +246,9 @@ public class UpdateTools implements McpToolModule {
         }
         if (ctx.getIamService() != null) {
             ctx.getIamService().cleanupDeletedResourcePermissions(
-                    ctx.getDatasheetManager().getActiveId(), IamResourceType.UPDATE, normId);
+                    ctx.getCurrentDatasheetId(), IamResourceType.UPDATE, normId);
         }
-        ctx.getDatasheetManager().persistActive();
+        ctx.getRuntime().persist();
         return Map.of("status", "deleted", "id", normId);
     }
 

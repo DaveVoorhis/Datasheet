@@ -76,7 +76,7 @@ function sendEditingPayload(datasourceId, tableName, rowKeys, surface = "grid") 
     if (state.unloading) {
         return;
     }
-    void apiJson("/api/v1/stream/editing", {
+    void apiJson("/stream/editing", {
         method: "POST",
         body: JSON.stringify({
             clientId,
@@ -131,7 +131,7 @@ export async function fetchTableEditingSnapshot(datasourceId, tableName) {
         datasourceId: String(datasourceId),
         tableName: String(tableName)
     });
-    const res = await apiJson(`/api/v1/stream/editing?${qs.toString()}`, {
+    const res = await apiJson(`/stream/editing?${qs.toString()}`, {
         skipDisconnectModal: true,
         isMutation: false
     });
@@ -163,7 +163,7 @@ export function handleRowEditingEvent(evt) {
     if (!evt || typeof evt !== "object") {
         return;
     }
-    const activeDsId = state.cellInfo?.activeDatasheet?.id || "default";
+    const activeDsId = state.currentDatasheetId || state.cellInfo?.datasheet?.id || state.cellInfo?.datasheetId || "default";
     const evtDatasheetId = evt.row?.datasheetId;
     if (evtDatasheetId && String(evtDatasheetId).toLowerCase() !== String(activeDsId).toLowerCase()) {
         return;

@@ -176,8 +176,9 @@ public class DatasheetAndCellTools implements McpToolModule {
 
     private Map<String, Object> handleListDatasheets(JsonNode args) {
         return Map.of(
-                "activeDatasheetId", ctx.getDatasheetManager().getActiveId(),
-                "activeDatasheet", ctx.getDatasheetManager().getActiveSummary(),
+                "defaultDatasheetId", ctx.getDatasheetManager().getDefaultDatasheetId(),
+                "selectedDatasheetId", ctx.getCurrentDatasheetId(),
+                "loadedDatasheetIds", ctx.getDatasheetManager().getLoadedDatasheetIds(),
                 "datasheets", ctx.getDatasheetManager().listSummaries());
     }
 
@@ -187,18 +188,24 @@ public class DatasheetAndCellTools implements McpToolModule {
         String name = optText(args, "name");
         String description = optText(args, "description");
         String customDir = optText(args, "dataDir");
-        boolean cloneActive = args.path("cloneActive").asBoolean(false);
-        boolean activate = !args.has("activate") || args.path("activate").asBoolean(true);
+        String cloneFromId = optText(args, "cloneFromId");
+        if (cloneFromId == null && args.path("cloneActive").asBoolean(false)) {
+            cloneFromId = ctx.getCurrentDatasheetId();
+        }
+        boolean selectInSession = !args.has("activate") || args.path("activate").asBoolean(false);
         DatasheetManifest created = ctx.getDatasheetManager().createDatasheet(
                 id,
                 name,
                 description,
-                cloneActive,
-                activate,
+                cloneFromId,
                 customDir == null ? null : Path.of(customDir));
+        if (selectInSession && ctx.canSwitchSessionDatasheet()) {
+            ctx.setSessionDatasheetId(created.id());
+        }
         return Map.of(
                 "status", "created",
-                "activeDatasheetId", ctx.getDatasheetManager().getActiveId(),
+                "defaultDatasheetId", ctx.getDatasheetManager().getDefaultDatasheetId(),
+                "selectedDatasheetId", ctx.getCurrentDatasheetId(),
                 "dataDir", ctx.getDatasheetManager().getDataDir(created.id()).toString(),
                 "datasheet", created.redactedCopy());
     }
@@ -207,37 +214,50 @@ public class DatasheetAndCellTools implements McpToolModule {
         ctx.requireAdmin();
         String rawDir = requireText(args, "dataDir");
         String idOverride = optText(args, "id");
-        boolean activate = !args.has("activate") || args.path("activate").asBoolean(true);
-        DatasheetManifest mounted = ctx.getDatasheetManager().mountDatasheet(Path.of(rawDir), idOverride, activate);
+        boolean selectInSession = !args.has("activate") || args.path("activate").asBoolean(false);
+        DatasheetManifest mounted = ctx.getDatasheetManager().mountDatasheet(Path.of(rawDir), idOverride);
+        if (selectInSession && ctx.canSwitchSessionDatasheet()) {
+            ctx.setSessionDatasheetId(mounted.id());
+        }
         return Map.of(
                 "status", "mounted",
-                "activeDatasheetId", ctx.getDatasheetManager().getActiveId(),
+                "defaultDatasheetId", ctx.getDatasheetManager().getDefaultDatasheetId(),
+                "selectedDatasheetId", ctx.getCurrentDatasheetId(),
                 "dataDir", ctx.getDatasheetManager().getDataDir(mounted.id()).toString(),
                 "datasheet", mounted.redactedCopy());
     }
 
     private Map<String, Object> handleSwitchDatasheet(JsonNode args) {
-        ctx.requireAdmin();
         String id = requireText(args, "id");
-        DatasheetManifest active = ctx.getDatasheetManager().switchDatasheet(id);
+        if (!ctx.getDatasheetManager().exists(id)) {
+            throw new IllegalArgumentException("Datasheet not found: " + id);
+        }
+        ctx.setSessionDatasheetId(id);
+        DatasheetManifest target = ctx.getDatasheetManager().getOrLoadRuntime(id).getManifest();
         return Map.of(
-                "status", "activated",
-                "activeDatasheetId", active.id(),
-                "dataDir", ctx.getDatasheetManager().getDataDir(active.id()).toString(),
-                "datasheet", active.redactedCopy());
+                "status", "selected",
+                "selectedDatasheetId", id,
+                "defaultDatasheetId", ctx.getDatasheetManager().getDefaultDatasheetId(),
+                "dataDir", ctx.getDatasheetManager().getDataDir(id).toString(),
+                "datasheet", target.redactedCopy());
     }
 
     private Map<String, Object> handleGetCellInfo(JsonNode args) {
         var config = ctx.getConfig();
+        var rt = ctx.getRuntime();
+        String dsId = rt.getId();
         Map<String, Object> info = new LinkedHashMap<>();
         info.put("cellId", config.cellId());
+        info.put("datasheetId", dsId);
+        info.put("defaultDatasheetId", ctx.getDatasheetManager().getDefaultDatasheetId());
+        info.put("loadedDatasheetIds", ctx.getDatasheetManager().getLoadedDatasheetIds());
         info.put("engineVersion", EngineVersion.versionString());
         info.put("sdkVersion", SdkVersion.versionString());
         info.put("versions", EngineVersion.toMetadataMap());
         info.put("cellDataDir", config.dataDir().toAbsolutePath().normalize().toString());
         info.put("baseUrl", config.selfBaseUrl());
         info.put("runtimeMode", config.workerBaseUrl() == null ? "jvm-inprocess" : "jvm-container");
-        info.put("activeDatasheet", ctx.getDatasheetManager().getActiveSummary());
+        info.put("datasheet", rt.getSummary(null, dsId.equals(ctx.getDatasheetManager().getDefaultDatasheetId())));
         info.put("datasheets", ctx.getDatasheetManager().listSummaries());
         info.put("datasources", ctx.getCatalog().listSummaries());
         info.put("restDatasources", ctx.getRestCatalog().listSummaries());
@@ -275,6 +295,8 @@ public class DatasheetAndCellTools implements McpToolModule {
         boolean includeTables = !args.has("includeTables") || args.get("includeTables").asBoolean(true);
         List<Map<String, Object>> items = new ArrayList<>();
         String cellId = ctx.getConfig().cellId();
+        String dsId = ctx.getCurrentDatasheetId();
+        String dsUriBase = "ds://" + cellId + "/datasheets/" + org.reldb.datasheet.util.UrlPathSupport.encodePathSegment(dsId);
 
         for (DatasourceConfig.Summary s : ctx.getCatalog().listSummaries()) {
             Map<String, Object> item = new LinkedHashMap<>();
@@ -314,7 +336,7 @@ public class DatasheetAndCellTools implements McpToolModule {
             Map<String, Object> viewsItem = new LinkedHashMap<>();
             viewsItem.put("id", DerivedDatasourceConfig.DATASOURCE_ID);
             viewsItem.put("kind", "VIEW");
-            viewsItem.put("uri", "ds://" + cellId + "/views");
+            viewsItem.put("uri", dsUriBase + "/views");
             viewsItem.put("readOnly", false);
             viewsItem.put("supportsQuery", true);
             viewsItem.put("views", viewSummaries);
@@ -430,7 +452,7 @@ public class DatasheetAndCellTools implements McpToolModule {
             formsItem.put("id", FormSchemas.FORMS_DATASOURCE_ID);
             formsItem.put("kind", "FORM");
             formsItem.put("system", true);
-            formsItem.put("uri", "ds://" + cellId + "/forms");
+            formsItem.put("uri", dsUriBase + "/forms");
             formsItem.put("readOnly", false);
             formsItem.put("supportsQuery", false);
             formsItem.put("formCount", forms.size());
@@ -464,7 +486,7 @@ public class DatasheetAndCellTools implements McpToolModule {
             appsItem.put("id", ApplicationSchemas.APPLICATIONS_DATASOURCE_ID);
             appsItem.put("kind", "APPLICATION");
             appsItem.put("system", true);
-            appsItem.put("uri", "ds://" + cellId + "/applications");
+            appsItem.put("uri", dsUriBase + "/applications");
             appsItem.put("readOnly", false);
             appsItem.put("supportsQuery", false);
             appsItem.put("applications", apps);
@@ -501,7 +523,7 @@ public class DatasheetAndCellTools implements McpToolModule {
             reportsItem.put("readOnly", false);
             reportsItem.put("supportsQuery", false);
             reportsItem.put("reportCount", reports.size());
-            reportsItem.put("uri", CellUri.forReports(cellId).toString());
+            reportsItem.put("uri", CellUri.forReports(cellId, dsId).toString());
             if (includeTables) {
                 reportsItem.put("tables", ctx.filterReadableTables(
                         ReportSchemas.REPORTS_DATASOURCE_ID, ReportSchemas.catalogTables()));
@@ -518,7 +540,7 @@ public class DatasheetAndCellTools implements McpToolModule {
                 rItem.put("system", true);
                 rItem.put("readOnly", false);
                 rItem.put("supportsQuery", false);
-                rItem.put("uri", CellUri.forReport(cellId, r.id()).toString());
+                rItem.put("uri", CellUri.forReport(cellId, dsId, r.id()).toString());
                 if (includeTables) {
                     rItem.put("tables", ctx.filterReadableTables(
                             fullId, ctx.getReportService().listTables(fullId)));
@@ -547,7 +569,7 @@ public class DatasheetAndCellTools implements McpToolModule {
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("cellId", cellId);
-        out.put("activeDatasheetId", ctx.getDatasheetManager().getActiveId());
+        out.put("datasheetId", dsId);
         out.put("datasources", items);
         if (ctx.getFormService() != null) {
             List<Map<String, Object>> formSummaries = ctx.getFormService().listForms().stream().map(f -> {
@@ -573,7 +595,7 @@ public class DatasheetAndCellTools implements McpToolModule {
         }
         String id = optText(args, "id");
         String resolvedId = (id == null || "active".equalsIgnoreCase(id))
-                ? ctx.getDatasheetManager().getActiveId()
+                ? ctx.getCurrentDatasheetId()
                 : id;
         String requestedOut = optText(args, "outputPath");
         String relOut = requestedOut != null

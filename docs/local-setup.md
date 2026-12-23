@@ -47,7 +47,7 @@ java -jar datasheet/target/datasheet-<version>-all.jar \
 
 ## Managing Multiple Datasheets
 
-A Cell can host one or more **Datasheets**, with **one active at a time**. Each Datasheet persists its manifest and local assets in `<dataDir>/datasheets/<id>/` (or a mounted external directory), while external SQL databases, REST APIs, linked `ds://` feeds, external files, or a custom `code/` directory may live outside it — and Cell-wide state (such as IAM storage and the 2PC recovery log) lives at the Cell's root `<dataDir>`:
+A Cell can host one or more **Datasheets** **simultaneously active and lazily loaded on first access**. Each Datasheet persists its manifest and local assets in `<dataDir>/datasheets/<id>/` (or a mounted external directory), while external SQL databases, REST APIs, linked `ds://` feeds, external files, or a custom `code/` directory may live outside it — and Cell-wide state (such as IAM storage and the 2PC recovery log) lives at the Cell's root `<dataDir>`:
 
 ```text
 <dataDir>/datasheets/<id>/
@@ -138,7 +138,7 @@ Click **Runtimes** in the sidebar's **Code** section to inspect active workers, 
 Every Cell Engine includes a built-in **Model Context Protocol (MCP)** server with:
 
 - **50 MCP Tools** spanning workspaces, datasources, Views, schemas/migrations/lookups/types, hook-guarded CRUD and SQL queries, `ds://` sharing and endpoints, code workspace/Git/workers/2PC, Forms, Applications, and Summary Reports.
-- **`ds://` MCP Resources & Templates** (`info`, `datasheet`, `endpoints/openapi.json`, table/View schemas and rows, reports, and Git files).
+- **`ds://` MCP Resources & Templates** (`info`, `datasheets/{datasheetId}`, `datasheets/{datasheetId}/endpoints/openapi.json`, table/View schemas and rows, reports, and Git files; fixed-datasheet MCP endpoints are served at `/datasheets/:dsId/mcp`).
 - **3 Workflow Prompts:** `design-datasheet`, `analyze-datasheet`, and `expose-datasheet-api`.
 
 All MCP writes go through `GuardedMutationService` (enforcing validation hooks) and IAM RBAC policies when auth is enabled.

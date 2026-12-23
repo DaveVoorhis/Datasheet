@@ -296,6 +296,7 @@ public final class PwaSupport {
     }
 
     public static Map<String, Object> buildApplicationManifest(
+            String datasheetId,
             ApplicationDefinition app,
             ApplicationService.ResolvedApplicationForms resolved,
             boolean rootScope,
@@ -304,21 +305,22 @@ public final class PwaSupport {
             throw new IllegalArgumentException("Application must not be null");
         }
         PwaAppSettings settings = resolveAppSettings(app);
+        String encodedDsId = urlEncodeSegment((datasheetId == null || datasheetId.isBlank()) ? "default" : datasheetId.trim());
         String encodedAppId = urlEncodeSegment(app.id());
-        String basePath = rootScope ? "" : "/apps/" + encodedAppId;
-        String startUrl = rootScope ? "/" : "/apps/" + encodedAppId;
-        String scope = rootScope ? "/" : "/apps/" + encodedAppId;
+        String appBase = "/datasheets/" + encodedDsId + "/apps/" + encodedAppId;
+        String basePath = rootScope ? "" : appBase;
+        String startUrl = rootScope ? "/" : appBase;
+        String scope = rootScope ? "/" : appBase;
 
         String description = (app.description() != null && !app.description().isBlank())
                 ? app.description()
                 : "Datasheet application (" + app.id() + ")";
 
         String iconVersion = urlEncodeQuery(iconVersionToken(app));
-        String iconBase = "/apps/" + encodedAppId;
-        String icon192Url = iconBase + "/icons/icon-192.png?v=" + iconVersion;
-        String icon512Url = iconBase + "/icons/icon-512.png?v=" + iconVersion;
-        String mask192Url = iconBase + "/icons/icon-maskable-192.png?v=" + iconVersion;
-        String mask512Url = iconBase + "/icons/icon-maskable-512.png?v=" + iconVersion;
+        String icon192Url = appBase + "/icons/icon-192.png?v=" + iconVersion;
+        String icon512Url = appBase + "/icons/icon-512.png?v=" + iconVersion;
+        String mask192Url = appBase + "/icons/icon-maskable-192.png?v=" + iconVersion;
+        String mask512Url = appBase + "/icons/icon-maskable-512.png?v=" + iconVersion;
 
         List<Map<String, Object>> icons = new ArrayList<>(5);
         icons.add(iconEntry(icon192Url, "192x192", ApplicationIconSupport.MIME_PNG, "any"));
@@ -329,7 +331,7 @@ public final class PwaSupport {
             try {
                 ApplicationIconSupport.ParsedIcon parsed = ApplicationIconSupport.parseDataUri(app.icon());
                 if (ApplicationIconSupport.MIME_SVG.equalsIgnoreCase(parsed.mimeType())) {
-                    icons.add(iconEntry(iconBase + "/icon.svg?v=" + iconVersion, "any", ApplicationIconSupport.MIME_SVG, "any"));
+                    icons.add(iconEntry(appBase + "/icon.svg?v=" + iconVersion, "any", ApplicationIconSupport.MIME_SVG, "any"));
                 }
             } catch (IllegalArgumentException ignored) {
                 // Keep raster PNG icons when custom icon metadata cannot be parsed
@@ -428,6 +430,7 @@ public final class PwaSupport {
     }
 
     public static String buildApplicationServiceWorker(
+            String datasheetId,
             ApplicationDefinition app,
             boolean rootScope,
             String engineVersion) {
@@ -437,19 +440,21 @@ public final class PwaSupport {
         String ver = (engineVersion == null || engineVersion.isBlank())
                 ? EngineVersion.versionString()
                 : engineVersion.trim();
+        String encodedDsId = urlEncodeSegment((datasheetId == null || datasheetId.isBlank()) ? "default" : datasheetId.trim());
         String encodedAppId = urlEncodeSegment(app.id());
-        String startUrl = rootScope ? "/" : "/apps/" + encodedAppId;
-        String manifestUrl = rootScope ? "/manifest.webmanifest" : "/apps/" + encodedAppId + "/manifest.webmanifest";
+        String appBase = "/datasheets/" + encodedDsId + "/apps/" + encodedAppId;
+        String startUrl = rootScope ? "/" : appBase;
+        String manifestUrl = rootScope ? "/manifest.webmanifest" : appBase + "/manifest.webmanifest";
         String iconV = urlEncodeQuery(iconVersionToken(app));
 
         List<String> precache = new ArrayList<>(APP_PLAYER_STATIC_PRECACHE_URLS.size() + 4);
         precache.add(startUrl);
         precache.addAll(APP_PLAYER_STATIC_PRECACHE_URLS);
         precache.add(manifestUrl);
-        precache.add("/apps/" + encodedAppId + "/icons/icon-192.png?v=" + iconV);
-        precache.add("/apps/" + encodedAppId + "/icons/icon-512.png?v=" + iconV);
+        precache.add(appBase + "/icons/icon-192.png?v=" + iconV);
+        precache.add(appBase + "/icons/icon-512.png?v=" + iconV);
 
-        String cachePrefix = "datasheet-app-" + sanitizeCacheToken(app.id()) + "--";
+        String cachePrefix = "datasheet-app-" + sanitizeCacheToken(encodedDsId + "-" + app.id()) + "--";
         String cacheName = cachePrefix + sanitizeCacheToken(ver + "-" + app.version() + "-" + iconVersionToken(app));
         return buildServiceWorkerScript(
                 cachePrefix,
@@ -474,7 +479,7 @@ public final class PwaSupport {
         String titleLiteral = toJsonLiteral(appTitle);
         String skipForeignAppsGuard = isWorkbenchSw
                 ? """
-                      if (url.pathname === "/app.html" || url.pathname.startsWith("/apps/")) {
+                      if (url.pathname === "/app.html" || /^\\/datasheets\\/[^\\/]+\\/apps(?:\\/|$)/i.test(url.pathname)) {
                         return;
                       }
                 """
@@ -491,7 +496,7 @@ public final class PwaSupport {
                 function isStaticAssetPath(pathname) {
                   if (pathname.startsWith("/vendor/")
                       || pathname.startsWith("/icons/")
-                      || /^\\/apps\\/[^\\/]+\\/(?:icons\\/.*|icon\\.svg|manifest\\.webmanifest)$/i.test(pathname)) {
+                      || /^\\/datasheets\\/[^\\/]+\\/apps\\/[^\\/]+\\/(?:icons\\/.*|icon\\.svg|manifest\\.webmanifest)$/i.test(pathname)) {
                     return true;
                   }
                   return /\\.(?:js|mjs|css|svg|png|ico|jpg|jpeg|webp|gif|woff2?|webmanifest)$/i.test(pathname);
@@ -592,10 +597,9 @@ public final class PwaSupport {
                   if (url.pathname.startsWith("/api/")
                       || url.pathname === "/mcp"
                       || url.pathname.startsWith("/mcp/")
-                      || url.pathname === "/endpoints"
-                      || url.pathname.startsWith("/endpoints/")
                       || url.pathname === "/sw.js"
-                      || /^\\/apps\\/[^\\/]+\\/sw\\.js$/i.test(url.pathname)) {
+                      || /^\\/datasheets\\/[^\\/]+\\/(api|mcp|endpoints|ws|stream)(\\/|$)/i.test(url.pathname)
+                      || /^\\/datasheets\\/[^\\/]+\\/apps\\/[^\\/]+\\/sw\\.js$/i.test(url.pathname)) {
                     return;
                   }
                 %s
@@ -651,21 +655,29 @@ public final class PwaSupport {
                 """.formatted(prefixLiteral, nameLiteral, startUrlLiteral, titleLiteral, precacheJson, skipForeignAppsGuard);
     }
 
-    public static String injectAppShellMetadata(String templateHtml, ApplicationDefinition app, boolean rootScope) {
+    public static String injectAppShellMetadata(
+            String templateHtml,
+            String datasheetId,
+            ApplicationDefinition app,
+            boolean rootScope) {
         if (templateHtml == null || app == null) {
             return templateHtml;
         }
         PwaAppSettings settings = resolveAppSettings(app);
+        String resolvedDsId = (datasheetId == null || datasheetId.isBlank()) ? "default" : datasheetId.trim();
+        String encodedDsId = urlEncodeSegment(resolvedDsId);
         String encodedAppId = urlEncodeSegment(app.id());
-        String manifestUrl = rootScope ? "/manifest.webmanifest" : "/apps/" + encodedAppId + "/manifest.webmanifest";
-        String swUrl = rootScope ? "/sw.js" : "/apps/" + encodedAppId + "/sw.js";
-        String swScope = rootScope ? "/" : "/apps/" + encodedAppId;
-        String appleIconUrl = "/apps/" + encodedAppId + "/icons/icon-180.png?v=" + urlEncodeQuery(iconVersionToken(app));
+        String appBase = "/datasheets/" + encodedDsId + "/apps/" + encodedAppId;
+        String manifestUrl = rootScope ? "/manifest.webmanifest" : appBase + "/manifest.webmanifest";
+        String swUrl = rootScope ? "/sw.js" : appBase + "/sw.js";
+        String swScope = rootScope ? "/" : appBase;
+        String appleIconUrl = appBase + "/icons/icon-180.png?v=" + urlEncodeQuery(iconVersionToken(app));
         String description = (app.description() != null && !app.description().isBlank())
                 ? app.description()
                 : "Datasheet application (" + app.id() + ")";
 
         String htmlTag = "<html lang=\"en\""
+                + " data-pwa-datasheet-id=\"" + escapeHtml(resolvedDsId) + "\""
                 + " data-pwa-app-id=\"" + escapeHtml(app.id()) + "\""
                 + " data-pwa-root-scope=\"" + rootScope + "\""
                 + " data-pwa-sw-url=\"" + escapeHtml(swUrl) + "\""
@@ -694,7 +706,7 @@ public final class PwaSupport {
         out = replaceFirst(out, LINK_APPLE_ICON_PATTERN,
                 "<link id=\"app-runner-apple-touch-icon\" rel=\"apple-touch-icon\" sizes=\"180x180\" href=\"" + escapeHtml(appleIconUrl) + "\">");
 
-        SplashSupport.SplashConfig splash = SplashSupport.resolveForApplication(app);
+        SplashSupport.SplashConfig splash = SplashSupport.resolveForApplication(datasheetId, app);
         String splashClasses = splash.enabled() ? "boot-splash" : "boot-splash hidden";
         StringBuilder splashStyle = new StringBuilder();
         if (splash.customBackgroundColor()) {

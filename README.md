@@ -449,47 +449,47 @@ JDBC URLs/credentials (`${DB_URL}`, `${DB_USERNAME}`, `${DB_PASSWORD}`, and data
 ### System Topology
 
 ```text
-+----------------------------------------------------+  +------------------------------------+
-|   Dynamic Grid UI (webroot/*) & Application Player |  |    AI Assistants / MCP Clients     |
-|  ds:// Bar | SQL | REST | Prog | Files | Views     |  |  50 Tools | ds:// Res | Prompts    |
-|  Forms | Apps | Reports | ERD | Code | Themes      |  | Streamable HTTP (/mcp), SSE, Stdio |
-+--------------------------+-------------------------+  +-----------------+------------------+
-                           | HTTP(S) / WS / SSE (JSON, CBOR, MsgPack)     | HTTP/SSE + JWT
-                           v                                              v
-+--------------------------------------------------------------------------------------------+
-|                                   Datasheet Cell Engine                                    |
-|  +--------------------+   +------------------------+   +--------------------------------+  |
-|  | CellRouter         |-->| IamService             |-->| GuardedMutationService         |  |
-|  | (18 RouteModules)  |   | (Offline JWT/JWKS/PEM  |   | & HookRegistry                 |  |
-|  |  /datasheets/:dsId/api/v1/*    |   +------------------------+                   |                   |
-|  |  /datasheets/:dsId/apps/:appId |   | IamService             |-->| GuardedMutationService         |  |
-|  |  /datasheets/:dsId/endpoints/* |   | (Offline JWT/JWKS/PEM  |   | & HookRegistry                 |  |
-|  |  /datasheets/:dsId/ws/grid     |   |  + RBAC Policies)      |   +---------------+----------------+  |
-|  |  /datasheets/:dsId/stream      |   +------------------------+                   |                   |
-|  |  /mcp, /datasheets/:dsId/mcp   |                                                v                   |
-|  +---------+----------+   |  CBOR/MsgPack codec)   |   | - ContainerLogicExecutor       |  |
-|            |              +------------------------+   | - CodeWorkspaceManager         |  |
-|  +---------+----------+                                |   & GitArtifactService         |  |
-|  | EndpointDispatcher |   +------------------------+   +---------------+----------------+  |
-|  | PLUGIN/SQL/TABLE   |   | TransactionCoordinator |                   | HTTP + Headers    |
-|  | + OpenAPI          |   | & TxBranchManager      |                   | (Artifact/Auth)   |
-|  | + ErdService       |   | (2PC + XAResource      |                   v                   |
-|  +---------+----------+   |  + Peer Callbacks)     |   +--------------------------------+  |
-|            |              +-----------+------------+   | Polyglot Worker Pools          |  |
-|            |                          |                | (WorkerPoolRegistry +          |  |
-|            |                          |                |  LocalWorkerManager)           |  |
-|            |                          |                | - ds-runtime-jvm (Java)        |  |
-|            |                          |                | - ds-runtime-python (Python)   |  |
-|            |                          |                | - ds-runtime-js (Node.js)      |  |
-|            v                          v                +--------------------------------+  |
-|       +----------------------------------------------------------------------------+       |
-|       |                            DataProviderRegistry                            |       |
-|       | Jdbc | Git  | Rest |ds:// | Prog | File | Drv  | Frm  | App  | Rpt  | Sys  |       |
-|       +--+------+------+------+------+------+------+------+------+------+------+---+       |
-|          |      |      |      |      |      |      |      |      |      |      |           |
-|          v      v      v      v      v      v      v      v      v      v      v           |
-|         SQL    Git   REST   Peer   Prog   File    Drv    Frm    App    Rpt    Sys          |
-+--------------------------------------------------------------------------------------------+
++--------------------------------------------------------------+   +------------------------------------------------+
+|       Dynamic Grid UI (webroot/*) & Application Player       |   |          AI Assistants / MCP Clients           |
+|   ds:// Bar | SQL | REST | Prog | Files | Views | Updates    |   |     50 Tools | ds:// Resources | 3 Prompts     |
+|    Forms | Apps | Reports | ERD | Code Workbench | Themes    |   |  Streamable HTTP (/mcp), Legacy SSE, & Stdio   |
++------------------------------+-------------------------------+   +-----------------------+------------------------+
+                               | HTTP(S) / WS / SSE (JSON, CBOR, MsgPack)                  | HTTP / SSE / Stdio + JWT
+                               v                                                           v
++-------------------------------------------------------------------------------------------------------------------+
+|                                               Datasheet Cell Engine                                               |
+|  +-----------------------------------+   +------------------------------+   +----------------------------------+  |
+|  | CellRouter (23 RouteModules)      |-->| IamService & Auth            |-->| GuardedMutationService           |  |
+|  |  /api/v1/* (Cell-level)           |   | - OIDC/OAuth 2.0 & Sessions  |   | & HookRegistry                   |  |
+|  |  /datasheets/:dsId/api/v1/*       |   | - Offline JWT / JWKS / PEM   |   +----------------+-----------------+  |
+|  |  /datasheets/:dsId/apps/:appId    |   | - Granular RBAC Policies     |                    |                    |
+|  |  /datasheets/:dsId/endpoints/*    |   +------------------------------+                    v                    |
+|  |  /datasheets/:dsId/ws/grid        |                                      +----------------------------------+  |
+|  |  /datasheets/:dsId/stream/events  |   +------------------------------+   | CompositeLogicExecutor           |  |
+|  |  /mcp, /datasheets/:dsId/mcp      |   | GridEventBus & PayloadCodec  |   | - InProcess (URLClassLoader)     |  |
+|  +-----------------+-----------------+   | - Per-datasheet WS / SSE     |   | - ContainerLogicExecutor         |  |
+|                    |                     | - JSON / CBOR / MessagePack  |   | - CodeWorkspaceManager           |  |
+|                    v                     +------------------------------+   |   & GitArtifactService           |  |
+|  +-----------------------------------+                                      +----------------+-----------------+  |
+|  | EndpointDispatcher & ErdService   |   +------------------------------+                    | HTTP + Headers     |
+|  | - PLUGIN / SQL / TABLE_RESOURCE   |   | TransactionCoordinator       |                    | (Artifact / Auth)  |
+|  | - Live OpenAPI 3.1 generation     |   | & TxBranchManager            |                    v                    |
+|  | - ERD layout & doc/SVG export     |   | - 2PC + XAResource + Peers   |   +----------------------------------+  |
+|  +-----------------+-----------------+   | - CRC32 Write-Ahead Log      |   | Polyglot Worker Pools            |  |
+|                    |                     +--------------+---------------+   | (WorkerPoolRegistry +            |  |
+|                    |                                    |                   |  LocalWorkerManager)             |  |
+|                    |                                    |                   | - ds-runtime-jvm (Java)          |  |
+|                    |                                    |                   | - ds-runtime-python (Python)     |  |
+|                    |                                    |                   | - ds-runtime-js (Node.js)        |  |
+|                    v                                    v                   +----------------------------------+  |
+|  +-------------------------------------------------------------------------------------------------------------+  |
+|  |                   DatasheetManager -> DatasheetRuntime (per :dsId) -> DataProviderRegistry                  |  |
+|  |   Jdbc  |   Git   |   Rest  |  ds://  |   Prog  |   File  | Derived |   Form  |   App   |  Report |  System |  |
+|  +----+---------+---------+---------+---------+---------+---------+---------+---------+---------+---------+----+  |
+|       |         |         |         |         |         |         |         |         |         |         |       |
+|       v         v         v         v         v         v         v         v         v         v         v       |
+|      SQL       Git       REST     Peers    Plugins    Files     Views     Forms      Apps    Reports    System    |
++-------------------------------------------------------------------------------------------------------------------+
 ```
 
 ### Unified Virtual Grid Layer (11 GridDataProviders)
@@ -535,7 +535,7 @@ All executable datasheet code (hooks, `endpoints.json`, endpoint handlers, progr
 
 ### Runtime Internals & Subsystems
 
-- **Request & Guarded Mutation Flow:** `CellRouter` (18 `RouteModule`s, CORS/security headers) → `IamService` / `JwtVerifier` (offline `HS*`/`RS*`/`ES*` JWT & RBAC; `HealthAndSessionRoutes` stays public; `ApplicationAndPwaRoutes.enforceStandaloneMode` returns `403` in `--app` mode) → `GuardedMutationService` (permission check → `HookRegistry` triggers via `LogicExecutor` → reject with `422` or commit through `GridDataProvider` → broadcast via `GridEventBus`).
+- **Request & Guarded Mutation Flow:** `CellRouter` (23 `RouteModule`s, CORS/security headers) → `IamService` / `JwtVerifier` (offline `HS*`/`RS*`/`ES*` JWT & RBAC; `HealthAndSessionRoutes` stays public; `ApplicationAndPwaRoutes.enforceStandaloneMode` returns `403` in `--app` mode) → `GuardedMutationService` (permission check → `HookRegistry` triggers via `LogicExecutor` → reject with `422` or commit through `GridDataProvider` → broadcast via `GridEventBus`).
 - **Startup & Shutdown Lifecycle:** `Datasheet` launches `EarlyStartupHttpHost` + `DesktopSplashController` to serve live SSE startup progress (returning `503` on API/MCP routes) before atomically swapping to `CellRouter` via `handoffTo()`. `FrontendSessionTracker` shuts the engine down when browser sessions close unless `--daemon` is active.
 
 | Subsystem | Key Classes / Modules | Core Mechanism |

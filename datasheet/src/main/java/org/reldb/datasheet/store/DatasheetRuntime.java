@@ -114,7 +114,7 @@ import java.util.stream.Stream;
  * code workspace, Git repositories, and peer directory for a single active datasheet.
  */
 @Slf4j
-public class DatasheetRuntime implements AutoCloseable {
+public final class DatasheetRuntime implements AutoCloseable {
 
     private static final Pattern SAFE_ID = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]*");
 

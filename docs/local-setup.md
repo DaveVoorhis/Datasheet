@@ -47,7 +47,7 @@ java -jar datasheet/target/datasheet-<version>-all.jar \
 
 ## Managing Multiple Datasheets
 
-A Cell can host one or more **Datasheets** **simultaneously active and lazily loaded on first access**. Each Datasheet persists its manifest and local assets in `<dataDir>/datasheets/<id>/` (or a mounted external directory), while external SQL databases, REST APIs, linked `ds://` feeds, external files, or a custom `code/` directory may live outside it — and Cell-wide state (such as IAM storage and the 2PC recovery log) lives at the Cell's root `<dataDir>`:
+A single Cell can host multiple **Datasheets** at once, loading each one on demand. Each Datasheet stores its configuration and local assets in `<dataDir>/datasheets/<id>/` (or a mounted external folder), while external SQL databases, REST APIs, linked `ds://` feeds, external files, or a custom `code/` directory can live outside it. Cell-wide state — such as IAM storage and distributed transaction recovery logs — lives at the Cell's root `<dataDir>`:
 
 ```text
 <dataDir>/datasheets/<id>/
@@ -65,7 +65,7 @@ Open the **Manage** button in the sidebar's **Datasheet** section to:
 - **Mount an external directory** so a workspace lives directly inside your project's Git repository or synced folder.
 - **Rename** or **delete** workspaces.
 - **Export / Import JSON** for lightweight manifest-only sharing (secrets redacted as `***`).
-- **Backup & Restore (`.dsbackup.zip`)** for complete, SHA-256 verified archives including local SQLite databases (`VACUUM INTO`), external JDBC database snapshots, external file datasources, derived snapshots, migrations, and the `code/` Git repository.
+- **Backup & Restore (`.dsbackup.zip`)** for complete, checksum-verified archives including live SQLite snapshots, external database snapshots, file datasources, materialized Views, migrations, and the `code/` Git repository.
 - **Cell Migration / Copy** to push or pull whole Datasheets directly between Cells (`COPY` or `MIGRATE`, with automatic `ds://` self-cell URI rewriting).
 - **Automated scripts:** Ready-to-schedule `scripts/datasheet-backup.{sh,ps1}`, `scripts/datasheet-restore.{sh,ps1}`, and `scripts/datasheet-migrate.{sh,ps1}` support both online (Cell API) and `--offline` CLI operation. See `scripts/README.md` for scheduling examples.
 
@@ -141,7 +141,7 @@ Every Cell Engine includes a built-in **Model Context Protocol (MCP)** server wi
 - **`ds://` MCP Resources & Templates** (`info`, `datasheets/{datasheetId}`, `datasheets/{datasheetId}/endpoints/openapi.json`, table/View schemas and rows, reports, and Git files; fixed-datasheet MCP endpoints are served at `/datasheets/:dsId/mcp`).
 - **3 Workflow Prompts:** `design-datasheet`, `analyze-datasheet`, and `expose-datasheet-api`.
 
-All MCP writes go through `GuardedMutationService` (enforcing validation hooks) and IAM RBAC policies when auth is enabled.
+All MCP writes pass through the same validation hooks and IAM access policies as the web UI and REST API.
 
 ### Option A: Local Stdio (Claude Desktop, Cursor, Local IDEs)
 

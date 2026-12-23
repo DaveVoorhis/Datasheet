@@ -41,7 +41,7 @@ Behind the scenes, The Datasheet creates `<dataDir>/datasheets/equipment-lab/` w
    - `due_on` — `DATE`
    - `returned` — `BOOLEAN` (or `INTEGER` `1`/`0`)
 
-Whenever you add columns (**+ Add Column**) or modify tables (**Schema**), The Datasheet records the change through **Liquibase** migrations (`DATABASECHANGELOG`) and archives data before destructive drops. Click **ERD** on `lending` to verify the foreign-key link visually.
+Whenever you add columns (**+ Add Column**) or modify tables (**Schema**), The Datasheet records the change as a versioned **Liquibase** migration and archives affected data before destructive changes. Click **ERD** on `lending` to verify the foreign-key link visually.
 
 Enter a few sample rows inline in `Equipment` and `Loans` using **+ Add Row** and click **Commit Changes**.
 
@@ -78,7 +78,7 @@ WHERE l.returned = 0
 ORDER BY l.due_on ASC
 ```
 
-If you want users to filter dynamically at runtime, add a typed `:category` parameter (for example `AND e.category = :category`). You can then open the View via `ds://local-cell/views/checked-out-equipment?category=Audio` or bind a Form directly to the parameterized View.
+If you want users to filter dynamically at runtime, add a typed `:category` parameter (for example `AND e.category = :category`). You can then open the View via `ds://local-cell/datasheets/equipment-lab/views/checked-out-equipment?category=Audio` or bind a Form directly to the parameterized View.
 
 ![Visual Relational Graph View editor for orders-pipeline](assets/screenshots/view-graph-editor.png)
 
@@ -102,9 +102,9 @@ Forms turn raw tables and Views into clean, structured screens laid out on a spr
 2. Click **Create Form** in the grid bar (or **+ Form** in the sidebar) to generate **`equipment-form`**.
 3. Click **Edit** in the toolbar to open the inline **Visual Form Designer**.
 
-The designer supports **23 widget types** (`LABEL`, `TEXT_INPUT`, `TEXT_AREA`, `NUMBER_INPUT`, `CHECKBOX`, `TOGGLE`, `SELECT`, `RADIO_GROUP`, `DATE_PICKER`, `DATETIME_PICKER`, `UUID_INPUT`, `JSON_EDITOR`, `FILE_INPUT`, `BUTTON`, `IMAGE`, `DIVIDER`, `CUSTOM`, `COMPUTED`, `LOOKUP`, `SLIDER`, `RATING`, `BADGE`, and `PROGRESS`), merged cells, and flexible row/column sizing (`FR`, `PX`, `PERCENT`, `AUTO`).
+The designer includes **23 widget types** — covering text and numeric inputs, dates and pickers, checkboxes and toggles, lookups, JSON and file inputs, sliders, ratings, badges, progress bars, computed fields, images, and buttons — along with merged cells and flexible row and column sizing.
 
-Button widgets can trigger built-in actions without writing code: `SUBMIT`, `NEW`, `DUPLICATE`, `RESET`, `DELETE`, `REFRESH`, `PRINT`, `SET_FIELDS`, `CALL_ENDPOINT`, `RUN_UPDATE`, `OPEN_FORM`, `OPEN_URI`, or `CODE_BEHIND`.
+Button widgets can run common actions without writing code: saving, creating, duplicating, resetting, or deleting records; printing; setting field values; running an Update; calling a REST endpoint; opening another form or `ds://` URI; or invoking custom code-behind logic.
 
 ### Embed a Master-Detail Subform
 
@@ -113,7 +113,7 @@ Button widgets can trigger built-in actions without writing code: `SUBMIT`, `NEW
 3. Choose how child rows stay synchronized with the selected parent `Equipment` record:
    - **`FOREIGN_KEY`** — follows the database FK (`Loans.equipment_id` → `Equipment.id`) automatically.
    - **`FIELD_MAPPING`** — matches explicit parent/child columns when no FK is declared.
-   - **`PREDICATE`** — zero-eval filter expression using `$parent.<attr>` or `PARENT('attr')`, for example:
+   - **`PREDICATE`** — a custom filter expression referencing the parent record with `$parent.<attr>` or `PARENT('attr')`, for example:
 
 ```text
 equipment_id == $parent.id && returned == false
@@ -123,8 +123,8 @@ equipment_id == $parent.id && returned == false
 
 ### Optional: Code-Behind and Endpoint-Calling Forms
 
-- **Form Code-Behind:** Click **`</> Code`** on any form to scaffold a Java, Python, or Node.js `FormCodeBehindPlugin` in the workspace `code/` repository. Supported lifecycle and interaction hooks include `FORM_OPEN`, `FORM_LOAD`, `RECORD_CURRENT`, `RECORD_NEW`, `FIELD_CHANGE`, `FIELD_BLUR`, `WIDGET_CLICK`, `BEFORE_SAVE`, `AFTER_SAVE`, `BEFORE_DELETE`, `AFTER_DELETE`, `PARAMS_CHANGED`, and `CUSTOM`. See [Cell Logic, Plugins and Hosted APIs](cell-logic-and-apis.md) for examples.
-- **Endpoint-Calling Forms:** You can generate forms directly from a hosted `/datasheets/:dsId/endpoints/*` route or external REST operation via **Try Endpoint**, `POST /datasheets/:dsId/api/v1/forms/generate-endpoint`, or the MCP `manage_form` tool (`generate_from_endpoint`). Generated buttons are automatically wired to `CALL_ENDPOINT`.
+- **Form Code-Behind:** Click **`</> Code`** on any form to scaffold a Java, Python, or Node.js handler in the workspace `code/` repository. Handlers can respond to form open/load, record navigation, field changes, button clicks, parameter updates, and before/after save or delete events. See [Cell Logic, Plugins and Hosted APIs](cell-logic-and-apis.md) for examples.
+- **Endpoint-Calling Forms:** You can also generate a form directly from any hosted REST endpoint or external REST operation using **Try Endpoint** (or via the Cell API and MCP), with its submit button pre-wired to call the endpoint.
 
 ---
 
@@ -136,7 +136,7 @@ equipment_id == $parent.id && returned == false
    - Tokenized headers and footers
    - Computed columns and multi-level breakpoints with subtotals
    - KPI summary bars and Markdown narrative sections
-   - Charts from **22 chart types** (16 2D JFreeChart types + 6 3D perspective Java2D types, rendered interactively with offline Plotly.js in previews and HTML exports)
+   - Charts from **22 built-in 2D and 3D chart types** (interactive in browser previews and HTML exports, and rendered cleanly for PDF and Word)
 4. Preview live with runtime filters (expression or visual builder mode) and export to **PDF**, **DOCX**, **DOC**, standalone interactive **HTML**, or **JSON**.
 
 ![Inventory Executive Summary report with KPI bar, narrative, and grouped table](assets/screenshots/summary-report.png)
@@ -152,12 +152,12 @@ An **Application** bundles your forms and reports into a clean, end-user experie
 1. Under **Applications** in the sidebar, click **+ App**.
 2. Configure **`equipment-tracker`**:
    - **Name:** `Equipment Tracker`
-   - **Home Form (`homeFormId`):** `equipment-form`
-   - **Forms (`formIds`):** `equipment-form`
-   - **Reports (`reportIds`):** `lending-summary`
-   - **Show Navigation (`showNavigation`):** enable to show the top navigation bar across included forms and reports (disable for single-form tools).
-   - **Read-Only (`readOnly`):** enable for kiosk or lookup-only deployments.
-3. Click **Edit App** to generate a custom icon (or upload your own SVG/PNG/ICO). The Datasheet automatically generates rasterized `any` and `maskable` PNG icons for Progressive Web App installation and desktop packaging.
+   - **Home Form:** `equipment-form`
+   - **Forms:** `equipment-form`
+   - **Reports:** `lending-summary`
+   - **Show Navigation:** enable to show the top navigation bar across included forms and reports (disable for single-form tools).
+   - **Read-Only:** enable for kiosk or lookup-only deployments.
+3. Click **Edit App** to generate a custom icon (or upload your own SVG/PNG/ICO). The Datasheet automatically generates the icon sizes needed for browser PWA installation and desktop packages.
 4. Click **Release** to cut a Semantic Version release (for example **`1.0.0`**).
 5. Click **Launch App** to open the **Application Player** at **`/datasheets/<dsId>/apps/equipment-tracker`** in a new tab.
    - If your browser supports PWAs, click **Install App** in the header to install Equipment Tracker as its own desktop or mobile app icon.
@@ -177,7 +177,7 @@ Choose the packaging method that matches how your users will run the app.
 Click **Export Bundle** in the Application toolbar (or fetch it from the Cell API):
 
 ```bash
-curl -fL "http://127.0.0.1:8080/datasheets/default/api/v1/applications/equipment-tracker/package/bundle" \
+curl -fL "http://127.0.0.1:8080/datasheets/equipment-lab/api/v1/applications/equipment-tracker/package/bundle" \
   -o equipment-tracker.dsapp.zip
 ```
 
@@ -236,8 +236,8 @@ Switch back to the `default` workspace at any time to study the five seeded demo
 | --- | --- |
 | `operations-portal` | Multi-form operational console combining master-detail orders, code-behind, parametric View search, programmatic notes, quote calculator, updates, and 2 summary reports. |
 | `finance-console` | Cross-table financial console with `cost-center-budgets`, predicate review form, and budget/FX analytical reports. |
-| `warehouse-kiosk` | Read-only (`readOnly: true`) floor kiosk displaying stock lookup, hub cards, and heatmap/distribution reports. |
-| `quote-calculator` | Focused single-form tool (`showNavigation: false`) calling a hosted REST endpoint (`/datasheets/default/endpoints/quotes/:sku`). |
+| `warehouse-kiosk` | Read-only floor kiosk displaying stock lookup, hub cards, and heatmap/distribution reports. |
+| `quote-calculator` | Focused single-form tool (navigation hidden) calling a hosted REST endpoint (`/datasheets/default/endpoints/quotes/:sku`). |
 | `work-notes-desk` | Application backed by a read-write programmatic datasource (`prog:work-notes`) linked alongside an orders form. |
 
 ---

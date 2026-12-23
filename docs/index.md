@@ -42,7 +42,7 @@ Most data-backed tools force you to choose between two worlds:
 - **Spreadsheets** are immediate and visual, but fragile for relational integrity, multi-user APIs, version-controlled logic, and production deployment.
 - **Custom database applications** are robust, but require stitching together a database, backend framework, frontend UI, reporting engine, authentication layer, and deployment pipeline before you can ship a single screen.
 
-The Datasheet collapses that gap. You start directly with your data — SQLite, PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, Sybase, CSV/TXT/Excel files, external REST/OpenAPI APIs, or programmatic plugins — and layer on Views, Updates, Forms, Summary Reports, validation hooks, hosted REST endpoints, and deployable Applications as you need them.
+The Datasheet collapses that gap. You start directly with your data — SQL databases (SQLite, PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, and Sybase), CSV/text/Excel files, external REST APIs, or custom code — and layer on Views, Updates, Forms, Summary Reports, validation hooks, hosted REST endpoints, and deployable Applications as you need them.
 
 Everything runs identically in every deployment, whether on an individual workstation or shared server, and every change passes through the same schema checks, permission policies, and plugin hooks whether it comes from the browser Grid UI, a Form, a REST endpoint, or an AI assistant via MCP.
 
@@ -50,30 +50,32 @@ Everything runs identically in every deployment, whether on an individual workst
 
 ### 1. Uniform Cell Architecture
 
-Every instance of The Datasheet — local desktop workbench, headless daemon, standalone app server, or shared enterprise host — runs the exact same **Cell Engine**. Every Cell hosts multiple simultaneously active, lazily loaded **Datasheets** and exposes the same Web Grid UI (`/datasheets/:dsId`, or locked form-only **Application Player** in `--app` mode), REST API (`/datasheets/:dsId/api/v1/*` alongside Cell-level `/api/v1/*`), hosted endpoints (`/datasheets/:dsId/endpoints/*`), per-datasheet WebSocket/SSE live sync (`/datasheets/:dsId/ws/grid`, `/datasheets/:dsId/stream/events`), and **Model Context Protocol (MCP)** server (`/mcp`, `/datasheets/:dsId/mcp`, `/mcp/sse`, `--mcp-stdio`).
+Every instance of The Datasheet — whether a local desktop workbench, a background service, a dedicated app server, or a shared team host — runs the exact same **Cell Engine**. There is no separate "desktop edition" and "server edition" to reconcile when you move from prototyping to production.
 
-Resources are addressed uniformly with full `ds://<cell-id>/datasheets/<dsId>/<resource>` URIs across local and remote Cells.
+A single Cell can host multiple live **Datasheets** at once, exposing the same web workbench, REST API, real-time sync, hosted endpoints, and **Model Context Protocol (MCP)** server for AI assistants — or locking down cleanly to a focused end-user **Application Player**. Every Datasheet and resource shares a uniform `ds://` address, so linking data across workspaces or remote Cells works the same way as working locally.
 
 ### 2. Unified Virtual Grid
 
-Eleven `GridDataProvider` implementations present very different backends behind one consistent schema, cursor pagination, filtering, sorting, and mutation model:
+Whether data lives in a relational database, a flat file, a web API, or custom code, The Datasheet presents it through one consistent grid model — with the same schemas, filtering, sorting, permissions, and validated editing everywhere:
 
-- **SQL Databases** (`<db>`) via JDBC/HikariCP with Liquibase schema migrations
-- **External REST APIs** (`rest:<id>`) configured manually or imported from OpenAPI JSON/YAML
-- **Linked `ds://` Feeds** (`ds:<id>`) shared by local or remote Cells
-- **Programmatic Datasources** (`prog:<id>`) backed by Java, Python, or Node.js plugins
-- **Files** (`file:<id>`) for `.csv`, `.txt`, `.xls`, and `.xlsx`
-- **Git Repositories** (`git:<repo>`) projecting `Commits`, `Branches`, and `Source_Files`
-- **Derived Views** (`views`) authored in SQL, visual Relational Graph, or QBE (optionally parameterized)
-- **Forms** (`forms`, `form:<id>`), **Applications** (`applications`, `app:<id>`), **Summary Reports** (`reports`, `report:<id>`), and **`cell:system`** internal registries
+- **SQL Databases** — connect SQLite, PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, or Sybase with tracked Liquibase schema migrations
+- **Files** — work directly with `.csv`, `.txt`, `.xls`, and `.xlsx` files without brittle import scripts
+- **External REST APIs** — connect JSON APIs manually or by importing an OpenAPI specification
+- **Linked `ds://` Feeds** — subscribe to live tables shared by other Datasheets or remote Cells
+- **Programmatic Sources** — back tables with custom Java, Python, or Node.js plugins
+- **Git Repositories** — browse commits, branches, and source files as queryable grids
+- **Views** — query and join across sources using SQL, a visual Relational Graph, or Query by Example (QBE), with optional runtime parameters
+- **Workspace Artifacts & System Registries** — even Forms, Summary Reports, Applications, and internal Cell registries can be inspected and queried as grids
 
 ![Visual Relational Graph View editor for orders-pipeline](assets/screenshots/view-graph-editor.png)
 
 *Authoring the `orders-pipeline` View in the visual Relational Graph editor — connecting tables and relational-algebra operators with live Tutorial D translation and interchangeable SQL / Graph / QBE tabs.*
 
-### 3. Code, Routes and Version Control as First-Class Data
+### 3. Code, APIs and Version Control as First-Class Data
 
-Executable logic in Java, Python, and Node.js — hooks, hosted REST endpoint handlers, programmatic datasources, custom column types, form/report code-behind, and tests — together with hosted route manifests (`endpoints.json`) lives in the workspace's canonical `code/` Git repository (`git:code`). Edits hot-reload live during development and can be committed for immutable, commit-pinned execution (`code@<commitHash>`).
+Business logic belongs with the data it governs, not scattered across separate repos and deployment scripts. Validation hooks, custom column types, form and report logic, programmatic datasources, tests, and hosted REST endpoint definitions — written in **Java**, **Python**, or **Node.js** — all live inside each Datasheet's built-in Git repository and can be browsed right alongside your tables.
+
+Edit in the built-in Code Workbench or open the workspace directly in your own IDE. Changes hot-reload as you iterate, and once tested you can commit them to Git and pin execution to an exact commit for reproducible, auditable releases.
 
 ![Inline Code Workbench editing PriceGuardPlugin.java](assets/screenshots/code-workbench.png)
 
@@ -118,7 +120,7 @@ Replace ad-hoc database GUIs and brittle CSV scripts with a searchable, filterab
 
 ### Standalone and PWA Applications
 
-Design grid-based forms and master-detail screens, bundle them into a versioned **Application**, install them as a Progressive Web App, or export portable `.dsapp.zip` bundles and native desktop/server installers locked to form-only mode (`--app`).
+Design grid-based forms and master-detail screens, bundle them into a versioned **Application**, install them as a Progressive Web App, or ship portable application bundles and native desktop or server installers locked cleanly to end-user mode.
 
 ![Operations Portal running in the form-only Application Player](assets/screenshots/application-player.png)
 
@@ -126,7 +128,7 @@ Design grid-based forms and master-detail screens, bundle them into a versioned 
 
 ### Analytical Reports
 
-Build grouped, subtotalled reports with 2D/3D charts (16 2D JFreeChart + 6 3D perspective Java2D, plus offline interactive Plotly.js) and export them to PDF, DOCX, DOC, HTML, or JSON.
+Build grouped, subtotalled reports with KPI summary bars, narrative sections, and 22 built-in 2D and 3D chart types — including interactive visualizations — and export them to PDF, Word (DOCX/DOC), standalone HTML, or JSON.
 
 ![3D Inventory Multivariate Analytics summary report](assets/screenshots/report-3d-analytics.png)
 
@@ -134,15 +136,15 @@ Build grouped, subtotalled reports with 2D/3D charts (16 2D JFreeChart + 6 3D pe
 
 ### Hosted REST APIs
 
-Publish `PLUGIN`, `SQL`, and `TABLE_RESOURCE` routes under `/datasheets/:dsId/endpoints/*` with live OpenAPI 3.1 generation, JSON/CBOR/MessagePack negotiation, and hook-guarded writes.
+Turn tables, parameterized SQL queries, or custom Java, Python, and Node.js handlers into live REST endpoints — complete with automatic OpenAPI 3.1 specs, JSON and binary (CBOR/MessagePack) support, and the same validation hooks and permissions as your UI.
 
 ![Hosted REST Endpoints registry grid in The Datasheet](assets/screenshots/hosted-endpoints.png)
 
-*The `cell:system / Endpoints` registry grid listing live `TABLE_RESOURCE`, `SQL`, and `PLUGIN` routes with one-click Try actions and OpenAPI 3.1 export.*
+*The Endpoints registry grid listing live table, SQL, and plugin routes with one-click testing and OpenAPI 3.1 export.*
 
 ### AI-Connected Workspaces
 
-Expose every Cell safely through the built-in MCP server (50 tools, `ds://` resources, and 3 workflow prompts) over Streamable HTTP, legacy SSE, or `--mcp-stdio`.
+Connect AI assistants safely through the built-in Model Context Protocol (MCP) server — supporting both local desktop clients and remote HTTP connections — with every query and edit governed by the same permissions and validation hooks.
 
 ## Quick Taste
 

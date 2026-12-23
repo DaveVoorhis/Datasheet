@@ -21,9 +21,9 @@ code/
 
 You can work in three seamless ways:
 
-- **Inline Code Workbench:** Click **Edit** in the sidebar's **Code** section (powered by CodeMirror 6 with search, two-gear Java builds, scaffolding, and Git commit controls).
+- **Inline Code Workbench:** Click **Edit** in the sidebar's **Code** section for a browser editor with syntax highlighting, search, scaffolding, Git controls, and built-in Java builds (fast incremental compiles for SDK-only plugins, or full Maven builds when external dependencies are needed).
 - **Your Own IDE:** Click **IDE** to open `code/` directly on loopback in IntelliJ IDEA, VS Code, or your file manager (disable on hosted servers with `DATASHEET_DISABLE_IDE_LAUNCH=true`).
-- **Live Hot-Reload & Commit Pinning:** File changes hot-reload automatically in `LIVE` mode during development. When ready to lock a release, make a deliberate Git commit and build/load an immutable commit-pinned artifact (`code@<commitHash>`).
+- **Live Hot-Reload & Commit Pinning:** File changes hot-reload automatically during development. When ready to lock a release, commit your changes to Git and pin execution to that exact commit (`code@<commitHash>`).
 
 Use the **Debug** button for the Code Workbench debugging panel and **Runtimes** to inspect workers and loaded artifacts.
 
@@ -238,9 +238,9 @@ All plugin SPIs live in `org.reldb.datasheet.sdk` (with matching dictionary/obje
 
 ---
 
-## The `CellContext` Membrane
+## How Plugins Access Data (`CellContext`)
 
-Plugins receive a location-transparent **`CellContext`** via `onAttach(context)`. It works identically whether the plugin runs in-process (`LocalCellContext`) or in a remote/Dockerized worker (`RestCellContext` over HTTP with forwarded Bearer JWT and transaction IDs).
+Plugins never talk directly to databases or internal engine services. Instead, they interact with the Cell through a narrow, safe boundary — **`CellContext`** — passed to `onAttach(context)`. Your code uses the exact same API whether it runs in-process (`LocalCellContext`) or inside a remote or Dockerized worker (`RestCellContext` over HTTP with forwarded credentials and transaction IDs).
 
 - **Available operations:** hook-guarded row CRUD (`insertRow`, `updateRow`, `deleteRow`), query-only `executeQuery`, `getTableMetadata`, `callEndpoint`, `callRemoteCell` (`ds://` URIs), and 2PC enlistment (`joinTransaction`).
 - **Intentionally excluded:** managing datasource registrations, running SQL DDL or schema migrations, and arbitrary SQL update statements (`executeUpdate` is not exposed).

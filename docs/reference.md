@@ -91,7 +91,7 @@ All options accepted by `Datasheet` (and the `StandAloneServer` launcher scripts
 | `DATASHEET_AUTH_ENABLED` | `false` | Require authentication and enforce RBAC policies. |
 | `DATASHEET_BOOTSTRAP_ADMIN` | *(empty)* | Email or `provider:sub` automatically granted `cell-admin`. |
 | `DATASHEET_PUBLIC_BASE_URL` | *(empty)* | Public origin used to construct OAuth/OIDC callback URLs. |
-| `DATASHEET_IAM_SESSION_SECRET` | *(empty)* | Signing secret for browser BFF sessions. |
+| `DATASHEET_IAM_SESSION_SECRET` | *(empty)* | Signing secret for browser login sessions. |
 | `DATASHEET_IAM_SESSION_TTL` | `28800` | Maximum session lifetime in seconds (8 hours). |
 | `DATASHEET_IAM_SESSION_IDLE_TTL` | `3600` | Session idle timeout in seconds (1 hour). |
 | `DATASHEET_IAM_DB_URL` | *(SQLite `<dataDir>/iam.db`)* | External JDBC URL for portable IAM storage. |

@@ -2,7 +2,7 @@
 
 # Setting Up a Hosted Datasheet
 
-A hosted **Cell** runs the exact same engine as every other deployment — identical whether on an individual workstation or shared server — configured headless (`--noopen --daemon`), placed behind an HTTPS reverse proxy, protected by **IAM authentication and RBAC**, and optionally backed by an external IAM database and Dockerized polyglot workers.
+A hosted **Cell** runs the exact same engine you use locally, configured to run headless (`--noopen --daemon`) behind an HTTPS reverse proxy with **IAM authentication and role-based access control (RBAC)**. For larger or multi-tenant deployments, you can also back IAM with an external database and run plugin workers in isolated Docker containers.
 
 > **Important:** Always enable `DATASHEET_AUTH_ENABLED=true` whenever exposing a Cell beyond `127.0.0.1` / `localhost`.
 
@@ -115,7 +115,7 @@ server {
         proxy_read_timeout 3600s;
     }
 
-    location ~ ^/(api/v1/stream/events|mcp) {
+    location ~ ^/(datasheets/[^/]+/(stream/events|mcp)|mcp) {
         proxy_pass http://127.0.0.1:8080;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
@@ -146,7 +146,7 @@ Set `DATASHEET_PUBLIC_BASE_URL=https://datasheet.example.com` so OAuth/OIDC redi
 With `DATASHEET_AUTH_ENABLED=true`, requests require a verified session cookie, Bearer JWT, or API token (`dsat_...`) across REST APIs, `/datasheets/:dsId/endpoints/*`, `ds://`, WebSocket/SSE, worker callbacks, and MCP.
 
 - **`DATASHEET_BOOTSTRAP_ADMIN`** (`--bootstrap-admin`): Set to an email address (e.g., `alice@example.com`) or `provider:sub` so that user automatically receives the **`cell-admin`** role on first sign-in.
-- **`DATASHEET_IAM_SESSION_SECRET`**: Stable signing secret for browser BFF sessions. Default session lifetimes are **8 hours total** (`DATASHEET_IAM_SESSION_TTL=28800`) and **1 hour idle** (`DATASHEET_IAM_SESSION_IDLE_TTL=3600`).
+- **`DATASHEET_IAM_SESSION_SECRET`**: Stable signing secret for browser login sessions. Default session lifetimes are **8 hours total** (`DATASHEET_IAM_SESSION_TTL=28800`) and **1 hour idle** (`DATASHEET_IAM_SESSION_IDLE_TTL=3600`).
 
 ### Configure Identity Providers (OIDC / OAuth 2.0)
 
@@ -289,7 +289,7 @@ End users land directly in the **Application Player** at **`/`**.
 
 ### Hosting Multiple Datasheets Concurrently
 
-A single Cell can store, serve, and manage multiple **Datasheets** simultaneously — lazily loaded on first access — under `/datasheets/:dsId/...`, with per-datasheet peer registries, isolated event streams, and browser-local UI switching (each browser tab independently views one Datasheet at a time).
+A single Cell can host multiple **Datasheets** at once — loaded on demand under `/datasheets/:dsId/...` — each with its own peer list and live event stream, while every browser tab independently chooses which Datasheet to view.
 
 You can also run separate Cells (each with its own `--cell-id`, `--port`, and `--data-dir`) sharing a single external IAM database (`--iam-db-url`) and exchanging live data via `ds://` feeds.
 
@@ -307,7 +307,7 @@ For coordinated multi-branch writes across local XA/JDBC databases and remote pe
 
 ## Step 8 - Backups, Restore, and Cell-to-Cell Migration
 
-Every Datasheet can be exported as a single integrity-checked **`.dsbackup.zip`** archive containing `manifest.json`, online SQLite snapshots (`VACUUM INTO`), portable external JDBC database snapshots (schema + FK-ordered NDJSON), local and external file datasources, derived snapshots, Liquibase migrations, and the canonical `code/` Git repository, with per-entry SHA-256 checksums recorded in `backup.json`.
+Every Datasheet can be exported as a single checksum-verified **`.dsbackup.zip`** archive containing its manifest, live SQLite snapshots, portable snapshots of external SQL databases, local and external files, materialized Views, Liquibase migrations, and the `code/` Git repository (with per-entry SHA-256 verification in `backup.json`).
 
 - **From the UI:** Open **Manage** in the sidebar's **Datasheet** section and use the **Backup & Restore** or **Cell Migration / Copy** tabs.
 - **Automated / Scheduled Backups:** Use `scripts/datasheet-backup.sh` (Linux/macOS) or `scripts/datasheet-backup.ps1` (Windows) — included in `StandAloneServer` archives under `scripts/` — with `--all`, `--verify`, and `--retain <N>`. See `scripts/README.md` for `cron`, `systemd timer`, `launchd`, and Task Scheduler templates.

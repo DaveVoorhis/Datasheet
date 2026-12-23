@@ -110,7 +110,7 @@ Once the browser finishes loading, the workbench is organized into three main ar
 ### Left Sidebar
 
 - **Brand Header:** Shows the running Engine version badge (hover for SDK compatibility details), connection status badge, and the **IAM** button.
-- **Datasheet Panel:** Switch between Datasheets hosted by this Cell (one active at a time) using the dropdown, create a blank or cloned Datasheet with **+ New**, or export/import/mount/rename/delete Datasheets with **Manage**.
+- **Datasheet Panel:** Switch which Datasheet is open in your browser tab using the dropdown (a Cell can host multiple active Datasheets at once), create a blank or cloned Datasheet with **+ New**, or back up, migrate, mount, rename, or delete Datasheets with **Manage**.
 - **Sidebar Search:** Filter any table, View, Form, Report, Application, endpoint, or code file instantly (`Esc` clears).
 - **Datasources:**
   - **SQL Databases** (`+ Connect`)
@@ -170,7 +170,7 @@ On first launch, The Datasheet creates the `default` workspace populated with re
 1. While viewing `inventory`, click **ERD** in the toolbar.
    - Explore the entity-relationship diagram for `Inventory`, `Locations`, `Suppliers`, `StockLevels`, `Orders`, and `OrderItems`.
    - Switch between **Detailed** and **Overview** modes, drag tables to arrange them, and try exporting to **HTML**, **PDF**, **DOCX**, or **DOC**.
-2. Click **SQL Session** in the toolbar to open a stateful, non-pooled SQL worksheet.
+2. Click **SQL Session** in the toolbar to open a dedicated transactional SQL worksheet.
 3. Run a query using `Cmd/Ctrl+Enter`:
 
 ```sql
@@ -215,7 +215,7 @@ Next, expand **Datasources → Updates** to inspect reusable write operations su
    - **`quick-quote-calculator`** — a calculator form that calls the hosted `/datasheets/default/endpoints/quotes/:sku` REST endpoint directly.
 2. Under **Reports**, open **`inventory-executive-summary`** and **`stock-3d-analytics`** to preview multi-band analytical reports with KPI bars, breakpoints, 2D/3D charts, and interactive Plotly visuals. Use **PDF**, **DOCX**, **DOC**, or **HTML** in the toolbar to export them.
 3. Under **Applications**, select **`operations-portal`** and click **Launch App**.
-   - It opens in a new tab at `/datasheets/default/apps/operations-portal` inside the stripped, form-only **Application Player** — no workbench chrome, no SQL editors, just the application's navigation bar, forms, and reports.
+   - It opens in a new tab at `/datasheets/default/apps/operations-portal` inside the focused **Application Player** — hiding workbench chrome and SQL editors so end users see only the application's navigation bar, forms, and reports.
 
 ![3D Inventory Multivariate Analytics report preview](assets/screenshots/report-3d-analytics.png)
 
@@ -228,7 +228,7 @@ Next, expand **Datasources → Updates** to inspect reusable write operations su
    - `java/src/main/java/org/reldb/datasheet/workspace/hooks/PriceGuardPlugin.java` — the price guard you triggered in step 1.
    - `java/src/main/java/org/reldb/datasheet/workspace/endpoints/InventoryQuotePlugin.java` — the quote/price endpoint handler.
    - `python/hooks/promo_guard.py` and `js/hooks/sku-badge.js` — sample Python and Node.js hooks.
-   - `endpoints.json` — the manifest mapping HTTP routes under `/datasheets/:dsId/endpoints/*` to `PLUGIN`, `SQL`, and `TABLE_RESOURCE` handlers.
+   - `endpoints.json` — the manifest mapping URLs under `/datasheets/:dsId/endpoints/*` to custom plugins, SQL queries, or table CRUD endpoints.
 
 ![Inline Code Workbench editing PriceGuardPlugin.java](assets/screenshots/code-workbench.png)
 

@@ -1098,7 +1098,7 @@ PY
         codesign --force --deep --sign - "$appBundle"
     fi
 
-    if [ "$NO_DMG" != "true" ] && [ -x /usr/bin/hdiutil ]; then
+    if [ "$NO_DMG" != "true" ] && { [ -x /usr/sbin/diskutil ] || [ -x /usr/bin/hdiutil ]; }; then
         cp OSXPackager/Background.png OSXPackager/Package.command "$targetBase/"
         pushd "$targetBase"
         ./Package.command "$APP_VERSION" "$APP_NAME" "$target"

@@ -36,9 +36,25 @@ STAGING_DIR="./Install"
 DEVICE=""
 _DMG_BACKGROUND_TMP=""
 
+USE_DISKUTIL_IMAGE=false
+if command -v diskutil >/dev/null 2>&1 && diskutil image --help >/dev/null 2>&1; then
+  USE_DISKUTIL_IMAGE=true
+fi
+
+detach_dmg() {
+    if [ -z "${DEVICE:-}" ]; then
+        return 0
+    fi
+    if command -v diskutil >/dev/null 2>&1; then
+        diskutil eject "${DEVICE}" || diskutil eject force "${DEVICE}"
+    else
+        hdiutil detach "${DEVICE}" || hdiutil detach -force "${DEVICE}"
+    fi
+}
+
 cleanup_dmg() {
     if [ -n "${DEVICE:-}" ]; then
-        hdiutil detach "${DEVICE}" >/dev/null 2>&1 || hdiutil detach -force "${DEVICE}" >/dev/null 2>&1 || true
+        detach_dmg >/dev/null 2>&1 || true
         DEVICE=""
     fi
     rm -rf "${STAGING_DIR}" "${DMG_TMP}" 2>/dev/null || true
@@ -76,14 +92,20 @@ fi
 popd
 
 SIZE_KB=$(du -sk "${STAGING_DIR}" | awk '{print $1}')
-SIZE_MB=$(( (SIZE_KB / 1024) + 16 ))
 
-hdiutil create -srcfolder "${STAGING_DIR}" -volname "${VOL_NAME}" -fs HFS+ \
-      -fsargs "-c c=64,a=16,e=16" -format UDRW -size "${SIZE_MB}m" "${DMG_TMP}"
+if [ "${USE_DISKUTIL_IMAGE}" = "true" ]; then
+  SIZE_MB=$(( (SIZE_KB / 1024) + 32 ))
+  diskutil image create blank --format RAW --size "${SIZE_MB}m" --volumeName "${VOL_NAME}" --fs APFS "${DMG_TMP}"
+  echo "Created temporary DMG: ${DMG_TMP}"
+  ATTACH_OUT=$(diskutil image attach "${DMG_TMP}")
+else
+  SIZE_MB=$(( (SIZE_KB / 1024) + 16 ))
+  hdiutil create -srcfolder "${STAGING_DIR}" -volname "${VOL_NAME}" -fs HFS+ \
+        -fsargs "-c c=64,a=16,e=16" -format UDRW -size "${SIZE_MB}m" "${DMG_TMP}"
+  echo "Created temporary DMG: ${DMG_TMP}"
+  ATTACH_OUT=$(hdiutil attach -readwrite -noverify "${DMG_TMP}")
+fi
 
-echo "Created temporary DMG: ${DMG_TMP}"
-
-ATTACH_OUT=$(hdiutil attach -readwrite -noverify "${DMG_TMP}")
 DEVICE=$(printf '%s\n' "$ATTACH_OUT" | grep -E '^/dev/' | head -n 1 | awk '{print $1}')
 MOUNT_DIR=$(printf '%s\n' "$ATTACH_OUT" | grep -E '/Volumes/' | head -n 1 | sed -E 's/^.*(\/Volumes\/.*)$/\1/')
 if [ -z "${DEVICE}" ] || [ -z "${MOUNT_DIR}" ]; then
@@ -93,6 +115,10 @@ fi
 MOUNT_NAME="$(basename "${MOUNT_DIR}")"
 
 sleep 2
+
+if [ "${USE_DISKUTIL_IMAGE}" = "true" ]; then
+  cp -a "${STAGING_DIR}/." "${MOUNT_DIR}/"
+fi
 
 echo "Adding link to /Applications"
 pushd "${MOUNT_DIR}"
@@ -133,10 +159,14 @@ then
 fi
 
 sync
-hdiutil detach "${DEVICE}" || hdiutil detach -force "${DEVICE}"
+detach_dmg
 DEVICE=""
 
 echo "Creating compressed DMG ${DMG_FINAL}..."
-hdiutil convert "${DMG_TMP}" -format UDZO -imagekey zlib-level=9 -o "${DMG_FINAL}"
+if [ "${USE_DISKUTIL_IMAGE}" = "true" ]; then
+  diskutil image create from --format UDZO "${DMG_TMP}" "${DMG_FINAL}"
+else
+  hdiutil convert "${DMG_TMP}" -format UDZO -imagekey zlib-level=9 -o "${DMG_FINAL}"
+fi
 
 echo "DMG packaging complete: ${DMG_FINAL}"

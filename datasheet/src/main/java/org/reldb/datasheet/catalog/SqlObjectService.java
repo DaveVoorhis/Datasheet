@@ -530,17 +530,18 @@ public class SqlObjectService {
             List<ResultSetPayload> resultSets = new ArrayList<>();
             List<Integer> updateCounts = new ArrayList<>();
             Object returnValue = null;
+            boolean hasReturnValue = false;
+            boolean isScalar = isScalarReturnType(meta.returnType());
+            boolean isVoid = isVoidReturnType(meta.returnType());
             if (hasRs) {
                 try (ResultSet rs = ps.getResultSet()) {
                     ResultSetPayload payload = readResultSetPayload(rs, maxRows);
-                    resultSets.add(payload);
-                    String retType = meta.returnType() == null ? "" : meta.returnType().toUpperCase(Locale.ROOT);
-                    if (!retType.contains("RESULT_SET")
-                            && !retType.contains("VOID")
-                            && payload.columns().size() == 1
-                            && payload.rows().size() == 1) {
+                    if (isScalar && payload.columns().size() == 1 && payload.rows().size() == 1) {
                         String colName = payload.columns().getFirst().name();
                         returnValue = payload.rows().getFirst().get(colName);
+                        hasReturnValue = true;
+                    } else if (!isVoid) {
+                        resultSets.add(payload);
                     }
                 }
             } else {
@@ -551,7 +552,7 @@ public class SqlObjectService {
             }
             long ms = (System.nanoTime() - startNs) / 1_000_000L;
             return new ProcedureExecutionResult(
-                    datasourceId, meta.name(), meta.routineType(), returnValue, Map.of(), resultSets, updateCounts, ms);
+                    datasourceId, meta.name(), meta.routineType(), returnValue, Map.of(), resultSets, updateCounts, ms, hasReturnValue);
         }
     }
 
@@ -582,13 +583,20 @@ public class SqlObjectService {
             }
             try (ResultSet rs = ps.executeQuery()) {
                 ResultSetPayload payload = readResultSetPayload(rs, maxRows);
-                Object returnValue = null;
-                if (payload.columns().size() == 1 && payload.rows().size() == 1) {
-                    returnValue = payload.rows().getFirst().get(payload.columns().getFirst().name());
-                }
+                boolean isScalar = isScalarReturnType(meta.returnType());
+                boolean isVoid = isVoidReturnType(meta.returnType());
                 long ms = (System.nanoTime() - startNs) / 1_000_000L;
+                if (isScalar && payload.columns().size() == 1 && payload.rows().size() == 1) {
+                    Object returnValue = payload.rows().getFirst().get(payload.columns().getFirst().name());
+                    return new ProcedureExecutionResult(
+                            datasourceId, meta.name(), meta.routineType(), returnValue, Map.of(), List.of(), List.of(), ms, true);
+                }
+                if (isVoid) {
+                    return new ProcedureExecutionResult(
+                            datasourceId, meta.name(), meta.routineType(), null, Map.of(), List.of(), List.of(), ms, false);
+                }
                 return new ProcedureExecutionResult(
-                        datasourceId, meta.name(), meta.routineType(), returnValue, Map.of(), List.of(payload), List.of(), ms);
+                        datasourceId, meta.name(), meta.routineType(), null, Map.of(), List.of(payload), List.of(), ms, false);
             }
         }
     }
@@ -605,9 +613,7 @@ public class SqlObjectService {
             int maxRows,
             long startNs) throws SQLException {
         boolean isFunction = "FUNCTION".equalsIgnoreCase(meta.routineType())
-                && meta.returnType() != null
-                && !meta.returnType().isBlank()
-                && !"VOID".equalsIgnoreCase(meta.returnType());
+                && isScalarReturnType(meta.returnType());
         int argCount = usePositional ? positionalParams.size() : params.size();
         String placeholders = String.join(", ", java.util.Collections.nCopies(argCount, "?"));
         String callSql = (isFunction ? "{? = call " : "{call ")
@@ -666,7 +672,7 @@ public class SqlObjectService {
             }
             long ms = (System.nanoTime() - startNs) / 1_000_000L;
             return new ProcedureExecutionResult(
-                    datasourceId, meta.name(), meta.routineType(), returnValue, outParams, resultSets, updateCounts, ms);
+                    datasourceId, meta.name(), meta.routineType(), returnValue, outParams, resultSets, updateCounts, ms, isFunction);
         }
     }
 
@@ -719,9 +725,32 @@ public class SqlObjectService {
                 List<ProcedureParameter> params = specName == null
                         ? List.of()
                         : paramsBySpecific.getOrDefault(specName.toUpperCase(Locale.ROOT), List.of());
+                List<String> codeParamNames = parseH2CodeParameterNames(def);
+                if (!codeParamNames.isEmpty()) {
+                    long nonReturnCount = params.stream()
+                            .filter(p -> !"RETURN".equalsIgnoreCase(p.mode()))
+                            .count();
+                    if (codeParamNames.size() == nonReturnCount) {
+                        List<ProcedureParameter> renamed = new ArrayList<>(params.size());
+                        int nameIdx = 0;
+                        for (ProcedureParameter p : params) {
+                            if ("RETURN".equalsIgnoreCase(p.mode())) {
+                                renamed.add(p);
+                            } else {
+                                renamed.add(new ProcedureParameter(
+                                        p.position(), codeParamNames.get(nameIdx++), p.mode(), p.nativeType(), p.datasheetType()));
+                            }
+                        }
+                        params = renamed;
+                    }
+                }
+                String routineType = (rType == null || rType.isBlank()) ? "FUNCTION" : rType.toUpperCase(Locale.ROOT);
+                if (!isScalarReturnType(retType)) {
+                    routineType = "PROCEDURE";
+                }
                 out.add(new StoredProcedureMetadata(
                         datasourceId, name, schema,
-                        (rType == null || rType.isBlank()) ? "FUNCTION" : rType.toUpperCase(Locale.ROOT),
+                        routineType,
                         body != null && !body.isBlank() ? body : "JAVA",
                         retType,
                         defSql,
@@ -1089,8 +1118,270 @@ public class SqlObjectService {
                 }
             }
         }
-        String fallbackKey = "arg" + (index + 1);
-        return namedParams.get(fallbackKey);
+        String pFallbackKey = "P" + (index + 1);
+        String argFallbackKey = "arg" + (index + 1);
+        for (Map.Entry<String, Object> e : namedParams.entrySet()) {
+            if (e.getKey() != null && e.getKey().equalsIgnoreCase(pFallbackKey)) {
+                return e.getValue();
+            }
+        }
+        for (Map.Entry<String, Object> e : namedParams.entrySet()) {
+            if (e.getKey() != null && e.getKey().equalsIgnoreCase(argFallbackKey)) {
+                return e.getValue();
+            }
+        }
+        return null;
+    }
+
+    static boolean isScalarReturnType(String returnType) {
+        if (returnType == null || returnType.isBlank()) {
+            return false;
+        }
+        String upper = returnType.trim().toUpperCase(Locale.ROOT);
+        return !(upper.equals("VOID")
+                || upper.equals("RECORD")
+                || upper.equals("TRIGGER")
+                || upper.equals("EVENT_TRIGGER")
+                || upper.equals("TABLE")
+                || upper.contains("RESULT_SET")
+                || upper.startsWith("TABLE(")
+                || upper.startsWith("TABLE ")
+                || upper.startsWith("SETOF "));
+    }
+
+    static boolean isVoidReturnType(String returnType) {
+        return returnType != null && "VOID".equalsIgnoreCase(returnType.trim());
+    }
+
+    static List<String> parseH2CodeParameterNames(String routineDef) {
+        if (routineDef == null || routineDef.isBlank()) {
+            return List.of();
+        }
+        int codeIdx = findCodeMarker(routineDef);
+        if (codeIdx < 0) {
+            return List.of();
+        }
+        int n = routineDef.length();
+        int openParen = -1;
+        for (int i = codeIdx; i < n; i++) {
+            int next = skipCommentOrLiteral(routineDef, i);
+            if (next != i) {
+                i = next - 1;
+                continue;
+            }
+            if (routineDef.charAt(i) == '(') {
+                openParen = i;
+                break;
+            }
+        }
+        if (openParen < 0) {
+            return List.of();
+        }
+        int closeParen = -1;
+        int parenDepth = 0;
+        for (int i = openParen; i < n; i++) {
+            int next = skipCommentOrLiteral(routineDef, i);
+            if (next != i) {
+                i = next - 1;
+                continue;
+            }
+            char c = routineDef.charAt(i);
+            if (c == '(') {
+                parenDepth++;
+            } else if (c == ')') {
+                parenDepth--;
+                if (parenDepth == 0) {
+                    closeParen = i;
+                    break;
+                }
+            }
+        }
+        if (closeParen < 0) {
+            return List.of();
+        }
+        String inside = routineDef.substring(openParen + 1, closeParen);
+        List<String> segments = splitTopLevelParams(inside);
+        List<String> names = new ArrayList<>(segments.size());
+        for (int i = 0; i < segments.size(); i++) {
+            String cleaned = stripComments(segments.get(i)).trim();
+            if (cleaned.isEmpty()) {
+                continue;
+            }
+            while (cleaned.endsWith("]")) {
+                int openBracket = cleaned.lastIndexOf('[');
+                if (openBracket < 0) {
+                    return List.of();
+                }
+                cleaned = cleaned.substring(0, openBracket).trim();
+            }
+            int end = cleaned.length();
+            int start = end;
+            while (start > 0 && isJavaIdentPart(cleaned.charAt(start - 1))) {
+                start--;
+            }
+            if (start == end || !Character.isJavaIdentifierStart(cleaned.charAt(start))) {
+                return List.of();
+            }
+            String paramName = cleaned.substring(start, end);
+            String typePart = cleaned.substring(0, start).trim();
+            typePart = stripLeadingAnnotationsAndModifiers(typePart);
+            if (typePart.endsWith("...")) {
+                typePart = typePart.substring(0, typePart.length() - 3).trim();
+            }
+            if (i == 0 && ("Connection".equals(typePart) || "java.sql.Connection".equals(typePart))) {
+                continue;
+            }
+            names.add(paramName);
+        }
+        return names;
+    }
+
+    private static int findCodeMarker(String text) {
+        String upper = text.toUpperCase(Locale.ROOT);
+        int from = 0;
+        while (true) {
+            int idx = upper.indexOf("@CODE", from);
+            if (idx < 0) {
+                return -1;
+            }
+            int after = idx + 5;
+            if (after >= text.length() || !isJavaIdentPart(text.charAt(after))) {
+                return after;
+            }
+            from = after;
+        }
+    }
+
+    private static int skipCommentOrLiteral(String s, int i) {
+        int n = s.length();
+        char c = s.charAt(i);
+        if (c == '/' && i + 1 < n && s.charAt(i + 1) == '/') {
+            int nl = s.indexOf('\n', i + 2);
+            return nl < 0 ? n : nl + 1;
+        }
+        if (c == '/' && i + 1 < n && s.charAt(i + 1) == '*') {
+            int end = s.indexOf("*/", i + 2);
+            return end < 0 ? n : end + 2;
+        }
+        if (c == '"' || c == '\'') {
+            int j = i + 1;
+            while (j < n) {
+                char ch = s.charAt(j);
+                if (ch == '\\') {
+                    j += 2;
+                } else if (ch == c) {
+                    return j + 1;
+                } else {
+                    j++;
+                }
+            }
+            return n;
+        }
+        return i;
+    }
+
+    private static List<String> splitTopLevelParams(String inside) {
+        List<String> parts = new ArrayList<>();
+        int angleDepth = 0;
+        int parenDepth = 0;
+        int start = 0;
+        int n = inside.length();
+        for (int i = 0; i < n; i++) {
+            int next = skipCommentOrLiteral(inside, i);
+            if (next != i) {
+                i = next - 1;
+                continue;
+            }
+            char c = inside.charAt(i);
+            if (c == '<') {
+                angleDepth++;
+            } else if (c == '>' && angleDepth > 0) {
+                angleDepth--;
+            } else if (c == '(') {
+                parenDepth++;
+            } else if (c == ')' && parenDepth > 0) {
+                parenDepth--;
+            } else if (c == ',' && angleDepth == 0 && parenDepth == 0) {
+                parts.add(inside.substring(start, i));
+                start = i + 1;
+            }
+        }
+        String tail = inside.substring(start);
+        if (!tail.isBlank()) {
+            parts.add(tail);
+        }
+        return parts;
+    }
+
+    private static String stripComments(String s) {
+        StringBuilder out = new StringBuilder(s.length());
+        int n = s.length();
+        for (int i = 0; i < n; i++) {
+            char c = s.charAt(i);
+            if (c == '/' && i + 1 < n && s.charAt(i + 1) == '/') {
+                int nl = s.indexOf('\n', i + 2);
+                out.append(' ');
+                i = nl < 0 ? n : nl;
+            } else if (c == '/' && i + 1 < n && s.charAt(i + 1) == '*') {
+                int end = s.indexOf("*/", i + 2);
+                out.append(' ');
+                i = end < 0 ? n : end + 1;
+            } else {
+                out.append(c);
+            }
+        }
+        return out.toString();
+    }
+
+    private static String stripLeadingAnnotationsAndModifiers(String typePart) {
+        String cur = typePart.trim();
+        int n;
+        while (true) {
+            n = cur.length();
+            if (cur.startsWith("@")) {
+                int i = 1;
+                while (i < n && (isJavaIdentPart(cur.charAt(i)) || cur.charAt(i) == '.')) {
+                    i++;
+                }
+                while (i < n && Character.isWhitespace(cur.charAt(i))) {
+                    i++;
+                }
+                if (i < n && cur.charAt(i) == '(') {
+                    int depth = 0;
+                    while (i < n) {
+                        int next = skipCommentOrLiteral(cur, i);
+                        if (next != i) {
+                            i = next;
+                            continue;
+                        }
+                        char ch = cur.charAt(i);
+                        if (ch == '(') {
+                            depth++;
+                        } else if (ch == ')') {
+                            depth--;
+                            i++;
+                            if (depth == 0) {
+                                break;
+                            }
+                            continue;
+                        }
+                        i++;
+                    }
+                }
+                cur = cur.substring(i).trim();
+                continue;
+            }
+            if (cur.startsWith("final") && cur.length() > 5 && Character.isWhitespace(cur.charAt(5))) {
+                cur = cur.substring(5).trim();
+                continue;
+            }
+            break;
+        }
+        return cur;
+    }
+
+    private static boolean isJavaIdentPart(char c) {
+        return Character.isJavaIdentifierPart(c);
     }
 
     private static void bindCoercedParam(

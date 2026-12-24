@@ -14,11 +14,12 @@ public record ProcedureExecutionResult(
         String datasourceId,
         String name,
         String routineType,
-        Object returnValue,
+        @JsonInclude(JsonInclude.Include.ALWAYS) Object returnValue,
         Map<String, Object> outParameters,
         List<ResultSetPayload> resultSets,
         List<Integer> updateCounts,
-        long executionTimeMs) {
+        long executionTimeMs,
+        boolean hasReturnValue) {
 
     public ProcedureExecutionResult {
         outParameters = outParameters == null ? Map.of() : outParameters;

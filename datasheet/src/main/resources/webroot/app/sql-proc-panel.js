@@ -133,18 +133,41 @@ function renderProcedureDetail(meta) {
                 const label = document.createElement("span");
                 label.className = "sql-proc-param-label";
                 label.innerHTML = `${escapeHtml(p.name)} <span class="ds-badge">${escapeHtml(mode)}</span> <span class="col-type">${escapeHtml(p.nativeType || p.datasheetType || "")}</span>`;
-                const input = document.createElement("input");
-                input.type = "text";
-                input.className = "sql-proc-param-input";
-                input.dataset.paramName = p.name;
-                input.dataset.paramType = p.datasheetType || "STRING";
-                input.placeholder = `Enter ${p.name} (leave empty for NULL)`;
-                input.addEventListener("keydown", (e) => {
-                    if (e.key === "Enter") {
-                        e.preventDefault();
-                        void executeActiveSqlProcedure();
+                const paramType = String(p.datasheetType || "STRING").toUpperCase();
+                let input;
+                if (paramType === "BOOLEAN") {
+                    input = document.createElement("select");
+                    input.className = "sql-proc-param-input";
+                    for (const [val, text] of [["", "NULL (empty)"], ["true", "true"], ["false", "false"]]) {
+                        const opt = document.createElement("option");
+                        opt.value = val;
+                        opt.textContent = text;
+                        input.appendChild(opt);
                     }
-                });
+                } else {
+                    input = document.createElement("input");
+                    if (paramType === "INTEGER") {
+                        input.type = "number";
+                        input.step = "1";
+                    } else if (paramType === "DECIMAL") {
+                        input.type = "number";
+                        input.step = "any";
+                    } else if (paramType === "DATE") {
+                        input.type = "date";
+                    } else {
+                        input.type = "text";
+                    }
+                    input.className = "sql-proc-param-input";
+                    input.placeholder = `Enter ${p.name} (leave empty for NULL)`;
+                    input.addEventListener("keydown", (e) => {
+                        if (e.key === "Enter") {
+                            e.preventDefault();
+                            void executeActiveSqlProcedure();
+                        }
+                    });
+                }
+                input.dataset.paramName = p.name;
+                input.dataset.paramType = paramType;
                 row.append(label, input);
                 els.sqlProcParamsForm.appendChild(row);
             }
@@ -162,9 +185,15 @@ function renderExecutionOutput(result) {
     const outParams = result.outParameters && typeof result.outParameters === "object"
         ? Object.entries(result.outParameters) : [];
 
+    const hasReturn = result.hasReturnValue === true
+        || (result.hasReturnValue === undefined && result.returnValue !== undefined && result.returnValue !== null);
+    const formattedReturn = result.returnValue == null
+        ? "NULL"
+        : (typeof result.returnValue === "object" ? JSON.stringify(result.returnValue) : String(result.returnValue));
+
     const summaryParts = [`Completed in ${result.executionTimeMs ?? 0} ms`];
-    if (result.returnValue !== undefined && result.returnValue !== null) {
-        summaryParts.push(`Return: ${String(result.returnValue)}`);
+    if (hasReturn) {
+        summaryParts.push(`Return: ${formattedReturn}`);
     }
     if (rsList.length > 0) {
         summaryParts.push(`${rsList.length} result set(s)`);
@@ -181,10 +210,11 @@ function renderExecutionOutput(result) {
 
     els.sqlProcOutputBody.innerHTML = "";
 
-    if (result.returnValue !== undefined && result.returnValue !== null) {
+    if (hasReturn) {
         const retBox = document.createElement("div");
         retBox.className = "sql-proc-kv-card";
-        retBox.innerHTML = `<span class="exposed-meta-label">Return Value</span><code class="sql-proc-return-val">${escapeHtml(typeof result.returnValue === "object" ? JSON.stringify(result.returnValue) : String(result.returnValue))}</code>`;
+        const valClass = result.returnValue == null ? "sql-proc-return-val sql-cell-null" : "sql-proc-return-val";
+        retBox.innerHTML = `<span class="exposed-meta-label">Return Value</span><code class="${valClass}">${escapeHtml(formattedReturn)}</code>`;
         els.sqlProcOutputBody.appendChild(retBox);
     }
 
@@ -192,7 +222,7 @@ function renderExecutionOutput(result) {
         const outCard = document.createElement("div");
         outCard.className = "sql-proc-kv-card";
         const rowsHtml = outParams.map(([k, v]) =>
-            `<tr><td class="is-code">${escapeHtml(k)}</td><td>${escapeHtml(v == null ? "NULL" : (typeof v === "object" ? JSON.stringify(v) : String(v)))}</td></tr>`
+            `<tr><td class="is-code">${escapeHtml(k)}</td>${v == null ? `<td class="sql-cell-null">NULL</td>` : `<td>${escapeHtml(typeof v === "object" ? JSON.stringify(v) : String(v))}</td>`}</tr>`
         ).join("");
         outCard.innerHTML = `<span class="exposed-meta-label">OUT Parameters</span><table class="sql-proc-result-table"><thead><tr><th>Parameter</th><th>Value</th></tr></thead><tbody>${rowsHtml}</tbody></table>`;
         els.sqlProcOutputBody.appendChild(outCard);
@@ -224,7 +254,8 @@ function renderExecutionOutput(result) {
                 : `<tbody>${rows.map(r => `<tr>${cols.map(c => {
                     const name = c.name || c;
                     const v = r[name];
-                    return `<td>${escapeHtml(v == null ? "" : (typeof v === "object" ? JSON.stringify(v) : String(v)))}</td>`;
+                    if (v == null) return `<td class="sql-cell-null">NULL</td>`;
+                    return `<td>${escapeHtml(typeof v === "object" ? JSON.stringify(v) : String(v))}</td>`;
                 }).join("")}</tr>`).join("")}</tbody>`;
             table.innerHTML = thead + tbody;
             wrap.appendChild(table);

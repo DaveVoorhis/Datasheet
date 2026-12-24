@@ -558,14 +558,20 @@ class DatastoreMigrationSqlViewsAndProceduresTest {
             assertTrue(procList.path("procedures").toString().toUpperCase().contains("GREET_FN"));
 
             JsonNode scalarMeta = getJson(http, baseUrl + "/datasheets/default/api/v1/datasources/proc-h2/procedures/greet_fn");
+            assertEquals("FUNCTION", scalarMeta.path("routineType").asText(), scalarMeta.toPrettyString());
             assertFalse(scalarMeta.path("parameters").isEmpty(), "Expected introspected parameters: " + scalarMeta.toPrettyString());
+            assertEquals("input", scalarMeta.path("parameters").get(0).path("name").asText(), scalarMeta.toPrettyString());
+            assertEquals("STRING", scalarMeta.path("parameters").get(0).path("datasheetType").asText(), scalarMeta.toPrettyString());
 
-            // Execute scalar function
+            // Execute scalar function (no synthetic 1x1 resultSet)
             HttpResponse<String> execScalar = postJson(http,
                     baseUrl + "/datasheets/default/api/v1/datasources/proc-h2/procedures/greet_fn/execute",
                     Map.of("positionalParams", List.of("Datasheet")));
             assertEquals(200, execScalar.statusCode(), execScalar.body());
-            assertEquals("Hello, Datasheet", JsonSupport.MAPPER.readTree(execScalar.body()).path("returnValue").asText());
+            JsonNode execScalarJson = JsonSupport.MAPPER.readTree(execScalar.body());
+            assertTrue(execScalarJson.path("hasReturnValue").asBoolean(), execScalar.body());
+            assertEquals("Hello, Datasheet", execScalarJson.path("returnValue").asText());
+            assertTrue(execScalarJson.path("resultSets").isEmpty(), execScalar.body());
 
             // Hosted REST endpoint HandlerKind.PROCEDURE invoking H2 alias over HTTP
             HttpResponse<String> regEp = postJson(http, baseUrl + "/datasheets/default/api/v1/endpoints", Map.of(
@@ -601,13 +607,68 @@ class DatastoreMigrationSqlViewsAndProceduresTest {
                     baseUrl + "/datasheets/default/api/v1/datasources/proc-h2/procedures",
                     Map.of("name", "list_numbers", "routineType", "FUNCTION", "definitionSql", rsAliasSql));
             assertEquals(201, createRs.statusCode(), createRs.body());
+            JsonNode listNumbersMeta = getJson(http, baseUrl + "/datasheets/default/api/v1/datasources/proc-h2/procedures/list_numbers");
+            assertEquals("PROCEDURE", listNumbersMeta.path("routineType").asText(), listNumbersMeta.toPrettyString());
+            assertEquals("count", listNumbersMeta.path("parameters").get(0).path("name").asText(), listNumbersMeta.toPrettyString());
+            assertEquals("INTEGER", listNumbersMeta.path("parameters").get(0).path("datasheetType").asText(), listNumbersMeta.toPrettyString());
+
             HttpResponse<String> execRs = postJson(http,
                     baseUrl + "/datasheets/default/api/v1/datasources/proc-h2/procedures/list_numbers/execute",
                     Map.of("positionalParams", List.of(3)));
             assertEquals(200, execRs.statusCode(), execRs.body());
-            JsonNode rsRows = JsonSupport.MAPPER.readTree(execRs.body()).path("resultSets").get(0).path("rows");
+            JsonNode execRsJson = JsonSupport.MAPPER.readTree(execRs.body());
+            assertFalse(execRsJson.path("hasReturnValue").asBoolean(), execRs.body());
+            JsonNode rsRows = execRsJson.path("resultSets").get(0).path("rows");
             assertEquals(3, rsRows.size());
             assertEquals("item-2", rsRows.get(1).path("label").asText());
+
+            // Scalar function returning null explicitly reports hasReturnValue=true and returnValue=null
+            String nullFnSql = """
+                    CREATE ALIAS null_fn AS $$
+                    @CODE
+                    String nullFn(String input) {
+                        return null;
+                    }
+                    $$""";
+            assertEquals(201, postJson(http,
+                    baseUrl + "/datasheets/default/api/v1/datasources/proc-h2/procedures",
+                    Map.of("name", "null_fn", "routineType", "FUNCTION", "definitionSql", nullFnSql)).statusCode());
+            HttpResponse<String> execNull = postJson(http,
+                    baseUrl + "/datasheets/default/api/v1/datasources/proc-h2/procedures/null_fn/execute",
+                    Map.of("namedParams", Map.of()));
+            assertEquals(200, execNull.statusCode(), execNull.body());
+            JsonNode execNullJson = JsonSupport.MAPPER.readTree(execNull.body());
+            assertTrue(execNullJson.path("hasReturnValue").asBoolean(), execNull.body());
+            assertTrue(execNullJson.has("returnValue") && execNullJson.get("returnValue").isNull(), execNull.body());
+            assertTrue(execNullJson.path("resultSets").isEmpty(), execNull.body());
+
+            // ResultSet procedure returning a row with a NULL column value
+            String rsNullSql = """
+                    CREATE ALIAS list_with_null AS $$
+                    import java.sql.*;
+                    import org.h2.tools.SimpleResultSet;
+                    @CODE
+                    ResultSet listWithNull() {
+                        SimpleResultSet rs = new SimpleResultSet();
+                        rs.addColumn("id", Types.INTEGER, 10, 0);
+                        rs.addColumn("note", Types.VARCHAR, 32, 0);
+                        rs.addRow(1, null);
+                        return rs;
+                    }
+                    $$""";
+            assertEquals(201, postJson(http,
+                    baseUrl + "/datasheets/default/api/v1/datasources/proc-h2/procedures",
+                    Map.of("name", "list_with_null", "routineType", "PROCEDURE", "definitionSql", rsNullSql)).statusCode());
+            JsonNode rsNullMeta = getJson(http, baseUrl + "/datasheets/default/api/v1/datasources/proc-h2/procedures/list_with_null");
+            assertEquals("PROCEDURE", rsNullMeta.path("routineType").asText(), rsNullMeta.toPrettyString());
+            HttpResponse<String> execRsNull = postJson(http,
+                    baseUrl + "/datasheets/default/api/v1/datasources/proc-h2/procedures/list_with_null/execute",
+                    Map.of());
+            assertEquals(200, execRsNull.statusCode(), execRsNull.body());
+            JsonNode execRsNullJson = JsonSupport.MAPPER.readTree(execRsNull.body());
+            assertFalse(execRsNullJson.path("hasReturnValue").asBoolean(), execRsNull.body());
+            JsonNode nullRow = execRsNullJson.path("resultSets").get(0).path("rows").get(0);
+            assertTrue(nullRow.has("note") && nullRow.get("note").isNull(), execRsNull.body());
 
             // Update scalar function via PUT
             String updatedSql = """
@@ -756,8 +817,37 @@ class DatastoreMigrationSqlViewsAndProceduresTest {
                     "sourceDatasourceId", "views-lab",
                     "sql", "SELECT id, title FROM Catalog WHERE price < 10")).statusCode());
 
+            // Seed H2 routines for NULL return, BOOLEAN select, and ResultSet NULL cell UI checks
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/datasources/proc-lab/procedures", Map.of(
+                    "name", "null_ui",
+                    "routineType", "FUNCTION",
+                    "definitionSql", """
+                            CREATE ALIAS "null_ui" AS $$
+                            @CODE
+                            String nullUi(Boolean flag) {
+                                return null;
+                            }
+                            $$""")).statusCode());
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/datasources/proc-lab/procedures", Map.of(
+                    "name", "rs_null_ui",
+                    "routineType", "PROCEDURE",
+                    "definitionSql", """
+                            CREATE ALIAS "rs_null_ui" AS $$
+                            import java.sql.*;
+                            import org.h2.tools.SimpleResultSet;
+                            @CODE
+                            ResultSet rsNullUi() {
+                                SimpleResultSet rs = new SimpleResultSet();
+                                rs.addColumn("id", Types.INTEGER, 10, 0);
+                                rs.addColumn("note", Types.VARCHAR, 32, 0);
+                                rs.addRow(1, null);
+                                return rs;
+                            }
+                            $$""")).statusCode());
+
             List<String> pageErrors = new ArrayList<>();
             List<String> consoleErrors = new ArrayList<>();
+            List<String> httpErrors = new ArrayList<>();
 
             try (BrowserContext ctx = browser.newContext(new Browser.NewContextOptions()
                     .setViewportSize(1440, 900)
@@ -765,6 +855,11 @@ class DatastoreMigrationSqlViewsAndProceduresTest {
                 Page page = ctx.newPage();
                 page.onDialog(Dialog::accept);
                 page.onPageError(pageErrors::add);
+                page.onResponse(resp -> {
+                    if (resp.status() >= 400) {
+                        httpErrors.add(resp.status() + " " + resp.url());
+                    }
+                });
                 page.onConsoleMessage(msg -> {
                     if ("error".equals(msg.type())) {
                         consoleErrors.add(msg.text());
@@ -855,9 +950,11 @@ class DatastoreMigrationSqlViewsAndProceduresTest {
                 assertThat(page.locator("#sql-proc-detail-name")).hasText("greet_ui");
 
                 page.locator("#sql-proc-params-form .sql-proc-param-input").first().fill("Alice");
+                assertThat(page.locator("#sql-proc-params-form .sql-proc-param-label").first()).containsText("input");
                 page.locator("#sql-proc-run-btn").click();
                 page.waitForSelector("#sql-proc-output-section:not(.hidden)");
                 assertThat(page.locator("#sql-proc-output-body")).containsText("Hello, Alice");
+                assertThat(page.locator("#sql-proc-output-body .sql-proc-result-table")).hasCount(0);
 
                 page.locator("#edit-sql-proc-btn").click();
                 assertThat(page.locator("#sql-proc-modal")).isVisible();
@@ -867,10 +964,31 @@ class DatastoreMigrationSqlViewsAndProceduresTest {
                 page.locator("#delete-sql-proc-btn").click();
                 page.waitForSelector("#sql-nav .nav-item[data-nav-key='sql-proc:proc-lab:greet_ui']",
                         new Page.WaitForSelectorOptions().setState(com.microsoft.playwright.options.WaitForSelectorState.DETACHED));
+
+                // Verify BOOLEAN select input and explicit NULL scalar Return Value rendering
+                page.locator("#sql-nav .nav-item[data-nav-key='sql-proc:proc-lab:null_ui']").click();
+                page.waitForSelector("#sql-proc-detail-view:not(.hidden)");
+                assertThat(page.locator("#sql-proc-detail-name")).hasText("null_ui");
+                assertThat(page.locator("#sql-proc-params-form select.sql-proc-param-input")).isVisible();
+                page.locator("#sql-proc-run-btn").click();
+                page.waitForSelector("#sql-proc-output-section:not(.hidden)");
+                assertThat(page.locator("#sql-proc-output-summary")).containsText("Return: NULL");
+                assertThat(page.locator("#sql-proc-output-body .sql-proc-return-val.sql-cell-null")).hasText("NULL");
+                assertThat(page.locator("#sql-proc-output-body .sql-proc-result-table")).hasCount(0);
+
+                // Verify ResultSet procedure shows PROC badge and explicit NULL cell
+                Locator rsNullNav = page.locator("#sql-nav .nav-item[data-nav-key='sql-proc:proc-lab:rs_null_ui']");
+                assertThat(rsNullNav.locator(".ds-badge.proc")).hasText("PROC");
+                rsNullNav.click();
+                page.waitForSelector("#sql-proc-detail-view:not(.hidden)");
+                assertThat(page.locator("#sql-proc-detail-name")).hasText("rs_null_ui");
+                page.locator("#sql-proc-run-btn").click();
+                page.waitForSelector("#sql-proc-output-section:not(.hidden)");
+                assertThat(page.locator("#sql-proc-output-body td.sql-cell-null")).hasText("NULL");
             }
 
             assertTrue(pageErrors.isEmpty(), "Unexpected page errors: " + pageErrors);
-            assertTrue(consoleErrors.isEmpty(), "Unexpected console errors: " + consoleErrors);
+            assertTrue(consoleErrors.isEmpty(), "Unexpected console errors: " + consoleErrors + " | HTTP errors: " + httpErrors);
         }
     }
 
@@ -943,11 +1061,49 @@ class DatastoreMigrationSqlViewsAndProceduresTest {
             assertEquals(4, costRows.path("rows").size(), costRows.toString());
 
             // 3. Stored procedures & hosted PROCEDURE endpoint
+            JsonNode quoteMeta = getJson(http, baseUrl + "/datasheets/default/api/v1/datasources/fulfillment/procedures/CalculateFreightQuote");
+            assertEquals("FUNCTION", quoteMeta.path("routineType").asText(), quoteMeta.toPrettyString());
+            assertEquals("serviceTier", quoteMeta.path("parameters").get(0).path("name").asText(), quoteMeta.toPrettyString());
+            assertEquals("STRING", quoteMeta.path("parameters").get(0).path("datasheetType").asText(), quoteMeta.toPrettyString());
+            assertEquals("weightKg", quoteMeta.path("parameters").get(1).path("name").asText(), quoteMeta.toPrettyString());
+            assertEquals("DECIMAL", quoteMeta.path("parameters").get(1).path("datasheetType").asText(), quoteMeta.toPrettyString());
+            assertEquals("express", quoteMeta.path("parameters").get(2).path("name").asText(), quoteMeta.toPrettyString());
+            assertEquals("BOOLEAN", quoteMeta.path("parameters").get(2).path("datasheetType").asText(), quoteMeta.toPrettyString());
+
+            JsonNode shipMeta = getJson(http, baseUrl + "/datasheets/default/api/v1/datasources/fulfillment/procedures/GetShipmentsByRegion");
+            assertEquals("PROCEDURE", shipMeta.path("routineType").asText(), shipMeta.toPrettyString());
+            assertEquals("region", shipMeta.path("parameters").get(0).path("name").asText(), shipMeta.toPrettyString());
+            assertEquals("STRING", shipMeta.path("parameters").get(0).path("datasheetType").asText(), shipMeta.toPrettyString());
+
             HttpResponse<String> fnExec = postJson(http,
                     baseUrl + "/datasheets/default/api/v1/datasources/fulfillment/procedures/CalculateFreightQuote/execute",
                     Map.of("positionalParams", List.of("EXPRESS", 12.5, true)));
             assertEquals(200, fnExec.statusCode(), fnExec.body());
-            assertEquals(68.13, JsonSupport.MAPPER.readTree(fnExec.body()).path("returnValue").asDouble(), 0.01);
+            JsonNode fnExecJson = JsonSupport.MAPPER.readTree(fnExec.body());
+            assertTrue(fnExecJson.path("hasReturnValue").asBoolean(), fnExec.body());
+            assertEquals(68.13, fnExecJson.path("returnValue").asDouble(), 0.01);
+            assertTrue(fnExecJson.path("resultSets").isEmpty(), fnExec.body());
+
+            HttpResponse<String> fnNamed = postJson(http,
+                    baseUrl + "/datasheets/default/api/v1/datasources/fulfillment/procedures/CalculateFreightQuote/execute",
+                    Map.of("namedParams", Map.of("serviceTier", "EXPRESS", "weightKg", 12.5, "express", true)));
+            assertEquals(200, fnNamed.statusCode(), fnNamed.body());
+            assertEquals(68.13, JsonSupport.MAPPER.readTree(fnNamed.body()).path("returnValue").asDouble(), 0.01);
+
+            HttpResponse<String> fnLegacyNamed = postJson(http,
+                    baseUrl + "/datasheets/default/api/v1/datasources/fulfillment/procedures/CalculateFreightQuote/execute",
+                    Map.of("namedParams", Map.of("P1", "EXPRESS", "P2", 12.5, "P3", true)));
+            assertEquals(200, fnLegacyNamed.statusCode(), fnLegacyNamed.body());
+            assertEquals(68.13, JsonSupport.MAPPER.readTree(fnLegacyNamed.body()).path("returnValue").asDouble(), 0.01);
+
+            HttpResponse<String> fnEmpty = postJson(http,
+                    baseUrl + "/datasheets/default/api/v1/datasources/fulfillment/procedures/CalculateFreightQuote/execute",
+                    Map.of());
+            assertEquals(200, fnEmpty.statusCode(), fnEmpty.body());
+            JsonNode fnEmptyJson = JsonSupport.MAPPER.readTree(fnEmpty.body());
+            assertTrue(fnEmptyJson.path("hasReturnValue").asBoolean(), fnEmpty.body());
+            assertEquals(18.00, fnEmptyJson.path("returnValue").asDouble(), 0.01);
+            assertTrue(fnEmptyJson.path("resultSets").isEmpty(), fnEmpty.body());
 
             HttpResponse<String> procExec = postJson(http,
                     baseUrl + "/datasheets/default/api/v1/datasources/fulfillment/procedures/GetShipmentsByRegion/execute",
@@ -957,6 +1113,8 @@ class DatastoreMigrationSqlViewsAndProceduresTest {
 
             JsonNode epQuote = getJson(http, baseUrl + "/datasheets/default/endpoints/fulfillment/freight-quote");
             assertEquals(68.13, epQuote.path("returnValue").asDouble(), 0.01, epQuote.toString());
+            JsonNode epQuoteOverride = getJson(http, baseUrl + "/datasheets/default/endpoints/fulfillment/freight-quote?serviceTier=FREIGHT");
+            assertEquals(72.66, epQuoteOverride.path("returnValue").asDouble(), 0.01, epQuoteOverride.toString());
 
             // 4. File datasources (CSV, TXT, XLSX with formula & per-tab offset)
             JsonNode salesCsv = getJson(http, baseUrl + "/datasheets/default/api/v1/files/regional-sales/tables/regional-sales/rows");

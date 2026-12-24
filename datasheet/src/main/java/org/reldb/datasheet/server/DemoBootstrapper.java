@@ -611,16 +611,16 @@ public final class DemoBootstrapper {
                                 import java.math.BigDecimal;
                                 import java.math.RoundingMode;
                                 @CODE
-                                BigDecimal calculateFreightQuote(String serviceTier, double weightKg, boolean express) {
+                                BigDecimal calculateFreightQuote(String serviceTier, Double weightKg, Boolean express) {
                                     String tier = serviceTier == null ? "STANDARD" : serviceTier.trim().toUpperCase();
                                     double base = switch (tier) {
                                         case "EXPRESS" -> 24.50;
                                         case "FREIGHT" -> 35.00;
                                         default -> 18.00;
                                     };
-                                    double weight = Math.max(0.0, weightKg);
+                                    double weight = weightKg == null ? 0.0 : Math.max(0.0, weightKg);
                                     double perKg = "FREIGHT".equals(tier) ? 1.85 : 2.40;
-                                    double raw = (base + weight * perKg) * (express ? 1.25 : 1.0);
+                                    double raw = (base + weight * perKg) * (Boolean.TRUE.equals(express) ? 1.25 : 1.0);
                                     return BigDecimal.valueOf(raw).setScale(2, RoundingMode.HALF_UP);
                                 }
                                 $$

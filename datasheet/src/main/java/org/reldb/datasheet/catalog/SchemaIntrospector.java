@@ -532,9 +532,16 @@ public class SchemaIntrospector {
                     || upper.startsWith("RAW(") || upper.equals("LONG RAW")) {
                 return DatasheetType.BINARY;
             }
-            if (upper.contains("TEXT") || upper.contains("CLOB")) return DatasheetType.TEXT;
+            if (upper.contains("TEXT") || upper.contains("CLOB")
+                    || upper.contains("CHARACTER LARGE OBJECT")
+                    || upper.contains("LONGVARCHAR") || upper.contains("LONGNVARCHAR")) {
+                return DatasheetType.TEXT;
+            }
             if (upper.contains("TIMESTAMP") || upper.contains("DATETIME")) return DatasheetType.TIMESTAMP;
             if (upper.contains("DATE")) return DatasheetType.DATE;
+            if (upper.contains("CHAR") || upper.equals("STRING")) {
+                return DatasheetType.STRING;
+            }
         }
         return switch (jdbcType) {
             case Types.CHAR, Types.VARCHAR, Types.NVARCHAR, Types.NCHAR -> DatasheetType.STRING;

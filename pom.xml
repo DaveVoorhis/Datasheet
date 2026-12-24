@@ -6,7 +6,7 @@
 
     <groupId>org.reldb.datasheet</groupId>
     <artifactId>datasheet-parent</artifactId>
-    <version>0.5.0</version>
+    <version>0.6.0</version>
     <packaging>pom</packaging>
 
     <name>The Datasheet</name>

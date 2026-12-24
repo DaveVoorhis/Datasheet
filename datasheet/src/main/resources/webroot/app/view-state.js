@@ -120,8 +120,13 @@ export function updateContextualControls() {
     const isGit = Boolean(state.activeView && state.activeView.kind === "git");
     const isExposed = Boolean(state.activeView && state.activeView.kind === "exposed");
     const isHook = Boolean(state.activeView && state.activeView.kind === "hook");
+    const isSql = Boolean(state.activeView && state.activeView.kind === "sql");
+    const isSqlView = isSql && String(state.schema?.tableType || "").toUpperCase() === "VIEW";
+    const isSqlProc = Boolean(state.activeView && state.activeView.kind === "sql-proc");
+    const sqlDsMeta = isSql ? (state.cellInfo?.datasources || []).find(d => d.id === state.activeView.id) : null;
+    const isSqlReadOnly = Boolean(sqlDsMeta?.readOnly);
     const hasNoView = !state.activeView;
-    const hidesGrid = hasNoView || isExposed || isHook || isUpdate || isTxtEditor || isForm || isApp || isReport || isErd;
+    const hidesGrid = hasNoView || isExposed || isHook || isUpdate || isTxtEditor || isForm || isApp || isReport || isErd || isSqlProc;
     if (els.editRestBtn) {
         els.editRestBtn.classList.toggle("hidden", !(isRest || isRestOps));
     }
@@ -156,6 +161,35 @@ export function updateContextualControls() {
     }
     if (els.editDerivedBtn) {
         els.editDerivedBtn.classList.toggle("hidden", !isDerived);
+    }
+    if (els.migrateDerivedToSqlViewBtn) {
+        els.migrateDerivedToSqlViewBtn.classList.toggle("hidden", !isDerived);
+    }
+    if (els.editSqlViewBtn) {
+        els.editSqlViewBtn.classList.toggle("hidden", !isSqlView || isSqlReadOnly);
+    }
+    if (els.migrateSqlViewToDerivedBtn) {
+        els.migrateSqlViewToDerivedBtn.classList.toggle("hidden", !isSqlView);
+    }
+    if (els.dropSqlViewBtn) {
+        els.dropSqlViewBtn.classList.toggle("hidden", !isSqlView || isSqlReadOnly);
+    }
+    if (els.execSqlProcBtn) {
+        els.execSqlProcBtn.classList.toggle("hidden", !isSqlProc);
+    }
+    if (els.editSqlProcBtn) {
+        const procEditable = state.activeView?.meta?.editable !== false;
+        els.editSqlProcBtn.classList.toggle("hidden", !isSqlProc || !procEditable);
+    }
+    if (els.openSqlProcSessionBtn) {
+        els.openSqlProcSessionBtn.classList.toggle("hidden", !isSqlProc);
+    }
+    if (els.deleteSqlProcBtn) {
+        const procEditable = state.activeView?.meta?.editable !== false;
+        els.deleteSqlProcBtn.classList.toggle("hidden", !isSqlProc || !procEditable);
+    }
+    if (els.sqlProcDetailView) {
+        els.sqlProcDetailView.classList.toggle("hidden", !isSqlProc);
     }
     if (els.previewUpdateBtn) {
         els.previewUpdateBtn.classList.toggle("hidden", !isUpdate);
@@ -292,14 +326,25 @@ export function updateContextualControls() {
         els.paginationBar.classList.add("hidden");
     }
     if (els.refreshBtn) {
-        els.refreshBtn.classList.toggle("hidden", hasNoView || isExposed || isHook || isUpdate || isForm || isApp || isReport || isErd);
+        els.refreshBtn.classList.toggle("hidden", hasNoView || isExposed || isHook || isUpdate || isForm || isApp || isReport || isErd || isSqlProc);
     }
     if (els.commitBtn) {
-        els.commitBtn.classList.toggle("hidden", hasNoView || isExposed || isHook || isUpdate || isForm || isApp || isReport || isErd);
+        els.commitBtn.classList.toggle("hidden", hasNoView || isExposed || isHook || isUpdate || isForm || isApp || isReport || isErd || isSqlProc);
     }
-    const isSql = Boolean(state.activeView && state.activeView.kind === "sql");
+    const isMigratableNonSql = Boolean(
+        isDerived || isFile || isRest || isDs || isProg || isGit
+        || (state.activeView && state.activeView.kind === "system")
+    );
     if (els.migrateTableFromGridBtn) {
-        els.migrateTableFromGridBtn.classList.toggle("hidden", !isSql || isTxtEditor);
+        const showMigBtn = (isSql || isMigratableNonSql) && !isTxtEditor;
+        els.migrateTableFromGridBtn.classList.toggle("hidden", !showMigBtn);
+        if (isSql) {
+            els.migrateTableFromGridBtn.textContent = "Migrate Table";
+            els.migrateTableFromGridBtn.title = "Copy or migrate this table to another SQL database, file, or view";
+        } else if (isMigratableNonSql) {
+            els.migrateTableFromGridBtn.textContent = "Migrate / Derive";
+            els.migrateTableFromGridBtn.title = "Copy or derive this datastore into a SQL table, new database, file, or view";
+        }
     }
     if (els.manageSchemaBtn) {
         els.manageSchemaBtn.classList.toggle("hidden", !(isSql && canAddColumns()));
@@ -664,12 +709,29 @@ export function updateActiveSubtitle() {
         const directUri = `${dsPrefix}/${id}/${table}`;
         els.gridSubtitle.appendChild(createSubtitleUriChip(exposed ? `${exposed.resourceUri}/${table}` : directUri));
         appendText(`· ${countText}`);
+        if (String(state.schema?.tableType || "").toUpperCase() === "VIEW") {
+            const viewBadge = document.createElement("span");
+            viewBadge.className = "ds-badge view";
+            viewBadge.textContent = "VIEW";
+            els.gridSubtitle.appendChild(viewBadge);
+        }
         const ds = (state.cellInfo?.datasources || []).find(d => d.id === id);
         if (ds?.readOnly) {
             const ro = document.createElement("span");
             ro.className = "ds-badge ro";
             ro.textContent = "Read-Only";
             els.gridSubtitle.appendChild(ro);
+        }
+    } else if (kind === "sql-proc") {
+        const procUri = `${dsPrefix}/${id}/procedures/${encodeURIComponent(table)}`;
+        els.gridSubtitle.appendChild(createSubtitleUriChip(procUri));
+        const rType = String(meta?.routineType || "PROCEDURE").toUpperCase();
+        const badge = document.createElement("span");
+        badge.className = "ds-badge proc";
+        badge.textContent = rType;
+        els.gridSubtitle.appendChild(badge);
+        if (meta?.returnType) {
+            appendText(`· Returns ${meta.returnType}`);
         }
     } else if (kind === "derived") {
         const exposed = findExposedForDatasource("views", id).find(r => r.enabled);

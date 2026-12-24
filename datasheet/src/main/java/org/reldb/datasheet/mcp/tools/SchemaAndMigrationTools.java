@@ -7,6 +7,10 @@ import org.reldb.datasheet.api.JsonSupport;
 import org.reldb.datasheet.catalog.AddColumnRequest;
 import org.reldb.datasheet.catalog.CreateTableRequest;
 import org.reldb.datasheet.catalog.ForeignKeySpec;
+import org.reldb.datasheet.catalog.ProcedureExecutionResult;
+import org.reldb.datasheet.catalog.SqlViewMetadata;
+import org.reldb.datasheet.catalog.StoredProcedureMetadata;
+import org.reldb.datasheet.derived.DerivedDatasourceConfig;
 import org.reldb.datasheet.iam.IamAction;
 import org.reldb.datasheet.lookup.ColumnLookupConfig;
 import org.reldb.datasheet.mcp.McpServerContext;
@@ -42,6 +46,7 @@ import static org.reldb.datasheet.mcp.JsonSchemaBuilder.writeHints;
 import static org.reldb.datasheet.mcp.McpArgs.optText;
 import static org.reldb.datasheet.mcp.McpArgs.readObjectMap;
 import static org.reldb.datasheet.mcp.McpArgs.readStringList;
+import static org.reldb.datasheet.mcp.McpArgs.readStringMap;
 import static org.reldb.datasheet.mcp.McpArgs.requireText;
 
 /**
@@ -220,28 +225,80 @@ public class SchemaAndMigrationTools implements McpToolModule {
 
         registrar.accept(new ToolSpec(
                 "migrate_database_or_table",
-                "Migrate or Copy Database / Table",
-                "Plan or execute a cross-DBMS copy or migration of a single SQL table or whole SQL database (schema, data, foreign keys, indexes, Datasheet metadata, reference rewriting, and optional source cleanup).",
+                "Migrate or Copy Datastore / Table / View",
+                "Plan or execute a copy or migration from any datastore (SQL table/view, Datasheet View, file, REST, ds://, programmatic, Git, system) to a SQL table (via Liquibase), brand-new SQL database, file datasource (CSV/XLSX/XLS/TXT), Datasheet View, or SQL database view.",
                 schema(Map.ofEntries(
                         Map.entry("action", enumProp("Operation to run", List.of("plan", "execute"))),
                         Map.entry("scope", enumProp("Copy/migrate scope", List.of("TABLE", "DATABASE"))),
                         Map.entry("mode", enumProp("COPY preserves source; MIGRATE updates references and can clean up source", List.of("COPY", "MIGRATE"))),
-                        Map.entry("sourceDatasourceId", prop("string", "Source SQL datasource ID")),
-                        Map.entry("targetDatasourceId", prop("string", "Target writable SQL datasource ID")),
-                        Map.entry("sourceTable", prop("string", "Source table name (for scope=TABLE)")),
-                        Map.entry("targetTable", prop("string", "Optional target table name (for scope=TABLE)")),
+                        Map.entry("targetKind", enumProp("Target object kind (default: SQL_TABLE)",
+                                List.of("SQL_TABLE", "NEW_SQL_DATABASE", "SQL_VIEW", "DATASHEET_VIEW", "FILE_DATASOURCE"))),
+                        Map.entry("sourceDatasourceId", prop("string", "Source datasource ID (SQL, 'views', 'views/<id>', 'file:<id>', 'rest:<id>', 'prog:<id>', 'ds:<id>', 'git:<repo>', 'cell:system')")),
+                        Map.entry("targetDatasourceId", prop("string", "Target writable SQL datasource ID (for SQL_TABLE / SQL_VIEW)")),
+                        Map.entry("sourceTable", prop("string", "Source table/view/resource name (for scope=TABLE)")),
+                        Map.entry("targetTable", prop("string", "Optional target table or SQL view name (for scope=TABLE)")),
                         Map.entry("tables", stringArrayProp("Optional subset of source table names (for scope=DATABASE)")),
-                        Map.entry("ifTableExists", enumProp("Target table conflict policy", List.of("FAIL", "SKIP", "REPLACE", "APPEND", "TRUNCATE_AND_LOAD"))),
+                        Map.entry("ifTableExists", enumProp("Target conflict policy", List.of("FAIL", "SKIP", "REPLACE", "APPEND", "TRUNCATE_AND_LOAD"))),
                         Map.entry("copyData", prop("boolean", "Copy table rows (default: true)")),
                         Map.entry("includeForeignKeys", prop("boolean", "Recreate foreign keys (default: true)")),
                         Map.entry("includeIndexes", prop("boolean", "Recreate secondary indexes (default: true)")),
+                        Map.entry("includeSqlViews", prop("boolean", "In whole-database SQL migrations, also migrate SQL views (default: false)")),
                         Map.entry("copyMetadata", prop("boolean", "Copy custom types, UUID auto-gen, and column lookups (default: true)")),
-                        Map.entry("updateReferences", prop("boolean", "In MIGRATE mode, update Views/Forms/Reports/Hooks/Lookups/Endpoints/Shared ds:// references (default: true)")),
+                        Map.entry("updateReferences", prop("boolean", "In MIGRATE mode, update references (default: true)")),
                         Map.entry("sourceAction", enumProp("Source cleanup in MIGRATE mode", List.of("KEEP", "DROP_TABLES", "DISCONNECT_SOURCE", "DROP_TABLES_AND_DISCONNECT"))),
-                        Map.entry("batchSize", prop("integer", "JDBC insert batch size (1..5000, default: 500)"))
-                ), List.of("action", "sourceDatasourceId", "targetDatasourceId")),
+                        Map.entry("batchSize", prop("integer", "JDBC insert batch size (1..5000, default: 500)")),
+                        Map.entry("sourceParams", prop("object", "Optional key-value parameters for parameterized Datasheet Views")),
+                        Map.entry("columnOverrides", objectArrayProp("Optional column overrides: [{ sourceColumn, targetName, datasheetType, nullable, primaryKey, maxLength, defaultValue }]")),
+                        Map.entry("additionalForeignKeys", objectArrayProp("Optional extra ForeignKeySpec objects to create on single-table SQL target")),
+                        Map.entry("newSqlDatabase", prop("object", "For targetKind=NEW_SQL_DATABASE: { id, jdbcUrl, username, password, driverClassName }")),
+                        Map.entry("newFileTarget", prop("object", "For targetKind=FILE_DATASOURCE: { id, filePath, format, hasHeader, delimiter, charset, primaryKeyColumn, tableName, description }")),
+                        Map.entry("newDatasheetView", prop("object", "For targetKind=DATASHEET_VIEW: { id, materialized, editable, primaryKeyColumn, description, group }"))
+                ), List.of("action", "sourceDatasourceId")),
                 writeHints(true),
                 this::handleMigrateDatabaseOrTable));
+
+        registrar.accept(new ToolSpec(
+                "manage_sql_views",
+                "Manage SQL Database Views",
+                "List, inspect, preview, create, update, or drop native SQL database views (via Liquibase), or migrate bidirectionally between SQL views and Datasheet Views.",
+                schema(Map.ofEntries(
+                        Map.entry("action", enumProp("SQL view action",
+                                List.of("list", "get", "preview", "create", "update", "drop",
+                                        "migrate_to_datasheet_view", "migrate_from_datasheet_view"))),
+                        Map.entry("datasourceId", prop("string", "SQL datasource ID")),
+                        Map.entry("viewName", prop("string", "SQL view name (or target SQL view name for migrate_from_datasheet_view)")),
+                        Map.entry("datasheetViewId", prop("string", "Datasheet View ID (for migrate_to_datasheet_view / migrate_from_datasheet_view)")),
+                        Map.entry("selectSql", prop("string", "Read-only SELECT/WITH query defining the SQL view")),
+                        Map.entry("replaceIfExists", prop("boolean", "Replace existing view if present (default: false)")),
+                        Map.entry("maxRows", prop("integer", "Max preview rows (default: 100)")),
+                        Map.entry("mode", enumProp("COPY or MIGRATE (default: COPY)", List.of("COPY", "MIGRATE"))),
+                        Map.entry("dropSource", prop("boolean", "In MIGRATE mode, drop/delete the source view (default: false)")),
+                        Map.entry("materialized", prop("boolean", "For migrate_to_datasheet_view: materialize view (default: false)")),
+                        Map.entry("editable", prop("boolean", "For migrate_to_datasheet_view: allow editing materialized view (default: false)")),
+                        Map.entry("sourceParams", prop("object", "Optional parameters when migrating a parameterized Datasheet View to a SQL view")),
+                        Map.entry("dryRun", prop("boolean", "Plan migration without executing (default: false)"))
+                ), List.of("action", "datasourceId")),
+                writeHints(true),
+                this::handleManageSqlViews));
+
+        registrar.accept(new ToolSpec(
+                "manage_stored_procedures",
+                "Manage SQL Stored Procedures & Functions",
+                "List, inspect, generate starter templates, create, update, drop (via Liquibase), or execute SQL stored procedures and user-defined functions (non-SQLite engines).",
+                schema(Map.ofEntries(
+                        Map.entry("action", enumProp("Stored procedure/function action",
+                                List.of("list", "get", "template", "create", "update", "drop", "execute"))),
+                        Map.entry("datasourceId", prop("string", "SQL datasource ID")),
+                        Map.entry("name", prop("string", "Procedure or function name")),
+                        Map.entry("routineType", enumProp("Routine kind", List.of("PROCEDURE", "FUNCTION"))),
+                        Map.entry("definitionSql", prop("string", "Full dialect DDL (e.g. CREATE ALIAS / CREATE OR REPLACE FUNCTION / CREATE PROCEDURE)")),
+                        Map.entry("replaceIfExists", prop("boolean", "Replace existing routine if present (default: false)")),
+                        Map.entry("namedParams", prop("object", "Named parameters for action=execute")),
+                        Map.entry("positionalParams", arrayProp("Positional parameters for action=execute", Map.of())),
+                        Map.entry("maxRows", prop("integer", "Max rows per result set (default: 500)"))
+                ), List.of("action", "datasourceId")),
+                writeHints(true),
+                this::handleManageStoredProcedures));
     }
 
     private Map<String, Object> handleListTables(JsonNode args) throws Exception {
@@ -653,11 +710,28 @@ public class SchemaAndMigrationTools implements McpToolModule {
         }
         String action = requireText(args, "action").toLowerCase(Locale.ROOT);
         List<String> tables = args.has("tables") && args.get("tables").isArray() ? readStringList(args, "tables") : null;
+        Map<String, String> sourceParams = args.has("sourceParams") && args.get("sourceParams").isObject()
+                ? readStringMap(args, "sourceParams") : null;
+        List<MigrationRequest.ColumnOverride> columnOverrides = null;
+        if (args.has("columnOverrides") && args.get("columnOverrides").isArray()) {
+            columnOverrides = JsonSupport.MAPPER.convertValue(args.get("columnOverrides"), new TypeReference<>() {});
+        }
+        List<ForeignKeySpec> additionalFks = null;
+        if (args.has("additionalForeignKeys") && args.get("additionalForeignKeys").isArray()) {
+            additionalFks = JsonSupport.MAPPER.convertValue(args.get("additionalForeignKeys"), new TypeReference<>() {});
+        }
+        MigrationRequest.NewSqlDatabaseSpec newSqlDb = args.has("newSqlDatabase") && args.get("newSqlDatabase").isObject()
+                ? JsonSupport.MAPPER.treeToValue(args.get("newSqlDatabase"), MigrationRequest.NewSqlDatabaseSpec.class) : null;
+        MigrationRequest.NewFileTargetSpec newFile = args.has("newFileTarget") && args.get("newFileTarget").isObject()
+                ? JsonSupport.MAPPER.treeToValue(args.get("newFileTarget"), MigrationRequest.NewFileTargetSpec.class) : null;
+        MigrationRequest.NewDatasheetViewSpec newView = args.has("newDatasheetView") && args.get("newDatasheetView").isObject()
+                ? JsonSupport.MAPPER.treeToValue(args.get("newDatasheetView"), MigrationRequest.NewDatasheetViewSpec.class) : null;
+
         MigrationRequest req = new MigrationRequest(
                 optText(args, "scope"),
                 optText(args, "mode"),
                 requireText(args, "sourceDatasourceId"),
-                requireText(args, "targetDatasourceId"),
+                optText(args, "targetDatasourceId"),
                 optText(args, "sourceTable"),
                 optText(args, "targetTable"),
                 tables,
@@ -668,7 +742,15 @@ public class SchemaAndMigrationTools implements McpToolModule {
                 args.has("copyMetadata") && !args.get("copyMetadata").isNull() ? args.get("copyMetadata").asBoolean() : null,
                 args.has("updateReferences") && !args.get("updateReferences").isNull() ? args.get("updateReferences").asBoolean() : null,
                 optText(args, "sourceAction"),
-                args.has("batchSize") && args.get("batchSize").isNumber() ? args.get("batchSize").asInt() : null);
+                args.has("batchSize") && args.get("batchSize").isNumber() ? args.get("batchSize").asInt() : null,
+                optText(args, "targetKind"),
+                args.has("includeSqlViews") && !args.get("includeSqlViews").isNull() ? args.get("includeSqlViews").asBoolean() : null,
+                sourceParams,
+                columnOverrides,
+                additionalFks,
+                newSqlDb,
+                newFile,
+                newView);
 
         if ("plan".equals(action)) {
             MigrationPlan plan = migrator.plan(req);
@@ -680,5 +762,168 @@ public class SchemaAndMigrationTools implements McpToolModule {
             return JsonSupport.MAPPER.convertValue(result, new TypeReference<>() {});
         }
         throw new IllegalArgumentException("Unknown migrate_database_or_table action: " + action);
+    }
+
+    private Map<String, Object> handleManageSqlViews(JsonNode args) throws Exception {
+        var sqlObj = ctx.getSqlObjectService();
+        if (sqlObj == null) {
+            throw new IllegalStateException("SqlObjectService is unavailable");
+        }
+        String action = requireText(args, "action").toLowerCase(Locale.ROOT);
+        String dsId = ctx.canonicalizeDatasourceId(requireText(args, "datasourceId"));
+        return switch (action) {
+            case "list" -> {
+                ctx.requireTablePermission(dsId, "*", "read");
+                List<SqlViewMetadata> views = sqlObj.listViews(dsId);
+                yield Map.of("datasourceId", dsId, "views", views);
+            }
+            case "get" -> {
+                String viewName = requireText(args, "viewName");
+                ctx.requireTablePermission(dsId, viewName, "read");
+                yield JsonSupport.MAPPER.convertValue(sqlObj.getView(dsId, viewName), new TypeReference<>() {});
+            }
+            case "preview" -> {
+                ctx.requireTablePermission(dsId, "*", "read");
+                String selectSql = requireText(args, "selectSql");
+                int maxRows = args.has("maxRows") && args.get("maxRows").isNumber() ? args.get("maxRows").asInt(100) : 100;
+                yield JsonSupport.MAPPER.convertValue(sqlObj.previewView(dsId, selectSql, maxRows), new TypeReference<>() {});
+            }
+            case "create" -> {
+                ctx.requireDatasourcePermission(dsId, IamAction.ALTER);
+                String viewName = requireText(args, "viewName");
+                String selectSql = requireText(args, "selectSql");
+                boolean replace = args.path("replaceIfExists").asBoolean(false);
+                SqlViewMetadata created = sqlObj.createView(dsId, viewName, selectSql, replace);
+                ctx.getRuntime().persist();
+                yield JsonSupport.MAPPER.convertValue(created, new TypeReference<>() {});
+            }
+            case "update" -> {
+                ctx.requireDatasourcePermission(dsId, IamAction.ALTER);
+                String viewName = requireText(args, "viewName");
+                String selectSql = requireText(args, "selectSql");
+                SqlViewMetadata updated = sqlObj.updateView(dsId, viewName, selectSql);
+                ctx.getRuntime().persist();
+                yield JsonSupport.MAPPER.convertValue(updated, new TypeReference<>() {});
+            }
+            case "drop" -> {
+                ctx.requireDatasourcePermission(dsId, IamAction.DELETE);
+                String viewName = requireText(args, "viewName");
+                sqlObj.dropView(dsId, viewName);
+                ctx.getRuntime().persist();
+                yield Map.of("status", "dropped", "datasourceId", dsId, "viewName", viewName);
+            }
+            case "migrate_to_datasheet_view" -> {
+                var migrator = ctx.getDatabaseMigratorService();
+                if (migrator == null) throw new IllegalStateException("DatabaseMigratorService is unavailable");
+                String viewName = requireText(args, "viewName");
+                String targetId = optText(args, "datasheetViewId");
+                boolean dryRun = args.path("dryRun").asBoolean(false);
+                if (!dryRun) ctx.requireAdmin();
+                boolean dropSource = args.path("dropSource").asBoolean(false);
+                var spec = new MigrationRequest.NewDatasheetViewSpec(
+                        targetId,
+                        args.path("materialized").asBoolean(false),
+                        args.path("editable").asBoolean(false),
+                        null, null, null);
+                MigrationRequest req = new MigrationRequest(
+                        MigrationRequest.SCOPE_TABLE, optText(args, "mode"),
+                        dsId, DerivedDatasourceConfig.DATASOURCE_ID,
+                        viewName, targetId, null, args.path("replaceIfExists").asBoolean(false) ? "REPLACE" : "FAIL",
+                        false, false, false, false, null,
+                        dropSource ? MigrationRequest.SOURCE_DROP_TABLES : MigrationRequest.SOURCE_KEEP,
+                        500, MigrationRequest.TARGET_DATASHEET_VIEW, false, null,
+                        null, null, null, null, spec);
+                yield JsonSupport.MAPPER.convertValue(
+                        dryRun ? migrator.plan(req) : migrator.execute(req),
+                        new TypeReference<>() {});
+            }
+            case "migrate_from_datasheet_view" -> {
+                var migrator = ctx.getDatabaseMigratorService();
+                if (migrator == null) throw new IllegalStateException("DatabaseMigratorService is unavailable");
+                String dsViewId = requireText(args, "datasheetViewId");
+                String targetViewName = optText(args, "viewName");
+                boolean dryRun = args.path("dryRun").asBoolean(false);
+                if (!dryRun) ctx.requireAdmin();
+                boolean dropSource = args.path("dropSource").asBoolean(false);
+                Map<String, String> sourceParams = args.has("sourceParams") && args.get("sourceParams").isObject()
+                        ? readStringMap(args, "sourceParams") : null;
+                MigrationRequest req = new MigrationRequest(
+                        MigrationRequest.SCOPE_TABLE, optText(args, "mode"),
+                        DerivedDatasourceConfig.DATASOURCE_ID, dsId,
+                        dsViewId, targetViewName, null, args.path("replaceIfExists").asBoolean(false) ? "REPLACE" : "FAIL",
+                        false, false, false, false, null,
+                        dropSource ? MigrationRequest.SOURCE_DROP_TABLES : MigrationRequest.SOURCE_KEEP,
+                        500, MigrationRequest.TARGET_SQL_VIEW, false, sourceParams,
+                        null, null, null, null, null);
+                yield JsonSupport.MAPPER.convertValue(
+                        dryRun ? migrator.plan(req) : migrator.execute(req),
+                        new TypeReference<>() {});
+            }
+            default -> throw new IllegalArgumentException("Unknown manage_sql_views action: " + action);
+        };
+    }
+
+    private Map<String, Object> handleManageStoredProcedures(JsonNode args) throws Exception {
+        var sqlObj = ctx.getSqlObjectService();
+        if (sqlObj == null) {
+            throw new IllegalStateException("SqlObjectService is unavailable");
+        }
+        String action = requireText(args, "action").toLowerCase(Locale.ROOT);
+        String dsId = ctx.canonicalizeDatasourceId(requireText(args, "datasourceId"));
+        return switch (action) {
+            case "list" -> {
+                ctx.requireTablePermission(dsId, "*", "read");
+                boolean supported = sqlObj.supportsStoredProcedures(dsId);
+                List<StoredProcedureMetadata> procs = supported ? sqlObj.listProcedures(dsId) : List.of();
+                yield Map.of("datasourceId", dsId, "supportsStoredProcedures", supported, "procedures", procs);
+            }
+            case "get" -> {
+                ctx.requireTablePermission(dsId, "*", "read");
+                yield JsonSupport.MAPPER.convertValue(sqlObj.getProcedure(dsId, requireText(args, "name")), new TypeReference<>() {});
+            }
+            case "template" -> {
+                ctx.requireTablePermission(dsId, "*", "read");
+                String sql = sqlObj.starterTemplate(dsId, optText(args, "name"), optText(args, "routineType"));
+                yield Map.of("datasourceId", dsId, "templateSql", sql);
+            }
+            case "create" -> {
+                ctx.requireDatasourcePermission(dsId, IamAction.ALTER);
+                StoredProcedureMetadata created = sqlObj.createProcedure(
+                        dsId, requireText(args, "name"), optText(args, "routineType"),
+                        requireText(args, "definitionSql"), args.path("replaceIfExists").asBoolean(false));
+                ctx.getRuntime().persist();
+                yield JsonSupport.MAPPER.convertValue(created, new TypeReference<>() {});
+            }
+            case "update" -> {
+                ctx.requireDatasourcePermission(dsId, IamAction.ALTER);
+                StoredProcedureMetadata updated = sqlObj.updateProcedure(
+                        dsId, requireText(args, "name"), optText(args, "routineType"),
+                        requireText(args, "definitionSql"));
+                ctx.getRuntime().persist();
+                yield JsonSupport.MAPPER.convertValue(updated, new TypeReference<>() {});
+            }
+            case "drop" -> {
+                ctx.requireDatasourcePermission(dsId, IamAction.DELETE);
+                String name = requireText(args, "name");
+                sqlObj.dropProcedure(dsId, name);
+                ctx.getRuntime().persist();
+                yield Map.of("status", "dropped", "datasourceId", dsId, "name", name);
+            }
+            case "execute" -> {
+                ctx.requireTablePermission(dsId, "*", "read");
+                Map<String, Object> namedParams = readObjectMap(args, "namedParams");
+                List<Object> positionalParams = new ArrayList<>();
+                if (args.has("positionalParams") && args.get("positionalParams").isArray()) {
+                    for (JsonNode n : args.get("positionalParams")) {
+                        positionalParams.add(JsonSupport.MAPPER.convertValue(n, Object.class));
+                    }
+                }
+                int maxRows = args.has("maxRows") && args.get("maxRows").isNumber() ? args.get("maxRows").asInt(500) : 500;
+                ProcedureExecutionResult res = sqlObj.executeProcedure(
+                        dsId, requireText(args, "name"), namedParams, positionalParams, maxRows);
+                yield JsonSupport.MAPPER.convertValue(res, new TypeReference<>() {});
+            }
+            default -> throw new IllegalArgumentException("Unknown manage_stored_procedures action: " + action);
+        };
     }
 }

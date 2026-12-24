@@ -10,6 +10,7 @@ import org.reldb.datasheet.catalog.DatasourceCatalog;
 import org.reldb.datasheet.catalog.DatasourceConfig;
 import org.reldb.datasheet.catalog.JdbcDataService;
 import org.reldb.datasheet.catalog.SchemaIntrospector;
+import org.reldb.datasheet.catalog.SqlObjectService;
 import org.reldb.datasheet.catalog.SqlSessionManager;
 import org.reldb.datasheet.code.CodeWorkspaceManager;
 import org.reldb.datasheet.code.LocalWorkerManager;
@@ -159,6 +160,8 @@ public final class DatasheetRuntime implements AutoCloseable {
     @Getter
     private final JdbcDataService dataService;
     @Getter
+    private final SqlObjectService sqlObjectService;
+    @Getter
     private final SqlSessionManager sqlSessionManager;
     @Getter
     private final LiquibaseMigrationService migrationService;
@@ -294,6 +297,8 @@ public final class DatasheetRuntime implements AutoCloseable {
         this.migrationService = new LiquibaseMigrationService(
                 catalog, introspector, this.dataDir.resolve("migrations"));
         this.dataService.setMigrationService(migrationService);
+        this.sqlObjectService = new SqlObjectService(catalog, introspector);
+        this.sqlObjectService.setMigrationService(migrationService);
 
         this.restDataService = new RestDataService(restCatalog, hookRegistry);
         this.gitManager = new GitRepositoryManager();
@@ -356,6 +361,12 @@ public final class DatasheetRuntime implements AutoCloseable {
         this.erdExportService = new ErdExportService(erdService);
 
         this.databaseMigratorService = new DatabaseMigratorService(catalog, introspector);
+        this.databaseMigratorService.setMigrationService(migrationService);
+        this.databaseMigratorService.setSqlObjectService(sqlObjectService);
+        this.databaseMigratorService.setProviderRegistry(providerRegistry);
+        this.databaseMigratorService.setDerivedDataService(derivedDataService);
+        this.databaseMigratorService.setFileCatalog(fileCatalog);
+        this.databaseMigratorService.setFileDataService(fileDataService);
         this.databaseMigratorService.setTypeService(typeService);
         this.databaseMigratorService.setLookupRegistry(lookupRegistry);
         this.databaseMigratorService.setDerivedCatalog(derivedCatalog);
@@ -421,6 +432,7 @@ public final class DatasheetRuntime implements AutoCloseable {
         this.endpointDispatcher = new EndpointDispatcher(
                 endpointRegistry, logicExecutor, sqlTemplateExecutor, providerRegistry, mutationService);
         this.endpointDispatcher.setIamService(iamService);
+        this.endpointDispatcher.setSqlObjectService(sqlObjectService);
         this.manifestLoader = new GitEndpointManifestLoader(gitManager, endpointRegistry, this.runtimeMode);
         this.databaseMigratorService.setManifestLoader(manifestLoader);
         this.manifestLoader.setCodeWorkspaceManager(codeWorkspaceManager);

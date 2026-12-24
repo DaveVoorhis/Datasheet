@@ -88,6 +88,12 @@ public class FileDataService {
     public record FileRowPage(QueryResult result, List<String> rowKeys) {
     }
 
+    public record TableExportData(
+            String tableName,
+            List<String> columns,
+            List<Map<String, Object>> rows) {
+    }
+
     private static final int MAX_CACHED_TABLES = 32;
 
     private record CacheKey(
@@ -119,10 +125,6 @@ public class FileDataService {
                     return size() > MAX_CACHED_TABLES;
                 }
             });
-
-    public void clearLocks() {
-        tableCache.clear();
-    }
 
     private void invalidateCacheForPath(Path path) {
         Path normalized = path.toAbsolutePath().normalize();
@@ -551,6 +553,107 @@ public class FileDataService {
         } finally {
             lock.writeLock().unlock();
         }
+    }
+
+    public void writeNewFileFromTables(
+            FileDatasourceConfig cfg,
+            List<TableExportData> tables) throws IOException {
+        if (cfg == null) {
+            throw new IllegalArgumentException("File datasource config must not be null");
+        }
+        if (tables == null || tables.isEmpty()) {
+            throw new IllegalArgumentException("At least one table is required to write a file datasource");
+        }
+        Path path = catalog.resolveFilePath(cfg);
+        if (path.getParent() != null) {
+            Files.createDirectories(path.getParent());
+        }
+        FileDatasourceFormat fmt = catalog.resolveFormat(cfg);
+        if (!fmt.isExcel() && tables.size() > 1) {
+            throw new IllegalArgumentException(
+                    "CSV/TXT file target supports only a single table; choose XLSX/XLS for multi-table export");
+        }
+
+        ReentrantReadWriteLock lock = lockFor(path);
+        lock.writeLock().lock();
+        try {
+            if (fmt == FileDatasourceFormat.CSV) {
+                TableExportData t = tables.getFirst();
+                writeCsvAllRows(cfg, path, t.columns(), t.rows());
+            } else if (fmt == FileDatasourceFormat.TXT) {
+                TableExportData t = tables.getFirst();
+                List<Map<String, Object>> lineRows = new ArrayList<>(t.rows().size());
+                String sep = cfg.delimiter() != null && !cfg.delimiter().isEmpty() ? cfg.delimiter() : "\t";
+                boolean hasLineCol = t.columns().stream().anyMatch(TXT_COLUMN_NAME::equalsIgnoreCase);
+                for (Map<String, Object> row : t.rows()) {
+                    String line;
+                    if (hasLineCol) {
+                        Object v = row.get(TXT_COLUMN_NAME);
+                        line = v == null ? "" : String.valueOf(v).replace("\r", " ").replace("\n", " ");
+                    } else if (t.columns().size() == 1) {
+                        Object v = row.get(t.columns().getFirst());
+                        line = v == null ? "" : String.valueOf(v).replace("\r", " ").replace("\n", " ");
+                    } else {
+                        List<String> parts = new ArrayList<>(t.columns().size());
+                        for (String col : t.columns()) {
+                            Object v = row.get(col);
+                            parts.add(v == null ? "" : String.valueOf(v).replace("\r", " ").replace("\n", " "));
+                        }
+                        line = String.join(sep, parts);
+                    }
+                    lineRows.add(Map.of(TXT_COLUMN_NAME, line));
+                }
+                writeTxtAllRows(cfg, path, lineRows);
+            } else {
+                try (Workbook wb = fmt == FileDatasourceFormat.XLS ? new HSSFWorkbook() : new XSSFWorkbook()) {
+                    Set<String> usedLower = new HashSet<>();
+                    CellStyle[] dateStyles = new CellStyle[2];
+                    for (TableExportData t : tables) {
+                        String sheetName = sanitizeExcelSheetName(t.tableName(), usedLower);
+                        Sheet sheet = wb.createSheet(sheetName);
+                        int rowIdx = 0;
+                        if (cfg.effectiveHasHeader() && !t.columns().isEmpty()) {
+                            Row headerRow = sheet.createRow(rowIdx++);
+                            for (int c = 0; c < t.columns().size(); c++) {
+                                headerRow.createCell(c).setCellValue(t.columns().get(c));
+                            }
+                        }
+                        for (Map<String, Object> rowData : t.rows()) {
+                            Row row = sheet.createRow(rowIdx++);
+                            for (int c = 0; c < t.columns().size(); c++) {
+                                Object val = rowData.get(t.columns().get(c));
+                                Cell cell = row.createCell(c);
+                                writeExcelCellValue(wb, cell, val, dateStyles);
+                            }
+                        }
+                    }
+                    wb.setForceFormulaRecalculation(true);
+                    writeWorkbookAtomically(path, wb, fmt);
+                }
+            }
+            invalidateCacheForPath(path);
+        } finally {
+            lock.writeLock().unlock();
+        }
+    }
+
+    private static String sanitizeExcelSheetName(String raw, Set<String> usedLower) {
+        String base = (raw == null || raw.isBlank()) ? "Sheet" : raw.trim();
+        base = base.replaceAll("[\\\\/?*\\[\\]:]", "_");
+        if (base.isEmpty()) {
+            base = "Sheet";
+        }
+        if (base.length() > 31) {
+            base = base.substring(0, 31);
+        }
+        String candidate = base;
+        int suffix = 2;
+        while (!usedLower.add(candidate.toLowerCase(Locale.ROOT))) {
+            String tag = "_" + (suffix++);
+            int maxBase = Math.max(1, 31 - tag.length());
+            candidate = (base.length() > maxBase ? base.substring(0, maxBase) : base) + tag;
+        }
+        return candidate;
     }
 
     /**

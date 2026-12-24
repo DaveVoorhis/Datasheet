@@ -1,6 +1,7 @@
 import { actions as appActions } from "./actions.js";
-import { apiJson } from "./api.js";
+import { apiJson, fetchTablesForDatasource } from "./api.js";
 import { closeWorkspacePanel, els, openWorkspacePanel } from "./dom.js";
+import { collectAllDatasources } from "../shared/datasource-meta.js";
 import { state } from "./state.js";
 import { clearWorkspaceGrid, loadCellInfo } from "./sidebar.js";
 import {
@@ -10,24 +11,29 @@ import {
     formatApiErrorMessage,
     showBanner
 } from "./utils.js";
-import { openSqlTable, reloadActiveViewRows } from "./views-loader.js";
+import { openDerivedTable, openFileTable, openSqlTable, reloadActiveViewRows } from "./views-loader.js";
 
 const migratorState = {
-    scope: "DATABASE", // "DATABASE" | "TABLE"
-    mode: "COPY",      // "COPY" | "MIGRATE"
+    scope: "DATABASE",        // "DATABASE" | "TABLE"
+    mode: "COPY",             // "COPY" | "MIGRATE"
+    targetKind: "SQL_TABLE",  // "SQL_TABLE" | "NEW_SQL_DATABASE" | "FILE_DATASOURCE" | "SQL_VIEW" | "DATASHEET_VIEW"
     sourceDs: "",
     targetDs: "",
     sourceTable: "",
     targetTable: "",
     selectedTables: new Set(),
+    sourceTablesCache: new Map(), // dsId -> string[]
     ifTableExists: "FAIL",
     copyData: true,
     includeForeignKeys: true,
     includeIndexes: true,
+    includeSqlViews: false,
     copyMetadata: true,
     updateReferences: true,
     sourceAction: "KEEP",
     batchSize: 500,
+    sourceParams: {},
+    columnOverrides: new Map(), // sourceColumnLower -> { sourceColumn, targetName, datasheetType, nullable, primaryKey }
     lastPlan: null,
     lastResult: null,
     planSeq: 0,
@@ -39,9 +45,36 @@ function getSqlDatasources() {
     return Array.isArray(state.cellInfo?.datasources) ? state.cellInfo.datasources : [];
 }
 
-function getTablesForDatasource(dsId) {
-    const ds = getSqlDatasources().find(d => String(d.id || "").toLowerCase() === String(dsId || "").toLowerCase());
-    return Array.isArray(ds?.tables) ? ds.tables : [];
+function getAllSourceDatasources() {
+    return collectAllDatasources(state.cellInfo, {
+        includeGit: true,
+        includeSystemChildren: false
+    });
+}
+
+function isSqlDatasource(dsId) {
+    return getSqlDatasources().some(d => String(d.id || "").toLowerCase() === String(dsId || "").toLowerCase());
+}
+
+function getCachedTablesForDatasource(dsId) {
+    if (!dsId) return [];
+    const sqlDs = getSqlDatasources().find(d => String(d.id || "").toLowerCase() === String(dsId).toLowerCase());
+    if (sqlDs && Array.isArray(sqlDs.tables)) return sqlDs.tables;
+    const entry = getAllSourceDatasources().find(d => String(d.id || "").toLowerCase() === String(dsId).toLowerCase());
+    if (entry && Array.isArray(entry.tables) && entry.tables.length > 0) return entry.tables;
+    return migratorState.sourceTablesCache.get(String(dsId).toLowerCase()) || [];
+}
+
+async function ensureTablesForDatasource(dsId) {
+    if (!dsId) return [];
+    const cached = getCachedTablesForDatasource(dsId);
+    if (cached.length > 0 && isSqlDatasource(dsId)) return cached;
+    const fetched = await fetchTablesForDatasource(dsId);
+    if (Array.isArray(fetched)) {
+        migratorState.sourceTablesCache.set(String(dsId).toLowerCase(), fetched);
+        return fetched;
+    }
+    return cached;
 }
 
 function isDatasourceReadOnly(dsId) {
@@ -72,19 +105,71 @@ function setExecuteButtonLabel() {
         return;
     }
     const verb = migratorState.mode === "MIGRATE" ? "Migrate" : "Copy";
-    const noun = migratorState.scope === "TABLE" ? "Table" : "Database";
+    let noun;
+    switch (migratorState.targetKind) {
+        case "NEW_SQL_DATABASE": noun = "to New DB"; break;
+        case "FILE_DATASOURCE": noun = "to File"; break;
+        case "SQL_VIEW": noun = "to SQL View"; break;
+        case "DATASHEET_VIEW": noun = "to Datasheet View"; break;
+        default: noun = migratorState.scope === "TABLE" ? "Table" : "Database"; break;
+    }
     els.migratorExecuteBtn.textContent = `${verb} ${noun}`;
     const canExec = Boolean(migratorState.lastPlan && migratorState.lastPlan.canExecute && !migratorState.executing);
     els.migratorExecuteBtn.disabled = !canExec;
 }
 
+function renderSourceParamsUi() {
+    if (!els.migratorSourceParamsWrap || !els.migratorSourceParamsList) return;
+    const isDerived = String(migratorState.sourceDs || "").toLowerCase() === "views";
+    const viewDef = isDerived
+        ? (state.cellInfo?.derivedDatasources || []).find(
+            d => String(d.id || "").toLowerCase() === String(migratorState.sourceTable || "").toLowerCase()
+        )
+        : null;
+    const params = Array.isArray(viewDef?.parameters) ? viewDef.parameters : [];
+    if (!isDerived || params.length === 0) {
+        els.migratorSourceParamsWrap.classList.add("hidden");
+        els.migratorSourceParamsList.innerHTML = "";
+        return;
+    }
+    els.migratorSourceParamsWrap.classList.remove("hidden");
+    els.migratorSourceParamsList.innerHTML = "";
+    for (const p of params) {
+        const row = document.createElement("label");
+        row.className = "form-field";
+        const span = document.createElement("span");
+        span.textContent = `${p.label || p.name} (${p.type || "STRING"}${p.required === false ? ", opt" : ""})`;
+        const inp = document.createElement("input");
+        inp.type = "text";
+        inp.dataset.paramName = p.name;
+        inp.value = migratorState.sourceParams[p.name] ?? p.defaultValue ?? "";
+        inp.placeholder = p.defaultValue ? `Default: ${p.defaultValue}` : `Enter ${p.name}`;
+        inp.addEventListener("input", () => {
+            migratorState.sourceParams[p.name] = inp.value;
+            schedulePlan();
+        });
+        row.append(span, inp);
+        els.migratorSourceParamsList.appendChild(row);
+    }
+}
+
 function renderScopeAndModeUi() {
+    const kind = migratorState.targetKind || "SQL_TABLE";
+    if (kind === "SQL_VIEW" || kind === "DATASHEET_VIEW") {
+        migratorState.scope = "TABLE";
+    }
     const isTable = migratorState.scope === "TABLE";
     const isMigrate = migratorState.mode === "MIGRATE";
+    const needsExistingSqlTarget = kind === "SQL_TABLE" || kind === "SQL_VIEW";
+    const isNewDb = kind === "NEW_SQL_DATABASE";
+    const isNewFile = kind === "FILE_DATASOURCE";
+    const isNewView = kind === "DATASHEET_VIEW";
+    const isSqlTarget = kind === "SQL_TABLE" || kind === "NEW_SQL_DATABASE";
 
     if (els.migratorScopeDbBtn) {
         els.migratorScopeDbBtn.classList.toggle("active", !isTable);
         els.migratorScopeDbBtn.setAttribute("aria-pressed", String(!isTable));
+        els.migratorScopeDbBtn.disabled = (kind === "SQL_VIEW" || kind === "DATASHEET_VIEW");
     }
     if (els.migratorScopeTableBtn) {
         els.migratorScopeTableBtn.classList.toggle("active", isTable);
@@ -98,19 +183,33 @@ function renderScopeAndModeUi() {
         els.migratorModeMigrateBtn.classList.toggle("active", isMigrate);
         els.migratorModeMigrateBtn.setAttribute("aria-pressed", String(isMigrate));
     }
+    if (els.migratorTargetKind) {
+        els.migratorTargetKind.value = kind;
+    }
+    if (els.migratorTargetDsWrap) els.migratorTargetDsWrap.classList.toggle("hidden", !needsExistingSqlTarget);
+    if (els.migratorNewDbFields) els.migratorNewDbFields.classList.toggle("hidden", !isNewDb);
+    if (els.migratorNewFileFields) els.migratorNewFileFields.classList.toggle("hidden", !isNewFile);
+    if (els.migratorNewViewFields) els.migratorNewViewFields.classList.toggle("hidden", !isNewView);
+    if (els.migratorIncludeSqlViews) {
+        const lbl = els.migratorIncludeSqlViews.closest("label");
+        if (lbl) lbl.classList.toggle("hidden", !(isSqlTarget && !isTable));
+    }
     if (els.migratorModeHint) {
         els.migratorModeHint.textContent = isMigrate
-            ? "Migrates schema & data, optionally rewrites Datasheet references, and can drop/disconnect the source."
-            : "Copies schema & data to the target while leaving the source database and existing references untouched.";
+            ? "Migrates via Liquibase, optionally rewrites Datasheet references, and can drop/disconnect the source."
+            : "Creates target objects (tables/views via Liquibase) while leaving the source untouched.";
     }
     if (els.migratorTitle) {
         els.migratorTitle.textContent = isTable
-            ? `Table Migrator${migratorState.sourceDs && migratorState.sourceTable ? ` · ${migratorState.sourceDs}.${migratorState.sourceTable}` : ""}`
+            ? `Table / Object Migrator${migratorState.sourceDs && migratorState.sourceTable ? ` · ${migratorState.sourceDs}.${migratorState.sourceTable}` : ""}`
             : `Database Migrator${migratorState.sourceDs ? ` · ${migratorState.sourceDs}` : ""}`;
     }
     if (els.migratorTableFields) els.migratorTableFields.classList.toggle("hidden", !isTable);
     if (els.migratorDbTablesWrap) els.migratorDbTablesWrap.classList.toggle("hidden", isTable);
     if (els.migratorMigrateOptions) els.migratorMigrateOptions.classList.toggle("hidden", !isMigrate);
+    if (els.migratorColOverridesWrap) {
+        els.migratorColOverridesWrap.classList.toggle("hidden", !(isTable && (isSqlTarget || isNewFile)));
+    }
 
     if (els.migratorSourceAction) {
         const disconnectOpts = els.migratorSourceAction.querySelectorAll("option[data-db-only='true']");
@@ -122,39 +221,46 @@ function renderScopeAndModeUi() {
             els.migratorSourceAction.value = "DROP_TABLES";
         }
     }
+    renderSourceParamsUi();
     setExecuteButtonLabel();
 }
 
 function populateDatasourceSelects() {
-    const dbs = getSqlDatasources();
+    const allSources = getAllSourceDatasources();
+    const sqlDbs = getSqlDatasources();
     if (els.migratorSourceDs) {
         els.migratorSourceDs.innerHTML = "";
-        for (const ds of dbs) {
+        for (const src of allSources) {
             const opt = document.createElement("option");
-            opt.value = ds.id;
-            opt.textContent = `${ds.id} (${ds.databaseProduct || "SQL"}${ds.readOnly ? " · RO" : ""})`;
+            opt.value = src.id;
+            opt.textContent = src.label || src.id;
             els.migratorSourceDs.appendChild(opt);
         }
-        if (migratorState.sourceDs && dbs.some(d => d.id === migratorState.sourceDs)) {
-            els.migratorSourceDs.value = migratorState.sourceDs;
-        } else if (dbs.length > 0) {
-            migratorState.sourceDs = dbs[0].id;
-            els.migratorSourceDs.value = migratorState.sourceDs;
+        if (migratorState.sourceDs && allSources.some(d => d.id.toLowerCase() === migratorState.sourceDs.toLowerCase())) {
+            const match = allSources.find(d => d.id.toLowerCase() === migratorState.sourceDs.toLowerCase());
+            migratorState.sourceDs = match.id;
+            els.migratorSourceDs.value = match.id;
+        } else if (sqlDbs.length > 0) {
+            migratorState.sourceDs = sqlDbs[0].id;
+            els.migratorSourceDs.value = sqlDbs[0].id;
+        } else if (allSources.length > 0) {
+            migratorState.sourceDs = allSources[0].id;
+            els.migratorSourceDs.value = allSources[0].id;
         }
     }
     if (els.migratorTargetDs) {
         els.migratorTargetDs.innerHTML = "";
         const emptyOpt = document.createElement("option");
         emptyOpt.value = "";
-        emptyOpt.textContent = dbs.length > 0 ? "(Select target database…)" : "(No SQL databases connected)";
+        emptyOpt.textContent = sqlDbs.length > 0 ? "(Select target database…)" : "(No SQL databases connected)";
         els.migratorTargetDs.appendChild(emptyOpt);
-        for (const ds of dbs) {
+        for (const ds of sqlDbs) {
             const opt = document.createElement("option");
             opt.value = ds.id;
             opt.textContent = `${ds.id} (${ds.databaseProduct || "SQL"}${ds.readOnly ? " · RO" : ""})`;
             els.migratorTargetDs.appendChild(opt);
         }
-        if (migratorState.targetDs && dbs.some(d => d.id === migratorState.targetDs)) {
+        if (migratorState.targetDs && sqlDbs.some(d => d.id === migratorState.targetDs)) {
             els.migratorTargetDs.value = migratorState.targetDs;
         } else {
             els.migratorTargetDs.value = "";
@@ -163,7 +269,7 @@ function populateDatasourceSelects() {
 }
 
 function populateSourceTableSelect() {
-    const tables = getTablesForDatasource(migratorState.sourceDs);
+    const tables = getCachedTablesForDatasource(migratorState.sourceDs);
     if (els.migratorSourceTable) {
         els.migratorSourceTable.innerHTML = "";
         for (const t of tables) {
@@ -186,20 +292,20 @@ function populateSourceTableSelect() {
             migratorState.sourceTable = "";
         }
     }
-    if (els.migratorTargetTable) {
+    if (els.migratorTargetTable && document.activeElement !== els.migratorTargetTable) {
         els.migratorTargetTable.value = migratorState.targetTable || migratorState.sourceTable || "";
     }
 }
 
 function renderDbTablesPicker() {
     if (!els.migratorDbTablesList) return;
-    const tables = getTablesForDatasource(migratorState.sourceDs);
+    const tables = getCachedTablesForDatasource(migratorState.sourceDs);
     els.migratorDbTablesList.innerHTML = "";
 
     if (tables.length === 0) {
         const empty = document.createElement("div");
         empty.className = "form-hint";
-        empty.textContent = "No tables found in the selected source database.";
+        empty.textContent = "No tables found in the selected source datastore.";
         els.migratorDbTablesList.appendChild(empty);
     } else {
         for (const tbl of tables) {
@@ -210,11 +316,8 @@ function renderDbTablesPicker() {
             cb.value = tbl;
             cb.checked = migratorState.selectedTables.has(tbl);
             cb.addEventListener("change", () => {
-                if (cb.checked) {
-                    migratorState.selectedTables.add(tbl);
-                } else {
-                    migratorState.selectedTables.delete(tbl);
-                }
+                if (cb.checked) migratorState.selectedTables.add(tbl);
+                else migratorState.selectedTables.delete(tbl);
                 updateTablesCountBadge();
                 schedulePlan();
             });
@@ -229,22 +332,101 @@ function renderDbTablesPicker() {
 
 function updateTablesCountBadge() {
     if (!els.migratorTablesCount) return;
-    const tables = getTablesForDatasource(migratorState.sourceDs);
+    const tables = getCachedTablesForDatasource(migratorState.sourceDs);
     els.migratorTablesCount.textContent = `${migratorState.selectedTables.size} / ${tables.length} selected`;
 }
 
+function renderColumnOverridesEditor(columns) {
+    if (!els.migratorColOverridesBody) return;
+    els.migratorColOverridesBody.innerHTML = "";
+    const types = ["STRING", "TEXT", "INTEGER", "DECIMAL", "BOOLEAN", "DATE", "TIMESTAMP", "UUID", "JSON", "BINARY"];
+    for (const col of columns || []) {
+        const key = String(col.name || "").toLowerCase();
+        const existing = migratorState.columnOverrides.get(key) || {
+            sourceColumn: col.name,
+            targetName: col.name,
+            datasheetType: col.datasheetType || "STRING",
+            nullable: Boolean(col.nullable),
+            primaryKey: Boolean(col.primaryKey)
+        };
+        const tr = document.createElement("tr");
+        const srcTd = document.createElement("td");
+        srcTd.className = "is-code";
+        srcTd.textContent = col.name;
+
+        const nameTd = document.createElement("td");
+        const nameInp = document.createElement("input");
+        nameInp.type = "text";
+        nameInp.value = existing.targetName;
+        nameInp.addEventListener("input", () => {
+            existing.targetName = nameInp.value.trim() || col.name;
+            migratorState.columnOverrides.set(key, existing);
+            schedulePlan();
+        });
+        nameTd.appendChild(nameInp);
+
+        const typeTd = document.createElement("td");
+        const typeSel = document.createElement("select");
+        for (const t of types) {
+            const opt = document.createElement("option");
+            opt.value = t;
+            opt.textContent = t;
+            typeSel.appendChild(opt);
+        }
+        typeSel.value = types.includes(existing.datasheetType) ? existing.datasheetType : "STRING";
+        typeSel.addEventListener("change", () => {
+            existing.datasheetType = typeSel.value;
+            migratorState.columnOverrides.set(key, existing);
+            schedulePlan();
+        });
+        typeTd.appendChild(typeSel);
+
+        const nullTd = document.createElement("td");
+        const nullCb = document.createElement("input");
+        nullCb.type = "checkbox";
+        nullCb.checked = Boolean(existing.nullable);
+        nullCb.addEventListener("change", () => {
+            existing.nullable = nullCb.checked;
+            migratorState.columnOverrides.set(key, existing);
+            schedulePlan();
+        });
+        nullTd.appendChild(nullCb);
+
+        const pkTd = document.createElement("td");
+        const pkCb = document.createElement("input");
+        pkCb.type = "checkbox";
+        pkCb.checked = Boolean(existing.primaryKey);
+        pkCb.addEventListener("change", () => {
+            existing.primaryKey = pkCb.checked;
+            if (pkCb.checked) {
+                existing.nullable = false;
+                nullCb.checked = false;
+            }
+            migratorState.columnOverrides.set(key, existing);
+            schedulePlan();
+        });
+        pkTd.appendChild(pkCb);
+
+        tr.append(srcTd, nameTd, typeTd, nullTd, pkTd);
+        els.migratorColOverridesBody.appendChild(tr);
+    }
+}
+
 function syncOptionInputsFromState() {
+    if (els.migratorTargetKind) els.migratorTargetKind.value = migratorState.targetKind;
     if (els.migratorIfExists) els.migratorIfExists.value = migratorState.ifTableExists;
     if (els.migratorBatchSize) els.migratorBatchSize.value = String(migratorState.batchSize);
     if (els.migratorCopyData) els.migratorCopyData.checked = migratorState.copyData;
     if (els.migratorIncludeFks) els.migratorIncludeFks.checked = migratorState.includeForeignKeys;
     if (els.migratorIncludeIndexes) els.migratorIncludeIndexes.checked = migratorState.includeIndexes;
+    if (els.migratorIncludeSqlViews) els.migratorIncludeSqlViews.checked = migratorState.includeSqlViews;
     if (els.migratorCopyMetadata) els.migratorCopyMetadata.checked = migratorState.copyMetadata;
     if (els.migratorUpdateRefs) els.migratorUpdateRefs.checked = migratorState.updateReferences;
     if (els.migratorSourceAction) els.migratorSourceAction.value = migratorState.sourceAction;
 }
 
 function readStateFromInputs() {
+    if (els.migratorTargetKind) migratorState.targetKind = els.migratorTargetKind.value || "SQL_TABLE";
     if (els.migratorSourceDs) migratorState.sourceDs = els.migratorSourceDs.value || "";
     if (els.migratorTargetDs) migratorState.targetDs = els.migratorTargetDs.value || "";
     if (els.migratorSourceTable) migratorState.sourceTable = els.migratorSourceTable.value || "";
@@ -257,6 +439,7 @@ function readStateFromInputs() {
     if (els.migratorCopyData) migratorState.copyData = Boolean(els.migratorCopyData.checked);
     if (els.migratorIncludeFks) migratorState.includeForeignKeys = Boolean(els.migratorIncludeFks.checked);
     if (els.migratorIncludeIndexes) migratorState.includeIndexes = Boolean(els.migratorIncludeIndexes.checked);
+    if (els.migratorIncludeSqlViews) migratorState.includeSqlViews = Boolean(els.migratorIncludeSqlViews.checked);
     if (els.migratorCopyMetadata) migratorState.copyMetadata = Boolean(els.migratorCopyMetadata.checked);
     if (els.migratorUpdateRefs) migratorState.updateReferences = Boolean(els.migratorUpdateRefs.checked);
     if (els.migratorSourceAction) migratorState.sourceAction = els.migratorSourceAction.value || "KEEP";
@@ -264,26 +447,70 @@ function readStateFromInputs() {
 
 function buildRequestPayload() {
     readStateFromInputs();
+    const kind = migratorState.targetKind || "SQL_TABLE";
     const isTable = migratorState.scope === "TABLE";
     const isMigrate = migratorState.mode === "MIGRATE";
     /** @type {any} */
     const payload = {
         scope: migratorState.scope,
         mode: migratorState.mode,
+        targetKind: kind,
         sourceDatasourceId: migratorState.sourceDs,
-        targetDatasourceId: migratorState.targetDs,
         ifTableExists: migratorState.ifTableExists,
         copyData: migratorState.copyData,
         includeForeignKeys: migratorState.includeForeignKeys,
         includeIndexes: migratorState.includeIndexes,
+        includeSqlViews: migratorState.includeSqlViews,
         copyMetadata: migratorState.copyMetadata,
         batchSize: migratorState.batchSize
     };
+    if (kind === "SQL_TABLE" || kind === "SQL_VIEW") {
+        payload.targetDatasourceId = migratorState.targetDs;
+    }
+    if (kind === "NEW_SQL_DATABASE") {
+        const dbId = (els.migratorNewDbId?.value || "").trim();
+        payload.newSqlDatabase = {
+            id: dbId,
+            jdbcUrl: (els.migratorNewDbUrl?.value || "").trim() || null,
+            username: (els.migratorNewDbUser?.value || "").trim() || null,
+            password: els.migratorNewDbPass?.value || null
+        };
+    }
+    if (kind === "FILE_DATASOURCE") {
+        const fileId = (els.migratorNewFileId?.value || "").trim();
+        payload.newFileTarget = {
+            id: fileId,
+            format: els.migratorNewFileFormat?.value || "CSV",
+            filePath: (els.migratorNewFilePath?.value || "").trim() || null
+        };
+    }
+    if (kind === "DATASHEET_VIEW") {
+        const viewId = (els.migratorNewViewId?.value || "").trim() || migratorState.targetTable || migratorState.sourceTable;
+        payload.newDatasheetView = {
+            id: viewId,
+            materialized: Boolean(els.migratorNewViewMaterialized?.checked),
+            editable: Boolean(els.migratorNewViewEditable?.checked)
+        };
+        payload.targetTable = viewId;
+    }
     if (isTable) {
         payload.sourceTable = migratorState.sourceTable;
-        payload.targetTable = migratorState.targetTable || migratorState.sourceTable;
+        if (kind !== "DATASHEET_VIEW") {
+            payload.targetTable = migratorState.targetTable || migratorState.sourceTable;
+        }
+        if (migratorState.columnOverrides.size > 0 && (kind === "SQL_TABLE" || kind === "NEW_SQL_DATABASE" || kind === "FILE_DATASOURCE")) {
+            payload.columnOverrides = Array.from(migratorState.columnOverrides.values());
+        }
     } else {
         payload.tables = Array.from(migratorState.selectedTables);
+    }
+    if (Object.keys(migratorState.sourceParams).length > 0) {
+        /** @type {Record<string, string>} */
+        const cleaned = {};
+        for (const [k, v] of Object.entries(migratorState.sourceParams)) {
+            if (v != null && String(v).trim() !== "") cleaned[k] = String(v);
+        }
+        if (Object.keys(cleaned).length > 0) payload.sourceParams = cleaned;
     }
     if (isMigrate) {
         payload.updateReferences = migratorState.updateReferences;
@@ -295,18 +522,14 @@ function buildRequestPayload() {
 function clearPlanPreview(message = "") {
     migratorState.lastPlan = null;
     if (els.migratorPlanSummary) {
-        els.migratorPlanSummary.textContent = message || "Select source and target databases to preview the migration plan.";
+        els.migratorPlanSummary.textContent = message || "Select source and target to preview the migration plan.";
     }
     if (els.migratorMessages) {
         els.migratorMessages.innerHTML = "";
         els.migratorMessages.classList.add("hidden");
     }
-    if (els.migratorPlanTables) {
-        els.migratorPlanTables.innerHTML = "";
-    }
-    if (els.migratorDdlPreview) {
-        els.migratorDdlPreview.textContent = "";
-    }
+    if (els.migratorPlanTables) els.migratorPlanTables.innerHTML = "";
+    if (els.migratorDdlPreview) els.migratorDdlPreview.textContent = "";
     setExecuteButtonLabel();
 }
 
@@ -314,8 +537,18 @@ function renderPlan(plan) {
     migratorState.lastPlan = plan;
     if (els.migratorPlanSummary) {
         const dialectPart = `${plan.sourceProduct || plan.sourceDialect} (${plan.sourceDialect}) → ${plan.targetProduct || plan.targetDialect} (${plan.targetDialect})`;
-        const countsPart = `${plan.totalTables} table(s) · ${Number(plan.totalEstimatedRows || 0).toLocaleString()} row(s) · ${plan.totalForeignKeys || 0} FK(s) · ${plan.totalIndexes || 0} index(es)`;
-        els.migratorPlanSummary.innerHTML = `<strong>${escapeHtml(dialectPart)}</strong><span class="migrator-summary-sep">·</span><span>${escapeHtml(countsPart)}</span>`;
+        const countsParts = [];
+        if (plan.totalTables > 0 || (plan.views || []).length === 0) {
+            countsParts.push(`${plan.totalTables} table(s)`);
+            countsParts.push(`${Number(plan.totalEstimatedRows || 0).toLocaleString()} row(s)`);
+            countsParts.push(`${plan.totalForeignKeys || 0} FK(s)`);
+            countsParts.push(`${plan.totalIndexes || 0} index(es)`);
+        }
+        if ((plan.views || []).length > 0) {
+            countsParts.push(`${plan.views.length} view(s)`);
+        }
+        const summaryPrefix = plan.newObjectSummary ? `${plan.newObjectSummary} · ` : "";
+        els.migratorPlanSummary.innerHTML = `<strong>${escapeHtml(dialectPart)}</strong><span class="migrator-summary-sep">·</span><span>${escapeHtml(summaryPrefix + countsParts.join(" · "))}</span>`;
     }
 
     if (els.migratorMessages) {
@@ -344,10 +577,11 @@ function renderPlan(plan) {
     if (els.migratorPlanTables) {
         els.migratorPlanTables.innerHTML = "";
         const tables = Array.isArray(plan.tables) ? plan.tables : [];
-        if (tables.length === 0) {
+        const views = Array.isArray(plan.views) ? plan.views : [];
+        if (tables.length === 0 && views.length === 0) {
             const empty = document.createElement("div");
             empty.className = "form-hint";
-            empty.textContent = "No tables in plan.";
+            empty.textContent = "No objects in plan.";
             els.migratorPlanTables.appendChild(empty);
         } else {
             for (const tbl of tables) {
@@ -386,7 +620,7 @@ function renderPlan(plan) {
                 colTable.className = "migrator-col-table";
                 colTable.innerHTML = `
                     <thead>
-                        <tr><th>Column</th><th>Source Type</th><th>Target SQL Type</th><th>Flags</th><th>Default</th></tr>
+                        <tr><th>Column</th><th>Source Type</th><th>Target Type</th><th>Flags</th><th>Default</th></tr>
                     </thead>
                     <tbody></tbody>
                 `;
@@ -427,7 +661,25 @@ function renderPlan(plan) {
                 details.appendChild(body);
                 els.migratorPlanTables.appendChild(details);
             }
+
+            for (const v of views) {
+                const row = document.createElement("div");
+                row.className = "migrator-result-row";
+                const actionClass = String(v.action || "").toLowerCase().replace(/_/g, "-");
+                const renamed = v.viewName !== v.targetViewName ? `${v.viewName} → ${v.targetViewName}` : v.viewName;
+                row.innerHTML = `
+                    <span class="migrator-action-badge is-${escapeHtml(actionClass)}">${escapeHtml(v.action)}</span>
+                    <span class="ds-badge view">VIEW</span>
+                    <span class="migrator-table-name">${escapeHtml(renamed)}</span>
+                    <span class="migrator-table-meta">${escapeHtml(v.note || "")}</span>
+                `;
+                els.migratorPlanTables.appendChild(row);
+            }
         }
+    }
+
+    if (migratorState.scope === "TABLE" && (plan.tables || []).length === 1 && migratorState.columnOverrides.size === 0) {
+        renderColumnOverridesEditor(plan.tables[0].columns || []);
     }
 
     if (els.migratorDdlPreview) {
@@ -445,20 +697,32 @@ function renderResult(result) {
         const refTotal = result.updatedReferences?.total || 0;
         const meta = result.metadataCopied || {};
         const metaTotal = (meta.customTypes || 0) + (meta.autoGeneratedColumns || 0) + (meta.lookups || 0);
-        const parts = [
-            `${result.status}`,
-            `${result.tablesMigrated} table(s) processed`,
-            `${result.tablesSkipped} skipped`,
-            `${Number(result.totalRowsCopied || 0).toLocaleString()} row(s) copied`,
-            `${result.foreignKeysCreated || 0} FK(s)`,
-            `${result.indexesCreated || 0} index(es)`,
-            `${metaTotal} metadata item(s)`,
-            `${result.durationMs || 0} ms`
-        ];
+        const lbCount = Array.isArray(result.liquibaseChangeSetIds) ? result.liquibaseChangeSetIds.length : 0;
+        const parts = [`${result.status}`];
+        if (result.tablesMigrated > 0 || result.tablesSkipped > 0) {
+            parts.push(`${result.tablesMigrated} table(s) processed`);
+            parts.push(`${result.tablesSkipped} skipped`);
+            parts.push(`${Number(result.totalRowsCopied || 0).toLocaleString()} row(s) copied`);
+            parts.push(`${result.foreignKeysCreated || 0} FK(s)`);
+            parts.push(`${result.indexesCreated || 0} index(es)`);
+            parts.push(`${metaTotal} metadata item(s)`);
+        }
+        if (result.viewsMigrated > 0) {
+            parts.push(`${result.viewsMigrated} view(s) migrated`);
+        }
+        if (lbCount > 0) {
+            parts.push(`${lbCount} Liquibase changeSet(s)`);
+        }
+        parts.push(`${result.durationMs || 0} ms`);
         if (result.mode === "MIGRATE") {
             parts.push(`${refTotal} reference(s) updated`);
-            if (result.sourceTablesDropped > 0) parts.push(`${result.sourceTablesDropped} source table(s) dropped`);
-            if (result.sourceDisconnected) parts.push(`source disconnected`);
+            if (result.sourceTablesDropped > 0) {
+                const noun = (result.targetKind === "SQL_VIEW" || result.targetKind === "DATASHEET_VIEW")
+                    ? "view(s)"
+                    : "table(s)";
+                parts.push(`${result.sourceTablesDropped} source ${noun} dropped`);
+            }
+            if (result.sourceDisconnected) parts.push("source disconnected");
         }
         els.migratorResultSummary.textContent = parts.join(" · ");
     }
@@ -475,11 +739,30 @@ function renderResult(result) {
             `;
             els.migratorResultTables.appendChild(row);
         }
+        for (const v of result.viewResults || []) {
+            const row = document.createElement("div");
+            row.className = "migrator-result-row";
+            const nameText = v.sourceView !== v.targetView ? `${v.sourceView} → ${v.targetView}` : v.sourceView;
+            row.innerHTML = `
+                <span class="migrator-action-badge is-${escapeHtml(String(v.action || "").toLowerCase().replace(/_/g, "-"))}">${escapeHtml(v.action)}</span>
+                <span class="ds-badge view">VIEW</span>
+                <span class="migrator-table-name">${escapeHtml(nameText)}</span>
+                <span class="migrator-table-meta">${escapeHtml(v.note || "")}</span>
+            `;
+            els.migratorResultTables.appendChild(row);
+        }
     }
     if (els.migratorOpenTargetBtn) {
         const firstProcessed = (result.tableResults || []).find(t => t.action !== "SKIP");
-        els.migratorOpenTargetBtn.classList.toggle("hidden", !result.targetDatasourceId);
-        if (result.scope === "TABLE" && firstProcessed) {
+        const firstView = (result.viewResults || []).find(v => v.action !== "SKIP");
+        els.migratorOpenTargetBtn.classList.toggle("hidden", !result.targetDatasourceId && !result.createdDatasourceId);
+        if (result.targetKind === "DATASHEET_VIEW" && result.createdDatasourceId) {
+            els.migratorOpenTargetBtn.textContent = `Open View ${result.createdDatasourceId}`;
+        } else if (result.targetKind === "SQL_VIEW" && firstView) {
+            els.migratorOpenTargetBtn.textContent = `Open ${result.targetDatasourceId}.${firstView.targetView}`;
+        } else if (result.targetKind === "FILE_DATASOURCE" && result.createdDatasourceId) {
+            els.migratorOpenTargetBtn.textContent = `Open ${result.createdDatasourceId}`;
+        } else if (result.scope === "TABLE" && firstProcessed) {
             els.migratorOpenTargetBtn.textContent = `Open ${result.targetDatasourceId}.${firstProcessed.targetTable}`;
         } else {
             els.migratorOpenTargetBtn.textContent = `View ${result.targetDatasourceId} ERD`;
@@ -493,20 +776,29 @@ export async function runMigratorPlan() {
         migratorState.planTimer = null;
     }
     readStateFromInputs();
+    const kind = migratorState.targetKind || "SQL_TABLE";
     if (!migratorState.sourceDs) {
-        clearPlanPreview("Select a source SQL database.");
+        clearPlanPreview("Select a source datastore.");
         return null;
     }
-    if (!migratorState.targetDs) {
+    if ((kind === "SQL_TABLE" || kind === "SQL_VIEW") && !migratorState.targetDs) {
         clearPlanPreview("Connect or select a target SQL database to preview the migration plan.");
         setStatus("No target database selected.", "");
         return null;
     }
-    if (migratorState.scope === "TABLE" && !migratorState.sourceTable) {
-        clearPlanPreview("Select a source table.");
+    if (kind === "NEW_SQL_DATABASE" && !(els.migratorNewDbId?.value || "").trim()) {
+        clearPlanPreview("Enter a name for the new SQL database.");
         return null;
     }
-    if (migratorState.scope === "DATABASE" && migratorState.selectedTables.size === 0) {
+    if (kind === "FILE_DATASOURCE" && !(els.migratorNewFileId?.value || "").trim()) {
+        clearPlanPreview("Enter an ID for the new file datasource.");
+        return null;
+    }
+    if (migratorState.scope === "TABLE" && !migratorState.sourceTable) {
+        clearPlanPreview("Select a source table or object.");
+        return null;
+    }
+    if (migratorState.scope === "DATABASE" && migratorState.selectedTables.size === 0 && !migratorState.includeSqlViews) {
         clearPlanPreview("Select at least one table to copy or migrate.");
         setStatus("Select at least one table.", "");
         return null;
@@ -549,20 +841,18 @@ function schedulePlan() {
 export async function executeMigration() {
     if (migratorState.executing) return;
     const plan = migratorState.lastPlan || await runMigratorPlan();
-    if (!plan || !plan.canExecute) {
-        return;
-    }
+    if (!plan || !plan.canExecute) return;
     const payload = buildRequestPayload();
 
     const destructiveReasons = [];
     if (payload.ifTableExists === "REPLACE") {
-        destructiveReasons.push("drop and replace existing target table(s)");
+        destructiveReasons.push("drop and replace existing target object(s)");
     } else if (payload.ifTableExists === "TRUNCATE_AND_LOAD") {
         destructiveReasons.push("delete existing rows in target table(s)");
     }
     if (payload.mode === "MIGRATE") {
         if (payload.sourceAction === "DROP_TABLES" || payload.sourceAction === "DROP_TABLES_AND_DISCONNECT") {
-            destructiveReasons.push(`drop migrated table(s) from source '${payload.sourceDatasourceId}'`);
+            destructiveReasons.push(`drop migrated object(s) from source '${payload.sourceDatasourceId}'`);
         }
         if (payload.sourceAction === "DISCONNECT_SOURCE" || payload.sourceAction === "DROP_TABLES_AND_DISCONNECT") {
             destructiveReasons.push(`disconnect source database '${payload.sourceDatasourceId}'`);
@@ -577,7 +867,7 @@ export async function executeMigration() {
 
     migratorState.executing = true;
     setExecuteButtonLabel();
-    setStatus(payload.mode === "MIGRATE" ? "Migrating data and schema…" : "Copying data and schema…", "");
+    setStatus(payload.mode === "MIGRATE" ? "Migrating via Liquibase…" : "Copying data and schema…", "");
 
     const prevActiveView = state.activeView ? { ...state.activeView } : null;
     const res = await apiJson("/api/v1/migrator/execute", {
@@ -598,15 +888,15 @@ export async function executeMigration() {
 
     const result = res.data;
     renderResult(result);
+    const lbLen = Array.isArray(result.liquibaseChangeSetIds) ? result.liquibaseChangeSetIds.length : 0;
     setStatus(
-        `${result.mode === "MIGRATE" ? "Migration" : "Copy"} finished (${result.tablesMigrated} table(s), ${Number(result.totalRowsCopied || 0).toLocaleString()} row(s)).`,
+        `${result.mode === "MIGRATE" ? "Migration" : "Copy"} finished (${result.tablesMigrated} table(s), ${result.viewsMigrated || 0} view(s), ${Number(result.totalRowsCopied || 0).toLocaleString()} row(s)${lbLen ? `, ${lbLen} Liquibase changeSet(s)` : ""}).`,
         "ok"
     );
 
     await loadCellInfo({ autoOpenDefault: false });
 
-    // Cleanly update or clear active grid view if source was dropped or disconnected
-    if (prevActiveView && prevActiveView.kind === "sql" && prevActiveView.id.toLowerCase() === result.sourceDatasourceId.toLowerCase()) {
+    if (prevActiveView && prevActiveView.kind === "sql" && prevActiveView.id.toLowerCase() === String(result.sourceDatasourceId || "").toLowerCase()) {
         if (result.sourceDisconnected) {
             clearWorkspaceGrid({ clearLastDisplayed: true, closePanels: false });
         } else if (result.sourceTablesDropped > 0) {
@@ -619,29 +909,53 @@ export async function executeMigration() {
                 clearWorkspaceGrid({ clearLastDisplayed: true, closePanels: false });
             }
         }
-    } else if (prevActiveView && prevActiveView.kind === "sql" && prevActiveView.id.toLowerCase() === result.targetDatasourceId.toLowerCase()) {
+    } else if (prevActiveView && prevActiveView.kind === "sql" && prevActiveView.id.toLowerCase() === String(result.targetDatasourceId || "").toLowerCase()) {
         await reloadActiveViewRows();
     }
 
     showBanner(
         result.warnings?.length ? "warn" : "ok",
-        `${result.mode === "MIGRATE" ? "Migrated" : "Copied"} ${result.tablesMigrated} table(s) (${Number(result.totalRowsCopied || 0).toLocaleString()} rows) from '${result.sourceDatasourceId}' to '${result.targetDatasourceId}'.`
+        `${result.mode === "MIGRATE" ? "Migrated" : "Copied"} to '${result.createdDatasourceId || result.targetDatasourceId}' (${result.tablesMigrated} table(s), ${result.viewsMigrated || 0} view(s), ${Number(result.totalRowsCopied || 0).toLocaleString()} rows).`
     );
     setExecuteButtonLabel();
 }
 
-export async function openDatabaseMigratorModal(sourceDsId) {
-    const dbs = getSqlDatasources();
-    migratorState.scope = "DATABASE";
-    migratorState.mode = "COPY";
-    migratorState.sourceDs = sourceDsId || dbs[0]?.id || "";
-    migratorState.targetDs = pickDefaultTarget(migratorState.sourceDs);
-    migratorState.sourceTable = "";
-    migratorState.targetTable = "";
-    migratorState.ifTableExists = "FAIL";
+export async function openMigratorModal(options = {}) {
+    const allSources = getAllSourceDatasources();
+    const sqlDbs = getSqlDatasources();
+    migratorState.scope = options.scope || (options.sourceTable ? "TABLE" : "DATABASE");
+    migratorState.mode = options.mode || "COPY";
+    migratorState.targetKind = options.targetKind || "SQL_TABLE";
+    migratorState.sourceDs = options.sourceDatasourceId || sqlDbs[0]?.id || allSources[0]?.id || "";
+    migratorState.sourceTable = options.sourceTable || "";
+    migratorState.sourceParams = options.sourceParams ? { ...options.sourceParams } : {};
+    migratorState.columnOverrides.clear();
+
+    if (options.targetDatasourceId !== undefined) {
+        migratorState.targetDs = options.targetDatasourceId || "";
+    } else if (migratorState.targetKind === "SQL_TABLE") {
+        migratorState.targetDs = migratorState.scope === "TABLE"
+            ? (pickDefaultTarget(migratorState.sourceDs) || (isSqlDatasource(migratorState.sourceDs) ? migratorState.sourceDs : ""))
+            : pickDefaultTarget(migratorState.sourceDs);
+    } else {
+        migratorState.targetDs = "";
+    }
+
+    if (options.targetTable !== undefined) {
+        migratorState.targetTable = options.targetTable || "";
+    } else if (migratorState.scope === "TABLE") {
+        migratorState.targetTable = (migratorState.targetDs && migratorState.targetDs === migratorState.sourceDs && migratorState.sourceTable)
+            ? `${migratorState.sourceTable}_copy`
+            : (migratorState.sourceTable || "");
+    } else {
+        migratorState.targetTable = "";
+    }
+
+    migratorState.ifTableExists = options.ifTableExists || "FAIL";
     migratorState.copyData = true;
     migratorState.includeForeignKeys = true;
     migratorState.includeIndexes = true;
+    migratorState.includeSqlViews = Boolean(options.includeSqlViews);
     migratorState.copyMetadata = true;
     migratorState.updateReferences = true;
     migratorState.sourceAction = "KEEP";
@@ -649,9 +963,17 @@ export async function openDatabaseMigratorModal(sourceDsId) {
     migratorState.lastPlan = null;
     migratorState.lastResult = null;
     if (els.migratorResultSection) els.migratorResultSection.classList.add("hidden");
+    if (els.migratorNewViewId) els.migratorNewViewId.value = migratorState.targetTable || migratorState.sourceTable || "";
+    if (els.migratorNewDbId) els.migratorNewDbId.value = "";
+    if (els.migratorNewDbUrl) els.migratorNewDbUrl.value = "";
+    if (els.migratorNewFileId) els.migratorNewFileId.value = "";
+    if (els.migratorNewFilePath) els.migratorNewFilePath.value = "";
+    if (els.migratorColOverridesBody) els.migratorColOverridesBody.innerHTML = "";
 
-    const sourceTables = getTablesForDatasource(migratorState.sourceDs);
-    migratorState.selectedTables = new Set(sourceTables);
+    const sourceTables = await ensureTablesForDatasource(migratorState.sourceDs);
+    migratorState.selectedTables = migratorState.scope === "TABLE" && migratorState.sourceTable
+        ? new Set([migratorState.sourceTable])
+        : new Set(sourceTables);
 
     populateDatasourceSelects();
     populateSourceTableSelect();
@@ -661,49 +983,33 @@ export async function openDatabaseMigratorModal(sourceDsId) {
     clearPlanPreview();
     openWorkspacePanel(els.migratorPanel);
 
-    if (migratorState.targetDs) {
+    const canAutoPlan = (migratorState.targetKind === "SQL_TABLE" || migratorState.targetKind === "SQL_VIEW")
+        ? Boolean(migratorState.targetDs && (migratorState.scope !== "TABLE" || migratorState.sourceTable))
+        : (migratorState.targetKind === "DATASHEET_VIEW" && Boolean(migratorState.sourceTable));
+    if (canAutoPlan) {
         await runMigratorPlan();
     } else if (isDatasourceReadOnly(migratorState.sourceDs)) {
-        setStatus("Connect a writable target SQL database to copy into.", "");
+        setStatus("Connect a writable target SQL database or select another target kind.", "");
     }
 }
 
+export async function openDatabaseMigratorModal(sourceDsId) {
+    return openMigratorModal({
+        scope: "DATABASE",
+        mode: "COPY",
+        targetKind: "SQL_TABLE",
+        sourceDatasourceId: sourceDsId
+    });
+}
+
 export async function openTableMigratorModal(sourceDsId, sourceTableName) {
-    const dbs = getSqlDatasources();
-    migratorState.scope = "TABLE";
-    migratorState.mode = "COPY";
-    migratorState.sourceDs = sourceDsId || dbs[0]?.id || "";
-    migratorState.targetDs = pickDefaultTarget(migratorState.sourceDs) || migratorState.sourceDs;
-    migratorState.sourceTable = sourceTableName || "";
-    migratorState.targetTable = (migratorState.targetDs && migratorState.targetDs === migratorState.sourceDs && sourceTableName)
-        ? `${sourceTableName}_copy`
-        : (sourceTableName || "");
-    migratorState.ifTableExists = "FAIL";
-    migratorState.copyData = true;
-    migratorState.includeForeignKeys = true;
-    migratorState.includeIndexes = true;
-    migratorState.copyMetadata = true;
-    migratorState.updateReferences = true;
-    migratorState.sourceAction = "KEEP";
-    migratorState.batchSize = 500;
-    migratorState.lastPlan = null;
-    migratorState.lastResult = null;
-    if (els.migratorResultSection) els.migratorResultSection.classList.add("hidden");
-
-    const sourceTables = getTablesForDatasource(migratorState.sourceDs);
-    migratorState.selectedTables = new Set(sourceTableName ? [sourceTableName] : sourceTables);
-
-    populateDatasourceSelects();
-    populateSourceTableSelect();
-    renderDbTablesPicker();
-    syncOptionInputsFromState();
-    renderScopeAndModeUi();
-    clearPlanPreview();
-    openWorkspacePanel(els.migratorPanel);
-
-    if (migratorState.targetDs && migratorState.sourceTable) {
-        await runMigratorPlan();
-    }
+    return openMigratorModal({
+        scope: "TABLE",
+        mode: "COPY",
+        targetKind: "SQL_TABLE",
+        sourceDatasourceId: sourceDsId,
+        sourceTable: sourceTableName
+    });
 }
 
 export function syncMigratorUiFromCellInfo() {
@@ -724,10 +1030,8 @@ export function wireMigratorEvents() {
         els.migratorScopeDbBtn.addEventListener("click", () => {
             if (migratorState.scope === "DATABASE") return;
             migratorState.scope = "DATABASE";
-            const tables = getTablesForDatasource(migratorState.sourceDs);
-            if (migratorState.selectedTables.size === 0) {
-                migratorState.selectedTables = new Set(tables);
-            }
+            const tables = getCachedTablesForDatasource(migratorState.sourceDs);
+            if (migratorState.selectedTables.size === 0) migratorState.selectedTables = new Set(tables);
             renderDbTablesPicker();
             renderScopeAndModeUi();
             schedulePlan();
@@ -758,10 +1062,26 @@ export function wireMigratorEvents() {
             schedulePlan();
         });
     }
+    if (els.migratorTargetKind) {
+        els.migratorTargetKind.addEventListener("change", () => {
+            migratorState.targetKind = els.migratorTargetKind.value || "SQL_TABLE";
+            migratorState.columnOverrides.clear();
+            if (migratorState.targetKind === "SQL_VIEW" || migratorState.targetKind === "DATASHEET_VIEW") {
+                migratorState.scope = "TABLE";
+            }
+            if (migratorState.targetKind === "DATASHEET_VIEW" && els.migratorNewViewId && !els.migratorNewViewId.value) {
+                els.migratorNewViewId.value = migratorState.targetTable || migratorState.sourceTable || "";
+            }
+            renderScopeAndModeUi();
+            schedulePlan();
+        });
+    }
     if (els.migratorSourceDs) {
-        els.migratorSourceDs.addEventListener("change", () => {
+        els.migratorSourceDs.addEventListener("change", async () => {
             migratorState.sourceDs = els.migratorSourceDs.value || "";
-            const tables = getTablesForDatasource(migratorState.sourceDs);
+            migratorState.columnOverrides.clear();
+            migratorState.sourceParams = {};
+            const tables = await ensureTablesForDatasource(migratorState.sourceDs);
             migratorState.selectedTables = new Set(tables);
             migratorState.sourceTable = tables[0] || "";
             migratorState.targetTable = migratorState.sourceTable;
@@ -787,14 +1107,14 @@ export function wireMigratorEvents() {
         });
     }
     if (els.migratorConnectTargetBtn) {
-        els.migratorConnectTargetBtn.addEventListener("click", () => {
-            appActions.openConnectSqlModal?.();
-        });
+        els.migratorConnectTargetBtn.addEventListener("click", () => appActions.openConnectSqlModal?.());
     }
     if (els.migratorSourceTable) {
         els.migratorSourceTable.addEventListener("change", () => {
             const prevSrc = migratorState.sourceTable;
             migratorState.sourceTable = els.migratorSourceTable.value || "";
+            migratorState.columnOverrides.clear();
+            migratorState.sourceParams = {};
             if (!migratorState.targetTable || migratorState.targetTable === prevSrc || migratorState.targetTable === `${prevSrc}_copy`) {
                 migratorState.targetTable = migratorState.targetDs === migratorState.sourceDs
                     ? `${migratorState.sourceTable}_copy`
@@ -806,11 +1126,14 @@ export function wireMigratorEvents() {
         });
     }
     if (els.migratorTargetTable) {
-        els.migratorTargetTable.addEventListener("input", () => schedulePlan());
+        els.migratorTargetTable.addEventListener("input", () => {
+            migratorState.targetTable = (els.migratorTargetTable.value || "").trim();
+            schedulePlan();
+        });
     }
     if (els.migratorSelectAllBtn) {
         els.migratorSelectAllBtn.addEventListener("click", () => {
-            migratorState.selectedTables = new Set(getTablesForDatasource(migratorState.sourceDs));
+            migratorState.selectedTables = new Set(getCachedTablesForDatasource(migratorState.sourceDs));
             renderDbTablesPicker();
             schedulePlan();
         });
@@ -829,13 +1152,24 @@ export function wireMigratorEvents() {
         els.migratorCopyData,
         els.migratorIncludeFks,
         els.migratorIncludeIndexes,
+        els.migratorIncludeSqlViews,
         els.migratorCopyMetadata,
         els.migratorUpdateRefs,
-        els.migratorSourceAction
+        els.migratorSourceAction,
+        els.migratorNewFileFormat,
+        els.migratorNewViewMaterialized,
+        els.migratorNewViewEditable
     ]) {
-        if (inputEl) {
-            inputEl.addEventListener("change", () => schedulePlan());
-        }
+        if (inputEl) inputEl.addEventListener("change", () => schedulePlan());
+    }
+    for (const inputEl of [
+        els.migratorNewDbId,
+        els.migratorNewDbUrl,
+        els.migratorNewFileId,
+        els.migratorNewFilePath,
+        els.migratorNewViewId
+    ]) {
+        if (inputEl) inputEl.addEventListener("input", () => schedulePlan());
     }
 
     if (els.migratorCopyDdlBtn) {
@@ -860,12 +1194,31 @@ export function wireMigratorEvents() {
     if (els.migratorOpenTargetBtn) {
         els.migratorOpenTargetBtn.addEventListener("click", async () => {
             const res = migratorState.lastResult;
-            if (!res || !res.targetDatasourceId) return;
-            const firstProcessed = (res.tableResults || []).find(t => t.action !== "SKIP");
+            if (!res) return;
             closeWorkspacePanel(els.migratorPanel);
+            if (res.targetKind === "DATASHEET_VIEW" && res.createdDatasourceId) {
+                const viewMeta = (state.cellInfo?.derivedDatasources || []).find(d => d.id === res.createdDatasourceId);
+                if (viewMeta) await openDerivedTable(viewMeta);
+                return;
+            }
+            if (res.targetKind === "FILE_DATASOURCE" && res.createdDatasourceId) {
+                const shortId = res.createdDatasourceId.replace(/^file:/i, "");
+                const fileMeta = (state.cellInfo?.fileDatasources || []).find(f => f.id === shortId);
+                const firstTbl = (res.tableResults || [])[0]?.targetTable || fileMeta?.tables?.[0];
+                if (fileMeta && firstTbl) await openFileTable(fileMeta, firstTbl);
+                return;
+            }
+            if (res.targetKind === "SQL_VIEW") {
+                const firstView = (res.viewResults || []).find(v => v.action !== "SKIP");
+                if (firstView && res.targetDatasourceId) {
+                    await openSqlTable(res.targetDatasourceId, firstView.targetView);
+                }
+                return;
+            }
+            const firstProcessed = (res.tableResults || []).find(t => t.action !== "SKIP");
             if (res.scope === "TABLE" && firstProcessed) {
                 await openSqlTable(res.targetDatasourceId, firstProcessed.targetTable);
-            } else {
+            } else if (res.targetDatasourceId) {
                 await appActions.openErdView?.(res.targetDatasourceId);
             }
         });

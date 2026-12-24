@@ -1,32 +1,46 @@
 package org.reldb.datasheet.migrator;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import org.reldb.datasheet.catalog.ForeignKeySpec;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
- * Request payload for planning or executing a cross-DBMS database or table copy/migration.
+ * Request payload for planning or executing a datastore/table/view copy or migration.
+ * Supports SQL-to-SQL migrations (via Liquibase), non-SQL-to-SQL materialization,
+ * brand-new SQL databases, file datastore exports, Datasheet Views, and SQL Views.
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record MigrationRequest(
-        String scope,
-        String mode,
-        String sourceDatasourceId,
-        String targetDatasourceId,
-        String sourceTable,
-        String targetTable,
-        List<String> tables,
-        String ifTableExists,
-        Boolean copyData,
-        Boolean includeForeignKeys,
-        Boolean includeIndexes,
-        Boolean copyMetadata,
-        Boolean updateReferences,
-        String sourceAction,
-        Integer batchSize) {
+        @JsonProperty("scope") String scope,
+        @JsonProperty("mode") String mode,
+        @JsonProperty("sourceDatasourceId") String sourceDatasourceId,
+        @JsonProperty("targetDatasourceId") String targetDatasourceId,
+        @JsonProperty("sourceTable") String sourceTable,
+        @JsonProperty("targetTable") String targetTable,
+        @JsonProperty("tables") List<String> tables,
+        @JsonProperty("ifTableExists") String ifTableExists,
+        @JsonProperty("copyData") Boolean copyData,
+        @JsonProperty("includeForeignKeys") Boolean includeForeignKeys,
+        @JsonProperty("includeIndexes") Boolean includeIndexes,
+        @JsonProperty("copyMetadata") Boolean copyMetadata,
+        @JsonProperty("updateReferences") Boolean updateReferences,
+        @JsonProperty("sourceAction") String sourceAction,
+        @JsonProperty("batchSize") Integer batchSize,
+        @JsonProperty("targetKind") String targetKind,
+        @JsonProperty("includeSqlViews") Boolean includeSqlViews,
+        @JsonProperty("sourceParams") Map<String, String> sourceParams,
+        @JsonProperty("columnOverrides") List<ColumnOverride> columnOverrides,
+        @JsonProperty("additionalForeignKeys") List<ForeignKeySpec> additionalForeignKeys,
+        @JsonProperty("newSqlDatabase") NewSqlDatabaseSpec newSqlDatabase,
+        @JsonProperty("newFileTarget") NewFileTargetSpec newFileTarget,
+        @JsonProperty("newDatasheetView") NewDatasheetViewSpec newDatasheetView) {
 
     public static final String SCOPE_TABLE = "TABLE";
     public static final String SCOPE_DATABASE = "DATABASE";
@@ -44,6 +58,63 @@ public record MigrationRequest(
     public static final String SOURCE_DROP_TABLES = "DROP_TABLES";
     public static final String SOURCE_DISCONNECT = "DISCONNECT_SOURCE";
     public static final String SOURCE_DROP_AND_DISCONNECT = "DROP_TABLES_AND_DISCONNECT";
+
+    public static final String TARGET_SQL_TABLE = "SQL_TABLE";
+    public static final String TARGET_NEW_SQL_DATABASE = "NEW_SQL_DATABASE";
+    public static final String TARGET_SQL_VIEW = "SQL_VIEW";
+    public static final String TARGET_DATASHEET_VIEW = "DATASHEET_VIEW";
+    public static final String TARGET_FILE_DATASOURCE = "FILE_DATASOURCE";
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record ColumnOverride(
+            String sourceColumn,
+            String targetName,
+            String datasheetType,
+            Boolean nullable,
+            Boolean primaryKey,
+            Integer maxLength,
+            String defaultValue) {
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record NewSqlDatabaseSpec(
+            String id,
+            String jdbcUrl,
+            String username,
+            String password,
+            String driverClassName) {
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record NewFileTargetSpec(
+            String id,
+            String filePath,
+            String format,
+            Boolean hasHeader,
+            String delimiter,
+            String charset,
+            String primaryKeyColumn,
+            String tableName,
+            String description) {
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record NewDatasheetViewSpec(
+            String id,
+            Boolean materialized,
+            Boolean editable,
+            String primaryKeyColumn,
+            String description,
+            String group) {
+    }
+
+    @JsonCreator
+    public MigrationRequest {
+    }
 
     public String normalizedScope() {
         if (scope == null || scope.isBlank()) {
@@ -92,6 +163,18 @@ public record MigrationRequest(
         };
     }
 
+    public String normalizedTargetKind() {
+        if (targetKind == null || targetKind.isBlank()) {
+            return TARGET_SQL_TABLE;
+        }
+        String norm = targetKind.trim().toUpperCase(Locale.ROOT);
+        return switch (norm) {
+            case TARGET_SQL_TABLE, TARGET_NEW_SQL_DATABASE, TARGET_SQL_VIEW,
+                    TARGET_DATASHEET_VIEW, TARGET_FILE_DATASOURCE -> norm;
+            default -> throw new IllegalArgumentException("Invalid targetKind: " + targetKind);
+        };
+    }
+
     public boolean effectiveCopyData() {
         return copyData == null || copyData;
     }
@@ -108,6 +191,10 @@ public record MigrationRequest(
         return copyMetadata == null || copyMetadata;
     }
 
+    public boolean effectiveIncludeSqlViews() {
+        return Boolean.TRUE.equals(includeSqlViews);
+    }
+
     public boolean effectiveUpdateReferences() {
         if (!MODE_MIGRATE.equals(normalizedMode())) {
             return false;
@@ -120,6 +207,18 @@ public record MigrationRequest(
             return 500;
         }
         return Math.clamp(batchSize, 1, 5000);
+    }
+
+    public Map<String, String> effectiveSourceParams() {
+        return sourceParams == null ? Map.of() : sourceParams;
+    }
+
+    public List<ColumnOverride> effectiveColumnOverrides() {
+        return columnOverrides == null ? List.of() : columnOverrides;
+    }
+
+    public List<ForeignKeySpec> effectiveAdditionalForeignKeys() {
+        return additionalForeignKeys == null ? List.of() : additionalForeignKeys;
     }
 
     public boolean dropsSourceTables() {
@@ -148,6 +247,14 @@ public record MigrationRequest(
                 copyMetadata,
                 updateReferences,
                 sourceAction,
-                batchSize);
+                batchSize,
+                targetKind,
+                includeSqlViews,
+                sourceParams,
+                columnOverrides,
+                additionalForeignKeys,
+                newSqlDatabase,
+                newFileTarget,
+                newDatasheetView);
     }
 }

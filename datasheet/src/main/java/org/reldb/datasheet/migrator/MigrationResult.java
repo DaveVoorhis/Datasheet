@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Execution report returned after running a cross-DBMS table or database copy/migration.
+ * Execution report returned after running a datastore/table/view copy or migration.
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record MigrationResult(
@@ -31,7 +31,14 @@ public record MigrationResult(
         Map<String, Integer> updatedReferences,
         List<TableMigrationResult> tableResults,
         List<String> warnings,
-        String ddlScript) {
+        String ddlScript,
+        String sourceKind,
+        String targetKind,
+        List<String> liquibaseChangeSetIds,
+        int viewsMigrated,
+        List<ViewMigrationResult> viewResults,
+        String createdDatasourceId,
+        String createdObjectType) {
 
     public record TableMigrationResult(
             String sourceTable,
@@ -44,6 +51,13 @@ public record MigrationResult(
             int foreignKeysCreated,
             int indexesCreated,
             boolean sourceDropped,
+            String note) {
+    }
+
+    public record ViewMigrationResult(
+            String sourceView,
+            String targetView,
+            String action,
             String note) {
     }
 }

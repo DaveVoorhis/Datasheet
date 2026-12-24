@@ -88,6 +88,7 @@
  *   | {kind: "report", id: string, table: string, meta?: any}
  *   | {kind: "report-ds", id: string, table: string, meta?: any}
  *   | {kind: "erd", id: string, table: string, meta?: any}
+ *   | {kind: "sql-proc", id: string, table: string, meta?: any}
  * } ActiveView
  */
 
@@ -167,6 +168,8 @@
  * @property {any} textCellContext
  * @property {string|null} deriveEditingId
  * @property {"SQL"|"GRAPH"|"QBE"} deriveMode
+ * @property {{kind: "DATASHEET_VIEW"|"SQL_VIEW", datasourceId: string|null, editingViewName: string|null}} deriveTarget
+ * @property {{datasourceId: string, name: string|null, isNew: boolean}|null} sqlProcEditing
  * @property {Record<string, string>} viewParamValues
  * @property {any} viewParamsPromptContext
  * @property {string} dsWsTab
@@ -255,6 +258,12 @@
  * @property {(...args: any[]) => any} openCreateTableModal
  * @property {(...args: any[]) => any} openDatabaseMigratorModal
  * @property {(...args: any[]) => any} openTableMigratorModal
+ * @property {(...args: any[]) => any} openMigratorModal
+ * @property {(...args: any[]) => any} openCreateSqlViewModal
+ * @property {(...args: any[]) => any} openEditSqlViewModal
+ * @property {(...args: any[]) => any} openSqlProcedureView
+ * @property {(...args: any[]) => any} openCreateProcedureModal
+ * @property {(...args: any[]) => any} openEditProcedureModal
  * @property {(...args: any[]) => any} openEditSqlModal
  * @property {(...args: any[]) => any} openEndpointFormGenerator
  * @property {(...args: any[]) => any} openErdView

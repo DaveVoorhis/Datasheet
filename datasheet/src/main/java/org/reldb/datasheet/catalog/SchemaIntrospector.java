@@ -33,7 +33,11 @@ public class SchemaIntrospector {
     private final HookRegistry hookRegistry;
 
     public List<String> discoverAllTables(String datasourceId) throws SQLException {
-        List<String> tables = new ArrayList<>();
+        return new ArrayList<>(discoverAllTablesWithTypes(datasourceId).keySet());
+    }
+
+    public Map<String, String> discoverAllTablesWithTypes(String datasourceId) throws SQLException {
+        Map<String, String> tables = new LinkedHashMap<>();
         try (Connection conn = catalog.getConnection(datasourceId)) {
             DatabaseMetaData meta = conn.getMetaData();
             String catalogName = conn.getCatalog();
@@ -41,8 +45,9 @@ public class SchemaIntrospector {
                 while (rs.next()) {
                     String name = rs.getString("TABLE_NAME");
                     String schema = rs.getString("TABLE_SCHEM");
+                    String type = rs.getString("TABLE_TYPE");
                     if (DatasourceCatalog.isUserSchema(schema) && DatasourceCatalog.isUserTable(name)) {
-                        tables.add(name);
+                        tables.put(name, normalizeTableType(type));
                     }
                 }
             }
@@ -51,14 +56,38 @@ public class SchemaIntrospector {
                     while (rs.next()) {
                         String name = rs.getString("TABLE_NAME");
                         String schema = rs.getString("TABLE_SCHEM");
+                        String type = rs.getString("TABLE_TYPE");
                         if (DatasourceCatalog.isUserSchema(schema) && DatasourceCatalog.isUserTable(name)) {
-                            tables.add(name);
+                            tables.put(name, normalizeTableType(type));
                         }
                     }
                 }
             }
         }
         return tables;
+    }
+
+    public boolean canModifyDatabaseObjects(String datasourceId) {
+        DatasourceConfig cfg = catalog.getConfig(datasourceId);
+        if (cfg.readOnly()) {
+            return false;
+        }
+        try (Connection conn = catalog.getConnection(datasourceId)) {
+            return !conn.isReadOnly();
+        } catch (SQLException ignored) {
+            return false;
+        }
+    }
+
+    private static String normalizeTableType(String rawType) {
+        if (rawType == null || rawType.isBlank()) {
+            return "TABLE";
+        }
+        String upper = rawType.trim().toUpperCase(Locale.ROOT);
+        if (upper.contains("VIEW")) {
+            return "VIEW";
+        }
+        return "TABLE";
     }
 
     public List<String> listTables(String datasourceId) throws SQLException {

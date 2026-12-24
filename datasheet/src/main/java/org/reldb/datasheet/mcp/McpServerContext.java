@@ -9,6 +9,7 @@ import org.reldb.datasheet.backup.DatasheetBackupService;
 import org.reldb.datasheet.catalog.DatasourceCatalog;
 import org.reldb.datasheet.catalog.JdbcDataService;
 import org.reldb.datasheet.catalog.SchemaIntrospector;
+import org.reldb.datasheet.catalog.SqlObjectService;
 import org.reldb.datasheet.code.CodeWorkspaceManager;
 import org.reldb.datasheet.config.CellConfig;
 import org.reldb.datasheet.derived.DerivedDataService;
@@ -162,6 +163,7 @@ public class McpServerContext {
     public ExternalDsCatalog getExternalDsCatalog() { return getRuntime().getExternalDsCatalog(); }
     public DerivedDatasourceCatalog getDerivedCatalog() { return getRuntime().getDerivedCatalog(); }
     public SchemaIntrospector getIntrospector() { return getRuntime().getIntrospector(); }
+    public SqlObjectService getSqlObjectService() { return getRuntime().getSqlObjectService(); }
     public JdbcDataService getDataService() { return getRuntime().getDataService(); }
     public RestDataService getRestDataService() { return getRuntime().getRestDataService(); }
     public ExternalDsDataService getExternalDsDataService() { return getRuntime().getExternalDsDataService(); }

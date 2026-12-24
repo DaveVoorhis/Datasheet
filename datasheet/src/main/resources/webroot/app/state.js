@@ -94,6 +94,8 @@ export const state = {
     textCellContext: null,
     deriveEditingId: null,
     deriveMode: "SQL",
+    deriveTarget: { kind: "DATASHEET_VIEW", datasourceId: null, editingViewName: null },
+    sqlProcEditing: null,
     updateEditingId: null,
     updateParamValues: {},
     lastUpdateResults: {},

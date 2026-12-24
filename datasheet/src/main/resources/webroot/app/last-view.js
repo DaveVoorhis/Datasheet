@@ -6,7 +6,7 @@ const MAX_STORED_SCOPES = 50;
 const MAX_VIEW_PARAMS = 64;
 
 export const ALLOWED_LAST_VIEW_KINDS = new Set([
-    "sql", "derived", "update", "rest", "rest-ops", "ds", "prog", "file", "git",
+    "sql", "sql-proc", "derived", "update", "rest", "rest-ops", "ds", "prog", "file", "git",
     "exposed", "endpoints", "system", "form", "form-ds", "app", "app-ds",
     "report", "report-ds", "hook", "erd"
 ]);

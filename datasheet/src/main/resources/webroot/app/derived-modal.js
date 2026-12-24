@@ -22,6 +22,7 @@ import {
     reloadActiveViewRows
 } from "./views-loader.js";
 import { clearWorkspaceGrid, loadCellInfo, populateGroupDatalist } from "./sidebar.js";
+import { openSqlTable } from "./views-loader.js";
 import { runWithRenameLiveGuard } from "./iam-stream-logic.js";
 import { actions as appActions } from "./actions.js";
 import { upgradeTextareaToCodeEditor } from "./cm-toolbar.js";
@@ -77,6 +78,15 @@ function setDeriveSqlValue(val) {
 }
 
 export function listAllDatasourcesForDerivation(excludeDerivedId = null) {
+    if (state.deriveTarget?.kind === "SQL_VIEW" && state.deriveTarget.datasourceId) {
+        const targetId = state.deriveTarget.datasourceId;
+        const matched = (state.cellInfo?.datasources || []).find(d => d.id === targetId);
+        return [{
+            id: targetId,
+            label: `${targetId} (SQL${matched?.databaseProduct ? ` · ${matched.databaseProduct}` : ""})`,
+            queryable: true
+        }];
+    }
     return collectAllDatasources(state.cellInfo, {
         includeGit: true,
         includeSystemChildren: true,
@@ -684,12 +694,111 @@ export async function switchDeriveMode(targetMode) {
     await enterDeriveModeWithTranslation(targetMode, tr, []);
 }
 
+function applyDeriveTargetModeUi() {
+    const isSqlView = state.deriveTarget?.kind === "SQL_VIEW";
+    if (els.deriveSqlViewBanner) {
+        if (isSqlView) {
+            const dsId = state.deriveTarget.datasourceId || "";
+            const isEdit = Boolean(state.deriveTarget.editingViewName);
+            els.deriveSqlViewBanner.textContent = isEdit
+                ? `Editing native SQL Database View '${state.deriveTarget.editingViewName}' on '${dsId}' · Changes execute via Liquibase.`
+                : `Creating native SQL Database View on '${dsId}' · Managed via Liquibase.`;
+            els.deriveSqlViewBanner.classList.remove("hidden");
+        } else {
+            els.deriveSqlViewBanner.classList.add("hidden");
+            els.deriveSqlViewBanner.textContent = "";
+        }
+    }
+    if (els.deriveKind) {
+        els.deriveKind.closest("label")?.classList.toggle("hidden", isSqlView);
+    }
+    if (els.deriveParamsWrap) els.deriveParamsWrap.classList.toggle("hidden", isSqlView);
+    if (els.deriveDatasheetOptions) els.deriveDatasheetOptions.classList.toggle("hidden", isSqlView);
+    if (els.deriveDeleteBtn) {
+        els.deriveDeleteBtn.textContent = isSqlView ? "Drop SQL View" : "Delete View";
+    }
+    if (isSqlView && els.deriveRenameWrap) {
+        els.deriveRenameWrap.classList.add("hidden");
+    }
+}
+
+export async function openCreateSqlViewModal(datasourceId) {
+    ensureDerivedEditors();
+    if (!els.deriveModal || !datasourceId) return;
+    deriveSchemaCache.clear();
+    clearPendingModeSwitch();
+    state.deriveEditingId = null;
+    state.deriveTarget = { kind: "SQL_VIEW", datasourceId, editingViewName: null };
+    if (els.deriveModalTitle) els.deriveModalTitle.textContent = `Create SQL View · ${datasourceId}`;
+    els.deriveId.value = "";
+    els.deriveId.disabled = false;
+    els.deriveKind.value = "SQL_QUERY";
+    populateDeriveSingleSourceSelect(datasourceId);
+    els.deriveSourceDs.value = datasourceId;
+    const dsMeta = (state.cellInfo?.datasources || []).find(d => d.id === datasourceId);
+    const firstTable = (dsMeta?.tables || []).find(t => String(dsMeta?.tableTypes?.[t] || "TABLE").toUpperCase() !== "VIEW") || dsMeta?.tables?.[0] || "table_name";
+    setDeriveSqlValue(`SELECT * FROM "${firstTable}"`);
+    els.deriveSubmit.textContent = "Create SQL View";
+    if (els.deriveDeleteBtn) els.deriveDeleteBtn.classList.add("hidden");
+    els.derivePreviewBox.classList.add("hidden");
+    els.derivePreviewBox.innerHTML = "";
+    clearDerivedGraphNodePreview();
+    setDeriveError("");
+    setDeriveModeWarning([]);
+    deriveGraphEditor.setSpec({ nodes: [], edges: [], outputNodeId: null }, {}, "");
+    await deriveQbeEditor.setSpec({ tables: [], computedColumns: [], conditionBox: [], distinct: false, limit: null });
+    setDeriveModeUi("SQL");
+    syncDeriveKindAndEditableUi();
+    applyDeriveTargetModeUi();
+    openWorkspacePanel(els.deriveModal);
+    els.deriveId.focus();
+}
+
+export async function openEditSqlViewModal(datasourceId, viewName) {
+    ensureDerivedEditors();
+    if (!els.deriveModal || !datasourceId || !viewName) return;
+    const res = await apiJson(
+        `/api/v1/datasources/${encodeURIComponent(datasourceId)}/views/${encodeURIComponent(viewName)}`,
+        { actionLabel: `Inspect SQL view ${datasourceId}.${viewName}`, isMutation: false }
+    );
+    if (!res.ok) {
+        showBanner("error", formatApiErrorMessage(res.data, res.status));
+        return;
+    }
+    const meta = res.data;
+    deriveSchemaCache.clear();
+    clearPendingModeSwitch();
+    state.deriveEditingId = null;
+    state.deriveTarget = { kind: "SQL_VIEW", datasourceId, editingViewName: meta.viewName || viewName };
+    if (els.deriveModalTitle) els.deriveModalTitle.textContent = `Edit SQL View · ${datasourceId}.${meta.viewName || viewName}`;
+    els.deriveId.value = meta.viewName || viewName;
+    els.deriveId.disabled = true;
+    els.deriveKind.value = "SQL_QUERY";
+    populateDeriveSingleSourceSelect(datasourceId);
+    els.deriveSourceDs.value = datasourceId;
+    setDeriveSqlValue(meta.selectSql || "");
+    els.deriveSubmit.textContent = "Save SQL View";
+    if (els.deriveDeleteBtn) els.deriveDeleteBtn.classList.remove("hidden");
+    els.derivePreviewBox.classList.add("hidden");
+    els.derivePreviewBox.innerHTML = "";
+    clearDerivedGraphNodePreview();
+    setDeriveError("");
+    setDeriveModeWarning([]);
+    deriveGraphEditor.setSpec({ nodes: [], edges: [], outputNodeId: null }, {}, "");
+    await deriveQbeEditor.setSpec({ tables: [], computedColumns: [], conditionBox: [], distinct: false, limit: null });
+    setDeriveModeUi("SQL");
+    syncDeriveKindAndEditableUi();
+    applyDeriveTargetModeUi();
+    openWorkspacePanel(els.deriveModal);
+}
+
 export async function openCreateDerivedModal() {
     ensureDerivedEditors();
     if (!els.deriveModal) return;
     deriveSchemaCache.clear();
     clearPendingModeSwitch();
     state.deriveEditingId = null;
+    state.deriveTarget = { kind: "DATASHEET_VIEW", datasourceId: null, editingViewName: null };
     if (els.deriveModalTitle) els.deriveModalTitle.textContent = "Create View";
     els.deriveId.value = "";
     els.deriveId.disabled = false;
@@ -732,6 +841,7 @@ export async function openCreateDerivedModal() {
     await deriveQbeEditor.setSpec({ tables: [], computedColumns: [], conditionBox: [], distinct: false, limit: null });
     setDeriveModeUi("SQL");
     syncDeriveKindAndEditableUi();
+    applyDeriveTargetModeUi();
     openWorkspacePanel(els.deriveModal);
     els.deriveId.focus();
 }
@@ -742,6 +852,7 @@ export async function openEditDerivedModal(derivedSummary) {
     deriveSchemaCache.clear();
     clearPendingModeSwitch();
     state.deriveEditingId = derivedSummary.id;
+    state.deriveTarget = { kind: "DATASHEET_VIEW", datasourceId: null, editingViewName: null };
     if (els.deriveModalTitle) els.deriveModalTitle.textContent = `Edit View · ${derivedSummary.id}`;
     els.deriveId.value = derivedSummary.id;
     els.deriveId.disabled = true;
@@ -778,6 +889,7 @@ export async function openEditDerivedModal(derivedSummary) {
     setDeriveError("");
     setDeriveModeWarning([]);
     syncDeriveKindAndEditableUi();
+    applyDeriveTargetModeUi();
 
     const mode = (derivedSummary.definitionMode || "SQL").toUpperCase();
     if (mode === "GRAPH" && derivedSummary.graph) {
@@ -1036,6 +1148,34 @@ export async function runPreviewDerivedWithParams(payload, paramValues = {}) {
 export async function previewDerivedDatasource() {
     setDeriveError("");
     const rawPayload = readDerivedPayload();
+    if (state.deriveTarget?.kind === "SQL_VIEW") {
+        const dsId = state.deriveTarget.datasourceId;
+        const compiled = await compileActiveModeIntoPayload(rawPayload);
+        if (!compiled.ok) {
+            setDeriveError(compiled.error);
+            return;
+        }
+        els.derivePreviewBox.classList.remove("hidden");
+        els.derivePreviewBox.innerHTML = `<span class="form-hint">Running SQL view preview…</span>`;
+        const res = await apiJson(`/api/v1/datasources/${encodeURIComponent(dsId)}/views/preview`, {
+            method: "POST",
+            body: JSON.stringify({ selectSql: compiled.payload.sql, maxRows: 100 }),
+            actionLabel: "Preview SQL view",
+            isMutation: false
+        });
+        if (!res.ok) {
+            els.derivePreviewBox.classList.add("hidden");
+            setDeriveError(formatApiErrorMessage(res.data, res.status));
+            return;
+        }
+        const cols = (res.data?.columns || []).map(c => typeof c === "string" ? { name: c, datasheetType: "" } : c);
+        const rows = res.data?.rows || [];
+        els.derivePreviewBox.innerHTML = `
+            <div><strong>Preview:</strong> ${rows.length} row(s), ${cols.length} column(s)${rows.length > 5 ? " (showing first 5)" : ""}</div>
+            <div style="overflow-x:auto">${renderPreviewTableHtml(cols, rows, 5)}</div>
+        `;
+        return;
+    }
     if (!rawPayload.id) rawPayload.id = "preview-temp";
     const compiled = await compileActiveModeIntoPayload(rawPayload);
     if (!compiled.ok) {
@@ -1064,6 +1204,44 @@ export async function previewDerivedDatasource() {
 export async function submitDerivedDatasource() {
     setDeriveError("");
     const rawPayload = readDerivedPayload();
+    if (state.deriveTarget?.kind === "SQL_VIEW") {
+        const dsId = state.deriveTarget.datasourceId;
+        const editingView = state.deriveTarget.editingViewName;
+        const viewName = editingView || rawPayload.id;
+        if (!viewName) {
+            setDeriveError("SQL View name is required.");
+            return;
+        }
+        const compiled = await compileActiveModeIntoPayload(rawPayload);
+        if (!compiled.ok) {
+            setDeriveError(compiled.error);
+            return;
+        }
+        const res = editingView
+            ? await apiJson(`/api/v1/datasources/${encodeURIComponent(dsId)}/views/${encodeURIComponent(editingView)}`, {
+                method: "PUT",
+                body: JSON.stringify({ selectSql: compiled.payload.sql }),
+                actionLabel: `Update SQL view ${dsId}.${editingView}`,
+                isMutation: true
+            })
+            : await apiJson(`/api/v1/datasources/${encodeURIComponent(dsId)}/views`, {
+                method: "POST",
+                body: JSON.stringify({ viewName, selectSql: compiled.payload.sql, replaceIfExists: false }),
+                actionLabel: `Create SQL view ${dsId}.${viewName}`,
+                isMutation: true
+            });
+        if (!res.ok) {
+            setDeriveError(formatApiErrorMessage(res.data, res.status));
+            return;
+        }
+        const savedName = res.data?.viewName || viewName;
+        clearPendingModeSwitch();
+        closeWorkspacePanel(els.deriveModal);
+        await loadCellInfo({ autoOpenDefault: false });
+        await openSqlTable(dsId, savedName);
+        showBanner("ok", `${editingView ? "Updated" : "Created"} SQL view '${dsId}.${savedName}' via Liquibase.`);
+        return;
+    }
     const editingId = state.deriveEditingId;
     if (!editingId && !rawPayload.id) {
         setDeriveError("View name is required.");
@@ -1203,7 +1381,39 @@ export function wireDerivedModalEvents() {
     if (els.deriveSubmit) els.deriveSubmit.addEventListener("click", () => void submitDerivedDatasource());
     if (els.deriveDeleteBtn) {
         els.deriveDeleteBtn.addEventListener("click", () => {
-            if (state.deriveEditingId) void deleteDerivedDatasource(state.deriveEditingId);
+            if (state.deriveTarget?.kind === "SQL_VIEW" && state.deriveTarget.editingViewName) {
+                void dropSqlViewFromUi(state.deriveTarget.datasourceId, state.deriveTarget.editingViewName);
+            } else if (state.deriveEditingId) {
+                void deleteDerivedDatasource(state.deriveEditingId);
+            }
         });
     }
+}
+
+export async function dropSqlViewFromUi(datasourceId, viewName) {
+    if (!confirmDestructiveAction(`Drop SQL view '${datasourceId}.${viewName}'? (Recorded in Liquibase changelog and revertible.)`)) {
+        return;
+    }
+    const res = await apiJson(
+        `/api/v1/datasources/${encodeURIComponent(datasourceId)}/views/${encodeURIComponent(viewName)}`,
+        {
+            method: "DELETE",
+            actionLabel: `Drop SQL view ${datasourceId}.${viewName}`,
+            isMutation: true
+        }
+    );
+    if (!res.ok) {
+        showBanner("error", formatApiErrorMessage(res.data, res.status));
+        return;
+    }
+    if (els.deriveModal && !els.deriveModal.classList.contains("hidden")) {
+        closeWorkspacePanel(els.deriveModal);
+    }
+    if (state.activeView?.kind === "sql"
+            && state.activeView.id === datasourceId
+            && state.activeView.table === viewName) {
+        clearWorkspaceGrid({ clearLastDisplayed: true });
+    }
+    await loadCellInfo({ autoOpenDefault: false });
+    showBanner("ok", `Dropped SQL view '${datasourceId}.${viewName}' via Liquibase.`);
 }

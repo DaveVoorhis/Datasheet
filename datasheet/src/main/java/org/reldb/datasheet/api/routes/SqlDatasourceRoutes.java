@@ -8,6 +8,9 @@ import org.reldb.datasheet.catalog.AddColumnRequest;
 import org.reldb.datasheet.catalog.CreateTableRequest;
 import org.reldb.datasheet.catalog.DatasourceConfig;
 import org.reldb.datasheet.catalog.ForeignKeySpec;
+import org.reldb.datasheet.catalog.ProcedureExecutionResult;
+import org.reldb.datasheet.catalog.SqlViewMetadata;
+import org.reldb.datasheet.catalog.StoredProcedureMetadata;
 import org.reldb.datasheet.catalog.SqlSessionManager;
 import org.reldb.datasheet.iam.IamAction;
 import org.reldb.datasheet.iam.IamResourceType;
@@ -52,6 +55,21 @@ public class SqlDatasourceRoutes implements RouteModule {
         router.get(RouterSupport.DS_PREFIX + "/api/v1/datasources/:id/tables").blockingHandler(s.blockingDs(this::handleListTables), false);
         router.post(RouterSupport.DS_PREFIX + "/api/v1/datasources/:id/tables/sync").blockingHandler(s.blockingDs(this::handleSyncSqlTables), false);
         router.post(RouterSupport.DS_PREFIX + "/api/v1/datasources/:id/tables").blockingHandler(s.blockingDs(this::handleCreateTable), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/datasources/:id/views").blockingHandler(s.blockingDs(this::handleListSqlViews), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/datasources/:id/views/preview").blockingHandler(s.blockingDs(this::handlePreviewSqlView), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/datasources/:id/views").blockingHandler(s.blockingDs(this::handleCreateSqlView), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/datasources/:id/views/:view").blockingHandler(s.blockingDs(this::handleGetSqlView), false);
+        router.put(RouterSupport.DS_PREFIX + "/api/v1/datasources/:id/views/:view").blockingHandler(s.blockingDs(this::handleUpdateSqlView), false);
+        router.patch(RouterSupport.DS_PREFIX + "/api/v1/datasources/:id/views/:view").blockingHandler(s.blockingDs(this::handleUpdateSqlView), false);
+        router.delete(RouterSupport.DS_PREFIX + "/api/v1/datasources/:id/views/:view").blockingHandler(s.blockingDs(this::handleDropSqlView), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/datasources/:id/procedures").blockingHandler(s.blockingDs(this::handleListProcedures), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/datasources/:id/procedures/template").blockingHandler(s.blockingDs(this::handleProcedureTemplate), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/datasources/:id/procedures").blockingHandler(s.blockingDs(this::handleCreateProcedure), false);
+        router.get(RouterSupport.DS_PREFIX + "/api/v1/datasources/:id/procedures/:proc").blockingHandler(s.blockingDs(this::handleGetProcedure), false);
+        router.put(RouterSupport.DS_PREFIX + "/api/v1/datasources/:id/procedures/:proc").blockingHandler(s.blockingDs(this::handleUpdateProcedure), false);
+        router.patch(RouterSupport.DS_PREFIX + "/api/v1/datasources/:id/procedures/:proc").blockingHandler(s.blockingDs(this::handleUpdateProcedure), false);
+        router.delete(RouterSupport.DS_PREFIX + "/api/v1/datasources/:id/procedures/:proc").blockingHandler(s.blockingDs(this::handleDropProcedure), false);
+        router.post(RouterSupport.DS_PREFIX + "/api/v1/datasources/:id/procedures/:proc/execute").blockingHandler(s.blockingDs(this::handleExecuteProcedure), false);
         router.patch(RouterSupport.DS_PREFIX + "/api/v1/datasources/:id/tables/:table").blockingHandler(s.blockingDs(this::handleRenameTable), false);
         router.delete(RouterSupport.DS_PREFIX + "/api/v1/datasources/:id/tables/:table").blockingHandler(s.blockingDs(this::handleDropTable), false);
         router.get(RouterSupport.DS_PREFIX + "/api/v1/datasources/:id/tables/:table/schema").blockingHandler(s.blockingDs(this::handleTableSchema), false);
@@ -336,22 +354,349 @@ public class SqlDatasourceRoutes implements RouteModule {
         String id = ctx.pathParam("id");
         boolean discover = Boolean.parseBoolean(ctx.queryParams().get("discover"));
         try {
+            Map<String, String> allTypes = rt.getIntrospector().discoverAllTablesWithTypes(id);
             List<String> tables = s.filterReadableTables(id, rt.getIntrospector().listTables(id));
+            Map<String, String> tableTypes = new LinkedHashMap<>();
+            List<String> viewNames = new ArrayList<>();
+            for (String tbl : tables) {
+                String t = allTypes.getOrDefault(tbl, "TABLE");
+                tableTypes.put(tbl, t);
+                if ("VIEW".equalsIgnoreCase(t)) {
+                    viewNames.add(tbl);
+                }
+            }
+            boolean supportsProcs = false;
+            List<Map<String, Object>> procedureSummaries = List.of();
+            try {
+                supportsProcs = rt.getSqlObjectService().supportsStoredProcedures(id);
+                if (supportsProcs) {
+                    procedureSummaries = rt.getSqlObjectService().listProcedures(id).stream()
+                            .map(p -> {
+                                Map<String, Object> m = new LinkedHashMap<>();
+                                m.put("name", p.name());
+                                m.put("schema", p.schema());
+                                m.put("routineType", p.routineType());
+                                m.put("returnType", p.returnType());
+                                m.put("parameterCount", p.parameters().size());
+                                m.put("editable", p.editable());
+                                return m;
+                            })
+                            .toList();
+                }
+            } catch (SQLException ignored) {
+            }
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("datasourceId", id);
+            out.put("tables", tables);
+            out.put("tableTypes", tableTypes);
+            out.put("views", viewNames);
+            out.put("procedures", procedureSummaries);
+            out.put("supportsStoredProcedures", supportsProcs);
             if (discover) {
                 DatasourceConfig cfg = rt.getCatalog().getConfig(id);
-                List<String> allTables = s.filterReadableTables(id, rt.getIntrospector().discoverAllTables(id));
-                Map<String, Object> out = new LinkedHashMap<>();
-                out.put("datasourceId", id);
-                out.put("tables", tables);
+                List<String> allTables = s.filterReadableTables(id, new ArrayList<>(allTypes.keySet()));
                 out.put("allTables", allTables);
                 out.put("autoIncludeTables", cfg.effectiveAutoIncludeTables());
                 out.put("includedTables", cfg.includedTables());
-                JsonSupport.sendJsonWithEtag(ctx, 200, out, "no-cache", "Authorization");
-                return;
             }
-            JsonSupport.sendJsonWithEtag(ctx, 200, Map.of("datasourceId", id, "tables", tables), "no-cache", "Authorization");
+            JsonSupport.sendJsonWithEtag(ctx, 200, out, "no-cache", "Authorization");
         } catch (IllegalArgumentException e) {
             s.sendMissingOrRenamedError(ctx, rt, "SQL", id, 404, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleListSqlViews(RoutingContext ctx, DatasheetRuntime rt) {
+        String id = ctx.pathParam("id");
+        try {
+            s.iamService.requireTablePermission(id, "*", "read");
+            List<SqlViewMetadata> views = rt.getSqlObjectService().listViews(id).stream()
+                    .filter(v -> s.iamService.hasTablePermission(
+                            s.iamService.currentPrincipalOrDefault(), id, v.viewName(), "read"))
+                    .toList();
+            JsonSupport.sendJson(ctx, 200, Map.of("datasourceId", id, "views", views));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            s.sendMissingOrRenamedError(ctx, rt, "SQL", id, 404, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleGetSqlView(RoutingContext ctx, DatasheetRuntime rt) {
+        String id = ctx.pathParam("id");
+        String view = URLDecoder.decode(ctx.pathParam("view"), StandardCharsets.UTF_8);
+        try {
+            s.iamService.requireTablePermission(id, view, "read");
+            SqlViewMetadata meta = rt.getSqlObjectService().getView(id, view);
+            JsonSupport.sendJson(ctx, 200, meta);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            s.sendMissingOrRenamedError(ctx, rt, "SQL", id, 404, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handlePreviewSqlView(RoutingContext ctx, DatasheetRuntime rt) {
+        String id = ctx.pathParam("id");
+        try {
+            s.iamService.requireTablePermission(id, "*", "read");
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            String selectSql = RouterSupport.firstText(body, "selectSql", "sql");
+            if (selectSql == null || selectSql.isBlank()) {
+                JsonSupport.sendError(ctx, 400, "Missing 'selectSql' field");
+                return;
+            }
+            int maxRows = body.has("maxRows") && body.get("maxRows").isNumber() ? body.get("maxRows").asInt(100) : 100;
+            QueryResult res = rt.getSqlObjectService().previewView(id, selectSql, maxRows);
+            JsonSupport.sendJson(ctx, 200, res);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException | SQLException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleCreateSqlView(RoutingContext ctx, DatasheetRuntime rt) {
+        String id = ctx.pathParam("id");
+        s.iamService.requireDatasourcePermission(id, IamAction.ALTER);
+        try {
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            String viewName = RouterSupport.firstText(body, "viewName", "name");
+            String selectSql = RouterSupport.firstText(body, "selectSql", "sql");
+            boolean replaceIfExists = body.path("replaceIfExists").asBoolean(false);
+            if (viewName == null || viewName.isBlank()) {
+                JsonSupport.sendError(ctx, 400, "Missing 'viewName' field");
+                return;
+            }
+            if (selectSql == null || selectSql.isBlank()) {
+                JsonSupport.sendError(ctx, 400, "Missing 'selectSql' field");
+                return;
+            }
+            SqlViewMetadata created = rt.getSqlObjectService().createView(id, viewName, selectSql, replaceIfExists);
+            rt.persist();
+            s.eventBus.publishForDatasheet(rt.getId(), "SCHEMA_CREATED", id, created.viewName());
+            JsonSupport.sendJson(ctx, 201, created);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException | SQLException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleUpdateSqlView(RoutingContext ctx, DatasheetRuntime rt) {
+        String id = ctx.pathParam("id");
+        String view = URLDecoder.decode(ctx.pathParam("view"), StandardCharsets.UTF_8);
+        s.iamService.requireDatasourcePermission(id, IamAction.ALTER);
+        try {
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            String selectSql = RouterSupport.firstText(body, "selectSql", "sql");
+            if (selectSql == null || selectSql.isBlank()) {
+                JsonSupport.sendError(ctx, 400, "Missing 'selectSql' field");
+                return;
+            }
+            SqlViewMetadata updated = rt.getSqlObjectService().updateView(id, view, selectSql);
+            rt.persist();
+            s.eventBus.publishForDatasheet(rt.getId(), "SCHEMA_ALTERED", id, updated.viewName());
+            JsonSupport.sendJson(ctx, 200, updated);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException | SQLException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleDropSqlView(RoutingContext ctx, DatasheetRuntime rt) {
+        String id = ctx.pathParam("id");
+        String view = URLDecoder.decode(ctx.pathParam("view"), StandardCharsets.UTF_8);
+        s.iamService.requireDatasourcePermission(id, IamAction.DELETE);
+        try {
+            rt.getSqlObjectService().dropView(id, view);
+            rt.persist();
+            s.eventBus.publishForDatasheet(rt.getId(), "SCHEMA_DROPPED", id, view);
+            JsonSupport.sendJson(ctx, 200, Map.of("status", "dropped", "datasourceId", id, "viewName", view));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException | SQLException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleListProcedures(RoutingContext ctx, DatasheetRuntime rt) {
+        String id = ctx.pathParam("id");
+        try {
+            s.iamService.requireTablePermission(id, "*", "read");
+            boolean supported = rt.getSqlObjectService().supportsStoredProcedures(id);
+            List<StoredProcedureMetadata> procs = supported ? rt.getSqlObjectService().listProcedures(id) : List.of();
+            JsonSupport.sendJson(ctx, 200, Map.of(
+                    "datasourceId", id,
+                    "supportsStoredProcedures", supported,
+                    "procedures", procs));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            s.sendMissingOrRenamedError(ctx, rt, "SQL", id, 404, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleProcedureTemplate(RoutingContext ctx, DatasheetRuntime rt) {
+        String id = ctx.pathParam("id");
+        try {
+            s.iamService.requireTablePermission(id, "*", "read");
+            String name = ctx.queryParams().get("name");
+            String routineType = ctx.queryParams().get("routineType");
+            String sql = rt.getSqlObjectService().starterTemplate(id, name, routineType);
+            JsonSupport.sendJson(ctx, 200, Map.of("datasourceId", id, "templateSql", sql));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (UnsupportedOperationException | IllegalArgumentException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleGetProcedure(RoutingContext ctx, DatasheetRuntime rt) {
+        String id = ctx.pathParam("id");
+        String proc = URLDecoder.decode(ctx.pathParam("proc"), StandardCharsets.UTF_8);
+        try {
+            s.iamService.requireTablePermission(id, "*", "read");
+            StoredProcedureMetadata meta = rt.getSqlObjectService().getProcedure(id, proc);
+            JsonSupport.sendJson(ctx, 200, meta);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (UnsupportedOperationException | IllegalArgumentException e) {
+            s.sendMissingOrRenamedError(ctx, rt, "SQL", id, 404, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleCreateProcedure(RoutingContext ctx, DatasheetRuntime rt) {
+        String id = ctx.pathParam("id");
+        s.iamService.requireDatasourcePermission(id, IamAction.ALTER);
+        try {
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            String name = RouterSupport.firstText(body, "name", "procedureName");
+            String routineType = RouterSupport.textOrNull(body, "routineType");
+            String definitionSql = RouterSupport.firstText(body, "definitionSql", "sql");
+            boolean replaceIfExists = body.path("replaceIfExists").asBoolean(false);
+            if (name == null || name.isBlank()) {
+                JsonSupport.sendError(ctx, 400, "Missing 'name' field");
+                return;
+            }
+            if (definitionSql == null || definitionSql.isBlank()) {
+                JsonSupport.sendError(ctx, 400, "Missing 'definitionSql' field");
+                return;
+            }
+            StoredProcedureMetadata created = rt.getSqlObjectService().createProcedure(
+                    id, name, routineType, definitionSql, replaceIfExists);
+            rt.persist();
+            s.eventBus.publishForDatasheet(rt.getId(), "SCHEMA_CREATED", id, created.name());
+            JsonSupport.sendJson(ctx, 201, created);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (UnsupportedOperationException | IllegalArgumentException | SQLException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleUpdateProcedure(RoutingContext ctx, DatasheetRuntime rt) {
+        String id = ctx.pathParam("id");
+        String proc = URLDecoder.decode(ctx.pathParam("proc"), StandardCharsets.UTF_8);
+        s.iamService.requireDatasourcePermission(id, IamAction.ALTER);
+        try {
+            JsonNode body = JsonSupport.readBodyTree(ctx);
+            String routineType = RouterSupport.textOrNull(body, "routineType");
+            String definitionSql = RouterSupport.firstText(body, "definitionSql", "sql");
+            if (definitionSql == null || definitionSql.isBlank()) {
+                JsonSupport.sendError(ctx, 400, "Missing 'definitionSql' field");
+                return;
+            }
+            StoredProcedureMetadata updated = rt.getSqlObjectService().updateProcedure(
+                    id, proc, routineType, definitionSql);
+            rt.persist();
+            s.eventBus.publishForDatasheet(rt.getId(), "SCHEMA_ALTERED", id, updated.name());
+            JsonSupport.sendJson(ctx, 200, updated);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (UnsupportedOperationException | IllegalArgumentException | SQLException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleDropProcedure(RoutingContext ctx, DatasheetRuntime rt) {
+        String id = ctx.pathParam("id");
+        String proc = URLDecoder.decode(ctx.pathParam("proc"), StandardCharsets.UTF_8);
+        s.iamService.requireDatasourcePermission(id, IamAction.DELETE);
+        try {
+            rt.getSqlObjectService().dropProcedure(id, proc);
+            rt.persist();
+            s.eventBus.publishForDatasheet(rt.getId(), "SCHEMA_DROPPED", id, proc);
+            JsonSupport.sendJson(ctx, 200, Map.of("status", "dropped", "datasourceId", id, "name", proc));
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (UnsupportedOperationException | IllegalArgumentException | SQLException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
+        } catch (Exception e) {
+            JsonSupport.sendError(ctx, 500, e.getMessage());
+        }
+    }
+
+    private void handleExecuteProcedure(RoutingContext ctx, DatasheetRuntime rt) {
+        String id = ctx.pathParam("id");
+        String proc = URLDecoder.decode(ctx.pathParam("proc"), StandardCharsets.UTF_8);
+        try {
+            s.iamService.requireTablePermission(id, "*", "read");
+            Map<String, Object> body = ctx.body() == null || ctx.body().isEmpty()
+                    ? Map.of()
+                    : JsonSupport.readBodyMap(ctx);
+            Map<String, Object> namedParams = new LinkedHashMap<>();
+            Object namedObj = body.get("namedParams");
+            if (namedObj instanceof Map<?, ?> nm) {
+                for (Map.Entry<?, ?> e : nm.entrySet()) {
+                    if (e.getKey() != null) namedParams.put(String.valueOf(e.getKey()), e.getValue());
+                }
+            } else if (body.get("parameters") instanceof Map<?, ?> pm) {
+                for (Map.Entry<?, ?> e : pm.entrySet()) {
+                    if (e.getKey() != null) namedParams.put(String.valueOf(e.getKey()), e.getValue());
+                }
+            }
+            List<Object> positionalParams = new ArrayList<>();
+            if (body.get("positionalParams") instanceof List<?> pl) {
+                positionalParams.addAll(pl);
+            } else if (body.get("params") instanceof List<?> pl2) {
+                positionalParams.addAll(pl2);
+            }
+            int maxRows = 500;
+            if (body.get("maxRows") instanceof Number n) {
+                maxRows = n.intValue();
+            }
+            ProcedureExecutionResult res = rt.getSqlObjectService().executeProcedure(
+                    id, proc, namedParams, positionalParams, maxRows);
+            JsonSupport.sendJson(ctx, 200, res);
+        } catch (SecurityException e) {
+            JsonSupport.sendError(ctx, 403, e.getMessage());
+        } catch (UnsupportedOperationException | IllegalArgumentException | SQLException e) {
+            JsonSupport.sendError(ctx, 400, e.getMessage());
         } catch (Exception e) {
             JsonSupport.sendError(ctx, 500, e.getMessage());
         }
@@ -433,9 +778,7 @@ public class SqlDatasourceRoutes implements RouteModule {
                 newName = RouterSupport.textOrNull(body, "tableName");
             }
             TableMetadata updated = rt.getDataService().renameTable(id, table, newName);
-            if (rt.getLookupRegistry() != null) {
-                rt.getLookupRegistry().renameTable(id, table, updated.tableName());
-            }
+            rt.getLookupRegistry().renameTable(id, table, updated.tableName());
             DatasourceConfig cfg = rt.getCatalog().getConfig(id);
             if (!cfg.effectiveAutoIncludeTables()) {
                 List<String> nextIncluded = new ArrayList<>();
@@ -463,9 +806,7 @@ public class SqlDatasourceRoutes implements RouteModule {
         s.iamService.requireDatasourcePermission(id, IamAction.DELETE);
         try {
             rt.getDataService().dropTable(id, table);
-            if (rt.getLookupRegistry() != null) {
-                rt.getLookupRegistry().dropTable(id, table);
-            }
+            rt.getLookupRegistry().dropTable(id, table);
             DatasourceConfig cfg = rt.getCatalog().getConfig(id);
             if (!cfg.effectiveAutoIncludeTables()) {
                 List<String> nextIncluded = cfg.includedTables().stream()
@@ -537,7 +878,7 @@ public class SqlDatasourceRoutes implements RouteModule {
                 newName = RouterSupport.textOrNull(body, "name");
             }
             TableMetadata updated = rt.getDataService().renameColumn(id, table, col, newName);
-            if (rt.getLookupRegistry() != null && newName != null) {
+            if (newName != null) {
                 rt.getLookupRegistry().renameColumn(id, table, col, newName.trim());
             }
             rt.persist();
@@ -576,9 +917,7 @@ public class SqlDatasourceRoutes implements RouteModule {
             boolean enabled = body.has("autoGenerated")
                     ? body.get("autoGenerated").asBoolean()
                     : !existing.autoGenerated();
-            if (rt.getTypeService() != null) {
-                rt.getTypeService().setColumnAutoGenerated(id, schema.tableName(), existing.name(), enabled);
-            }
+            rt.getTypeService().setColumnAutoGenerated(id, schema.tableName(), existing.name(), enabled);
             rt.persist();
             TableMetadata enriched = s.enrichSchema(rt, rt.getIntrospector().inspectTable(id, schema.tableName()));
             s.eventBus.publishForDatasheet(rt.getId(), "SCHEMA_ALTERED", id, enriched.tableName());
@@ -599,9 +938,7 @@ public class SqlDatasourceRoutes implements RouteModule {
         s.iamService.requireDatasourcePermission(id, IamAction.ALTER);
         try {
             TableMetadata updated = rt.getDataService().dropColumn(id, table, col);
-            if (rt.getLookupRegistry() != null) {
-                rt.getLookupRegistry().remove(id, table, col);
-            }
+            rt.getLookupRegistry().remove(id, table, col);
             rt.persist();
             TableMetadata enriched = s.enrichSchema(rt, updated);
             s.eventBus.publishForDatasheet(rt.getId(), "SCHEMA_ALTERED", id, enriched.tableName());
@@ -655,10 +992,6 @@ public class SqlDatasourceRoutes implements RouteModule {
         String id = ctx.pathParam("id");
         try {
             s.iamService.requireTablePermission(id, "*", "read");
-            if (rt.getMigrationService() == null) {
-                JsonSupport.sendError(ctx, 500, "Migration service is not initialized");
-                return;
-            }
             JsonSupport.sendJson(ctx, 200, rt.getMigrationService().listMigrations(id));
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
@@ -673,10 +1006,6 @@ public class SqlDatasourceRoutes implements RouteModule {
         String id = ctx.pathParam("id");
         try {
             s.iamService.requireTablePermission(id, "*", "read");
-            if (rt.getMigrationService() == null) {
-                JsonSupport.sendError(ctx, 500, "Migration service is not initialized");
-                return;
-            }
             MigrationAuditReport report = rt.getMigrationService().auditChangelog(id);
             JsonSupport.sendJson(ctx, 200, report);
         } catch (SecurityException e) {
@@ -693,10 +1022,6 @@ public class SqlDatasourceRoutes implements RouteModule {
         s.iamService.requireDatasourcePermission(id, IamAction.ALTER);
         String changeSetId = URLDecoder.decode(ctx.pathParam("changeSetId"), StandardCharsets.UTF_8);
         try {
-            if (rt.getMigrationService() == null) {
-                JsonSupport.sendError(ctx, 500, "Migration service is not initialized");
-                return;
-            }
             Map<String, Object> res = rt.getMigrationService().revertChangeSet(id, changeSetId);
             rt.persist();
             s.eventBus.publishForDatasheet(rt.getId(), "SCHEMA_ALTERED", id, null);
@@ -714,10 +1039,6 @@ public class SqlDatasourceRoutes implements RouteModule {
         String id = ctx.pathParam("id");
         s.iamService.requireDatasourcePermission(id, IamAction.ALTER);
         try {
-            if (rt.getMigrationService() == null) {
-                JsonSupport.sendError(ctx, 500, "Migration service is not initialized");
-                return;
-            }
             JsonSupport.sendJson(ctx, 200, rt.getMigrationService().pruneReversions(id));
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
@@ -732,10 +1053,6 @@ public class SqlDatasourceRoutes implements RouteModule {
         String id = ctx.pathParam("id");
         try {
             s.iamService.requireTablePermission(id, "*", "read");
-            if (rt.getMigrationService() == null) {
-                JsonSupport.sendError(ctx, 500, "Migration service is not initialized");
-                return;
-            }
             String targetDbms = ctx.queryParams().get("targetDbms");
             boolean pruneReversions = !"false".equalsIgnoreCase(ctx.queryParams().get("pruneReversions"));
             JsonSupport.sendJson(ctx, 200, rt.getMigrationService().exportDeploymentChangelog(id, targetDbms, pruneReversions));
@@ -752,10 +1069,6 @@ public class SqlDatasourceRoutes implements RouteModule {
         String id = ctx.pathParam("id");
         s.iamService.requireDatasourcePermission(id, IamAction.ALTER);
         try {
-            if (rt.getMigrationService() == null) {
-                JsonSupport.sendError(ctx, 500, "Migration service is not initialized");
-                return;
-            }
             JsonNode body = JsonSupport.readBodyTree(ctx);
             String targetDatasourceId = RouterSupport.textOrNull(body, "targetDatasourceId");
             boolean pruneReversions = body.path("pruneReversions").asBoolean(false);
@@ -872,10 +1185,9 @@ public class SqlDatasourceRoutes implements RouteModule {
                 s.sendMissingOrRenamedError(ctx, rt, "SQL", id, 404, "Unknown datasource: " + id);
                 return;
             }
-            SqlSessionManager mgr = rt.getSqlSessionManager();
             JsonSupport.sendJson(ctx, 200, Map.of(
                     "datasourceId", id,
-                    "sessions", mgr == null ? List.of() : mgr.listSessions(id)));
+                    "sessions", rt.getSqlSessionManager().listSessions(id)));
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (Exception e) {
@@ -885,10 +1197,6 @@ public class SqlDatasourceRoutes implements RouteModule {
 
     private void handleCreateSqlSession(RoutingContext ctx, DatasheetRuntime rt) {
         String id = ctx.pathParam("id");
-        if (rt.getSqlSessionManager() == null) {
-            JsonSupport.sendError(ctx, 503, "Interactive SQL sessions are unavailable");
-            return;
-        }
         try {
             s.iamService.requireTablePermission(id, "*", "read");
             SqlSessionManager.SessionInfo session = rt.getSqlSessionManager().createSession(id);
@@ -907,10 +1215,6 @@ public class SqlDatasourceRoutes implements RouteModule {
     private void handleExecuteSqlSession(RoutingContext ctx, DatasheetRuntime rt) {
         String id = ctx.pathParam("id");
         String sessionId = ctx.pathParam("sessionId");
-        if (rt.getSqlSessionManager() == null) {
-            JsonSupport.sendError(ctx, 503, "Interactive SQL sessions are unavailable");
-            return;
-        }
         try {
             s.iamService.requireTablePermission(id, "*", "read");
             JsonNode body = JsonSupport.readBodyTree(ctx);
@@ -946,10 +1250,6 @@ public class SqlDatasourceRoutes implements RouteModule {
     private void handleSqlSessionTransaction(RoutingContext ctx, DatasheetRuntime rt, boolean commit) {
         String id = ctx.pathParam("id");
         String sessionId = ctx.pathParam("sessionId");
-        if (rt.getSqlSessionManager() == null) {
-            JsonSupport.sendError(ctx, 503, "Interactive SQL sessions are unavailable");
-            return;
-        }
         try {
             s.iamService.requireTablePermission(id, "*", "read");
             SqlSessionManager.SessionInfo info = commit
@@ -970,10 +1270,6 @@ public class SqlDatasourceRoutes implements RouteModule {
     private void handleCloseSqlSession(RoutingContext ctx, DatasheetRuntime rt) {
         String id = ctx.pathParam("id");
         String sessionId = ctx.pathParam("sessionId");
-        if (rt.getSqlSessionManager() == null) {
-            JsonSupport.sendError(ctx, 503, "Interactive SQL sessions are unavailable");
-            return;
-        }
         try {
             s.iamService.requireTablePermission(id, "*", "read");
             boolean closed = rt.getSqlSessionManager().closeSession(id, sessionId);

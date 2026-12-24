@@ -95,6 +95,9 @@ export function getCurrentResourceUri() {
         const exposed = findExposedForDatasource(id, table).find(r => r.enabled);
         return exposed ? `${exposed.resourceUri}/${table}` : `${dsPrefix}/${id}/${table}`;
     }
+    if (kind === "sql-proc") {
+        return `${dsPrefix}/${id}/procedures/${encodeURIComponent(table)}`;
+    }
     if (kind === "erd") {
         return `${dsPrefix}/${id}/erd`;
     }
@@ -252,6 +255,11 @@ export function renderLocationDatalist(info) {
         addOption(`${dsPrefix}/${ds.id}/erd`, `ERD Diagram: ${ds.id}`);
         for (const table of ds.tables || []) {
             addOption(`${dsPrefix}/${ds.id}/${table}`, `SQL: ${ds.id} / ${table}`);
+        }
+        for (const proc of ds.procedures || []) {
+            if (proc?.name) {
+                addOption(`${dsPrefix}/${ds.id}/procedures/${encodeURIComponent(proc.name)}`, `${proc.routineType || "PROC"}: ${ds.id} / ${proc.name}`);
+            }
         }
     }
     if ((info.derivedDatasources || []).length > 0) {
@@ -915,6 +923,17 @@ export async function resolveLocalResourceSegments(selfCellId, rawSegments, quer
             displayUri: buildScopedDisplayUri(segments),
             queryParams
         });
+    }
+
+    if (segments.length >= 3 && segments[1].toLowerCase() === "procedures") {
+        const sqlDs = (info.datasources || []).find(d => String(d.id).toLowerCase() === firstLower);
+        if (sqlDs) {
+            const procName = segments[2];
+            const ok = await appActions.openSqlProcedureView?.(sqlDs.id, procName, {
+                displayUri: buildScopedDisplayUri(segments)
+            });
+            return { ok: Boolean(ok) };
+        }
     }
 
     const dsCandidate = segments[0];

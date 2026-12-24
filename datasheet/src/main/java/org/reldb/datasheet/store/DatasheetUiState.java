@@ -24,7 +24,7 @@ public record DatasheetUiState(
     public static final int MAX_VIEW_PARAMS = 64;
 
     public static final Set<String> ALLOWED_KINDS = Set.of(
-            "sql", "derived", "update", "rest", "rest-ops", "ds", "prog", "file", "git",
+            "sql", "sql-proc", "derived", "update", "rest", "rest-ops", "ds", "prog", "file", "git",
             "exposed", "endpoints", "system", "form", "form-ds", "app", "app-ds",
             "report", "report-ds", "hook", "erd");
 

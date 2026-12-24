@@ -165,11 +165,20 @@ import {
 } from "./app/code-modals.js";
 import {
     clearPendingModeSwitch,
+    dropSqlViewFromUi,
     openCreateDerivedModal,
+    openCreateSqlViewModal,
     openEditDerivedModal,
+    openEditSqlViewModal,
     refreshDerivedDatasource,
     wireDerivedModalEvents
 } from "./app/derived-modal.js";
+import {
+    openCreateProcedureModal,
+    openEditProcedureModal,
+    openSqlProcedureView,
+    wireSqlProcEvents
+} from "./app/sql-proc-panel.js";
 import {
     openCreateUpdateModal,
     openEditUpdateModal,
@@ -200,6 +209,7 @@ import {
 } from "./app/sql-modals.js";
 import {
     openDatabaseMigratorModal,
+    openMigratorModal,
     openTableMigratorModal,
     syncMigratorUiFromCellInfo,
     wireMigratorEvents
@@ -467,6 +477,57 @@ function wireWorkspaceToolbarEvents(formsController) {
                 const current = (state.cellInfo?.derivedDatasources || []).find(d => d.id === state.activeView.id) || state.activeView.meta;
                 if (current) void openEditDerivedModal(current);
             }
+        });
+    }
+    if (els.migrateDerivedToSqlViewBtn) {
+        els.migrateDerivedToSqlViewBtn.addEventListener("click", () => {
+            if (state.activeView?.kind === "derived") {
+                const meta = (state.cellInfo?.derivedDatasources || []).find(d => d.id === state.activeView.id) || state.activeView.meta;
+                const defaultTargetDb = meta?.sourceDatasourceId
+                    || meta?.inputs?.[0]?.datasourceId
+                    || state.cellInfo?.datasources?.[0]?.id
+                    || "";
+                void openMigratorModal({
+                    scope: "TABLE",
+                    targetKind: "SQL_VIEW",
+                    sourceDatasourceId: "views",
+                    sourceTable: state.activeView.id,
+                    targetDatasourceId: defaultTargetDb,
+                    targetTable: state.activeView.id.replace(/[^A-Za-z0-9_]+/g, "_")
+                });
+            }
+        });
+    }
+    if (els.editSqlViewBtn) {
+        els.editSqlViewBtn.addEventListener("click", () => {
+            if (state.activeView?.kind === "sql") {
+                void openEditSqlViewModal(state.activeView.id, state.activeView.table);
+            }
+        });
+    }
+    if (els.migrateSqlViewToDerivedBtn) {
+        els.migrateSqlViewToDerivedBtn.addEventListener("click", () => {
+            if (state.activeView?.kind === "sql") {
+                void openMigratorModal({
+                    scope: "TABLE",
+                    targetKind: "DATASHEET_VIEW",
+                    sourceDatasourceId: state.activeView.id,
+                    sourceTable: state.activeView.table,
+                    targetTable: state.activeView.table
+                });
+            }
+        });
+    }
+    if (els.dropSqlViewBtn) {
+        els.dropSqlViewBtn.addEventListener("click", () => {
+            if (state.activeView?.kind === "sql") {
+                void dropSqlViewFromUi(state.activeView.id, state.activeView.table);
+            }
+        });
+    }
+    if (els.openMigratorGlobalBtn) {
+        els.openMigratorGlobalBtn.addEventListener("click", () => {
+            void openMigratorModal({ scope: "DATABASE", targetKind: "SQL_TABLE" });
         });
     }
     if (els.editGitBtn) {
@@ -835,8 +896,59 @@ function wireGridBarEvents() {
     }
     if (els.migrateTableFromGridBtn) {
         els.migrateTableFromGridBtn.addEventListener("click", () => {
-            if (state.activeView?.kind === "sql" && state.activeView.id && state.activeView.table) {
-                void openTableMigratorModal(state.activeView.id, state.activeView.table);
+            const v = state.activeView;
+            if (!v) return;
+            if (v.kind === "sql" && v.id && v.table) {
+                void openTableMigratorModal(v.id, v.table);
+            } else if (v.kind === "derived" && v.id) {
+                void openMigratorModal({
+                    scope: "TABLE",
+                    targetKind: "SQL_TABLE",
+                    sourceDatasourceId: "views",
+                    sourceTable: v.id
+                });
+            } else if (v.kind === "file" && v.id && v.table) {
+                void openMigratorModal({
+                    scope: "TABLE",
+                    targetKind: "SQL_TABLE",
+                    sourceDatasourceId: `file:${v.id}`,
+                    sourceTable: v.table
+                });
+            } else if (v.kind === "rest" && v.id && v.table) {
+                void openMigratorModal({
+                    scope: "TABLE",
+                    targetKind: "SQL_TABLE",
+                    sourceDatasourceId: `rest:${v.id}`,
+                    sourceTable: v.table
+                });
+            } else if (v.kind === "ds" && v.id && v.table) {
+                void openMigratorModal({
+                    scope: "TABLE",
+                    targetKind: "SQL_TABLE",
+                    sourceDatasourceId: `ds:${v.id}`,
+                    sourceTable: v.table
+                });
+            } else if (v.kind === "prog" && v.id && v.table) {
+                void openMigratorModal({
+                    scope: "TABLE",
+                    targetKind: "SQL_TABLE",
+                    sourceDatasourceId: `prog:${v.id}`,
+                    sourceTable: v.table
+                });
+            } else if (v.kind === "git" && v.id && v.table) {
+                void openMigratorModal({
+                    scope: "TABLE",
+                    targetKind: "SQL_TABLE",
+                    sourceDatasourceId: `git:${v.id}`,
+                    sourceTable: v.table
+                });
+            } else if (v.kind === "system" && v.table) {
+                void openMigratorModal({
+                    scope: "TABLE",
+                    targetKind: "SQL_TABLE",
+                    sourceDatasourceId: v.id || "cell:system",
+                    sourceTable: v.table
+                });
             }
         });
     }
@@ -1116,13 +1228,19 @@ registerActions({
     openConnectionModal,
     openConnectSqlModal,
     openCreateDerivedModal,
+    openCreateProcedureModal,
+    openCreateSqlViewModal,
     openCreateTableModal,
     openCreateUpdateModal,
     openDatabaseMigratorModal,
+    openEditProcedureModal,
     openEditSqlModal,
+    openEditSqlViewModal,
     openEditUpdateModal,
     openEndpointFormGenerator: (target, initialValues = null) => formsController.openEditorForEndpoint(target, initialValues),
     openErdView,
+    openMigratorModal,
+    openSqlProcedureView,
     openSchemaModalForTable,
     openMigrationsModalForDatasource,
     openFileModal,
@@ -1198,6 +1316,7 @@ wireErdEditorModalEvents();
 wireCodeWorkbenchEvents();
 wireCodeDebuggerEvents();
 wireMigratorEvents();
+wireSqlProcEvents();
 initThemeController(els.themeToggle);
 initPwaController({
     swUrl: "/sw.js",

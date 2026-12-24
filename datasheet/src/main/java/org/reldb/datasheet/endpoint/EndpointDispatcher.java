@@ -4,6 +4,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.Setter;
 import org.reldb.datasheet.api.HttpEtagSupport;
 import org.reldb.datasheet.api.PreconditionFailedException;
+import org.reldb.datasheet.catalog.ProcedureExecutionResult;
+import org.reldb.datasheet.catalog.SqlObjectService;
 import org.reldb.datasheet.execution.GuardedMutationService;
 import org.reldb.datasheet.execution.LogicExecutor;
 import org.reldb.datasheet.execution.RowPrecondition;
@@ -15,7 +17,9 @@ import org.reldb.datasheet.sdk.EndpointRequest;
 import org.reldb.datasheet.sdk.EndpointResponse;
 import org.reldb.datasheet.sdk.QueryResult;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -33,6 +37,8 @@ public class EndpointDispatcher {
     private final GuardedMutationService mutationService;
     @Setter
     private volatile IamService iamService;
+    @Setter
+    private volatile SqlObjectService sqlObjectService;
 
     public EndpointResponse dispatch(
             String method,
@@ -73,6 +79,7 @@ public class EndpointDispatcher {
             case PLUGIN -> dispatchPlugin(def, request);
             case SQL -> sqlTemplateExecutor.execute(def, request);
             case TABLE_RESOURCE -> dispatchTableResource(def, request);
+            case PROCEDURE -> dispatchProcedure(def, request);
         };
         if (def.handlerKind() == EndpointDefinition.HandlerKind.PLUGIN
                 && resp.getStatusCode() == 200
@@ -226,6 +233,51 @@ public class EndpointDispatcher {
             return EndpointResponse.error(400, e.getMessage());
         } catch (Exception e) {
             return EndpointResponse.error(500, "TABLE_RESOURCE error: " + e.getMessage());
+        }
+    }
+
+    private EndpointResponse dispatchProcedure(EndpointDefinition def, EndpointRequest request) {
+        if (sqlObjectService == null) {
+            return EndpointResponse.error(500, "SQL procedure execution service is not configured");
+        }
+        String dsId = def.datasourceId();
+        String procName = (def.tableName() != null && !def.tableName().isBlank())
+                ? def.tableName().trim()
+                : (def.pluginName() != null ? def.pluginName().trim() : null);
+        if (dsId == null || dsId.isBlank() || procName == null || procName.isBlank()) {
+            return EndpointResponse.error(500, "PROCEDURE endpoint requires datasourceId and tableName (procedure name)");
+        }
+        try {
+            Map<String, Object> namedParams = new LinkedHashMap<>();
+            if (def.defaultParams() != null) {
+                namedParams.putAll(def.defaultParams());
+            }
+            Map<String, Object> bodyMap = request.bodyAsMap();
+            List<Object> positionalParams = new ArrayList<>();
+            if (!bodyMap.isEmpty()) {
+                Object paramsObj = bodyMap.get("params");
+                if (paramsObj instanceof List<?> list) {
+                    positionalParams.addAll(list);
+                } else if (bodyMap.get("namedParams") instanceof Map<?, ?> nm) {
+                    for (Map.Entry<?, ?> e : nm.entrySet()) {
+                        if (e.getKey() != null) namedParams.put(String.valueOf(e.getKey()), e.getValue());
+                    }
+                } else {
+                    namedParams.putAll(bodyMap);
+                }
+            }
+            namedParams.putAll(request.getQueryParams());
+            namedParams.putAll(request.getPathParams());
+            int maxRows = parseInt(request.queryParam("maxRows"), 500);
+            ProcedureExecutionResult res = sqlObjectService.executeProcedure(
+                    dsId, procName, namedParams, positionalParams, maxRows);
+            return EndpointResponse.ok(res);
+        } catch (SecurityException e) {
+            return EndpointResponse.error(403, e.getMessage());
+        } catch (IllegalArgumentException | UnsupportedOperationException e) {
+            return EndpointResponse.error(400, e.getMessage());
+        } catch (Exception e) {
+            return EndpointResponse.error(500, "PROCEDURE error: " + e.getMessage());
         }
     }
 

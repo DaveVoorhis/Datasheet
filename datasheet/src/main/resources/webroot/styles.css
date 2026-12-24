@@ -13084,5 +13084,112 @@ a:focus-visible,
     color: var(--err, #ef4444);
 }
 
+/* ==================== SQL Views, Stored Procedures & Generalized Migrator ==================== */
+
+.ds-badge.view {
+    background: rgba(var(--teal-rgb), 0.16);
+    color: var(--teal-text);
+    border: 1px solid rgba(var(--teal-rgb), 0.35);
+}
+
+.ds-badge.proc {
+    background: rgba(var(--purple-rgb), 0.16);
+    color: var(--purple-text);
+    border: 1px solid rgba(var(--purple-rgb), 0.35);
+}
+
+.sql-proc-params-form {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.sql-proc-param-row {
+    display: grid;
+    grid-template-columns: minmax(160px, 240px) 1fr;
+    align-items: center;
+    gap: 10px;
+}
+
+.sql-proc-param-label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12px;
+    color: var(--text);
+}
+
+.sql-proc-run-bar {
+    display: flex;
+    align-items: flex-end;
+    gap: 10px;
+    margin-top: 10px;
+}
+
+.sql-proc-maxrows-field {
+    width: 110px;
+}
+
+.sql-proc-output-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.sql-proc-kv-card {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 8px 10px;
+    background: var(--panel-alt);
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+}
+
+.sql-proc-return-val {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 13px;
+    color: var(--ok-text);
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.sql-proc-rs-wrap {
+    overflow-x: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.sql-proc-result-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+}
+
+.sql-proc-result-table th,
+.sql-proc-result-table td {
+    padding: 5px 8px;
+    border: 1px solid var(--border-subtle);
+    text-align: left;
+    vertical-align: top;
+}
+
+.sql-proc-result-table th {
+    background: var(--panel-alt);
+    color: var(--text-strong);
+    font-weight: 600;
+}
+
+.migrator-col-override-table input[type="text"],
+.migrator-col-override-table select {
+    width: 100%;
+    min-width: 100px;
+    padding: 3px 6px;
+    font-size: 12px;
+}
+
+
 
 

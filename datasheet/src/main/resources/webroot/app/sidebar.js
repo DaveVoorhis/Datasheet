@@ -156,6 +156,13 @@ async function restoreLastDisplayedView(data, candidate) {
         if (!matchedTable) return false;
         return Boolean(await openSqlTable(ds.id, matchedTable, { revealNav: false, suppressErrorBanner: true }));
     }
+    if (kind === "sql-proc") {
+        const ds = (data.datasources || []).find(d => String(d.id || "").toLowerCase() === idLower);
+        if (!ds || !tableLower) return false;
+        const matchedProc = (ds.procedures || []).find(p => String(p.name || "").toLowerCase() === tableLower);
+        if (!matchedProc) return false;
+        return Boolean(await appActions.openSqlProcedureView?.(ds.id, matchedProc.name, { revealNav: false, suppressErrorBanner: true }));
+    }
     if (kind === "erd") {
         const ds = (data.datasources || []).find(d => String(d.id || "").toLowerCase() === idLower);
         if (!ds) return false;
@@ -358,6 +365,17 @@ export async function loadCellInfo(options = {}) {
         appActions.syncMigratorUiFromCellInfo?.();
     }
 
+    if (state.activeView && state.activeView.kind === "sql-proc") {
+        const ds = (data.datasources || []).find(
+            d => String(d.id || "").toLowerCase() === String(state.activeView.id || "").toLowerCase()
+        );
+        const proc = ds?.procedures?.find(
+            p => String(p.name || "").toLowerCase() === String(state.activeView.table || "").toLowerCase()
+        );
+        if (!ds || !proc) {
+            clearWorkspaceGrid({ clearLastDisplayed: true });
+        }
+    }
     if (state.activeView && state.activeView.kind === "derived") {
         const updated = (data.derivedDatasources || []).find(d => d.id === state.activeView.id);
         if (updated) {
@@ -762,21 +780,68 @@ export async function renderSidebar(info) {
             isMutation: false
         });
         const tables = (tRes.ok && tRes.data.tables) ? tRes.data.tables : [];
+        const tableTypes = (tRes.ok && tRes.data.tableTypes) ? tRes.data.tableTypes : {};
+        const views = (tRes.ok && Array.isArray(tRes.data.views)) ? tRes.data.views : [];
+        const procedures = (tRes.ok && Array.isArray(tRes.data.procedures)) ? tRes.data.procedures : [];
+        const supportsProcs = Boolean(tRes.ok && tRes.data.supportsStoredProcedures);
         ds.tables = tables;
+        ds.tableTypes = tableTypes;
+        ds.views = views;
+        ds.procedures = procedures;
+        ds.supportsStoredProcedures = supportsProcs;
+
+        if (!ds.readOnly) {
+            const addViewBtn = document.createElement("button");
+            addViewBtn.type = "button";
+            addViewBtn.className = "btn-mini sql-add-view-btn";
+            addViewBtn.textContent = "+ View";
+            addViewBtn.title = `Create a native SQL database view in ${ds.id}`;
+            addViewBtn.addEventListener("click", () => void appActions.openCreateSqlViewModal?.(ds.id));
+            const editIdx = actions.indexOf(editDbBtn);
+            actions.splice(editIdx >= 0 ? editIdx : actions.length, 0, addViewBtn);
+
+            if (supportsProcs) {
+                const addProcBtn = document.createElement("button");
+                addProcBtn.type = "button";
+                addProcBtn.className = "btn-mini sql-add-proc-btn";
+                addProcBtn.textContent = "+ Proc";
+                addProcBtn.title = `Create a stored procedure or function in ${ds.id}`;
+                addProcBtn.addEventListener("click", () => void appActions.openCreateProcedureModal?.(ds.id));
+                const nextEditIdx = actions.indexOf(editDbBtn);
+                actions.splice(nextEditIdx >= 0 ? nextEditIdx : actions.length, 0, addProcBtn);
+            }
+        }
 
         const children = [];
-        if (tables.length === 0) {
+        if (tables.length === 0 && procedures.length === 0) {
             const empty = document.createElement("div");
             empty.className = "nav-empty";
             empty.textContent = tRes.networkError ? "Unavailable (offline)" : "No tables yet — click + Table";
             children.push(empty);
         }
         for (const table of tables) {
+            const tType = String(tableTypes[table] || "TABLE").toUpperCase();
+            const isView = tType === "VIEW";
             const btn = document.createElement("button");
             btn.className = "nav-item";
             btn.dataset.navKey = `sql:${ds.id}:${table}`;
-            btn.innerHTML = `<span>${escapeHtml(table)}</span><span class="col-type">SQL</span>`;
+            btn.dataset.sqlType = isView ? "VIEW" : "TABLE";
+            btn.innerHTML = isView
+                ? `<span>${escapeHtml(table)}</span><span class="ds-badge view">VIEW</span>`
+                : `<span>${escapeHtml(table)}</span><span class="col-type">SQL</span>`;
             btn.addEventListener("click", () => openSqlTable(ds.id, table));
+            children.push(btn);
+        }
+        for (const proc of procedures) {
+            const rType = String(proc.routineType || "PROCEDURE").toUpperCase();
+            const badge = rType === "FUNCTION" ? "FUNC" : "PROC";
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "nav-item";
+            btn.dataset.navKey = `sql-proc:${ds.id}:${proc.name}`;
+            btn.title = `${rType}: ${ds.id}.${proc.name}${proc.returnType ? ` -> ${proc.returnType}` : ""}`;
+            btn.innerHTML = `<span>${escapeHtml(proc.name)}</span><span class="ds-badge proc">${badge}</span>`;
+            btn.addEventListener("click", () => void appActions.openSqlProcedureView?.(ds.id, proc.name, { meta: proc }));
             children.push(btn);
         }
         els.sqlNav.appendChild(buildCollapsibleNavGroup({

@@ -4,16 +4,26 @@ import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.reldb.datasheet.catalog.DatasourceCatalog;
 import org.reldb.datasheet.catalog.DatasourceConfig;
+import org.reldb.datasheet.catalog.ForeignKeySpec;
 import org.reldb.datasheet.catalog.SchemaIntrospector;
-import org.reldb.datasheet.store.DatasourceRenameSupport;
+import org.reldb.datasheet.catalog.SqlObjectService;
+import org.reldb.datasheet.catalog.SqlViewMetadata;
+import org.reldb.datasheet.derived.DerivedDataService;
 import org.reldb.datasheet.derived.DerivedDatasourceCatalog;
+import org.reldb.datasheet.derived.DerivedDatasourceConfig;
+import org.reldb.datasheet.derived.ViewParameterSupport;
 import org.reldb.datasheet.endpoint.EndpointRegistry;
 import org.reldb.datasheet.endpoint.GitEndpointManifestLoader;
 import org.reldb.datasheet.execution.HookRegistry;
+import org.reldb.datasheet.file.FileDataService;
+import org.reldb.datasheet.file.FileDatasourceCatalog;
+import org.reldb.datasheet.file.FileDatasourceConfig;
+import org.reldb.datasheet.file.FileDatasourceFormat;
 import org.reldb.datasheet.form.FormService;
 import org.reldb.datasheet.git.GitRepositoryManager;
 import org.reldb.datasheet.iam.IamService;
 import org.reldb.datasheet.lookup.LookupRegistry;
+import org.reldb.datasheet.migration.LiquibaseMigrationService;
 import org.reldb.datasheet.migrator.DbmsDialect.ColumnBlueprint;
 import org.reldb.datasheet.migrator.DbmsDialect.IndexBlueprint;
 import org.reldb.datasheet.migrator.DbmsDialect.TableBlueprint;
@@ -21,9 +31,19 @@ import org.reldb.datasheet.migrator.MigrationPlan.PlannedColumn;
 import org.reldb.datasheet.migrator.MigrationPlan.PlannedForeignKey;
 import org.reldb.datasheet.migrator.MigrationPlan.PlannedIndex;
 import org.reldb.datasheet.migrator.MigrationPlan.PlannedTable;
+import org.reldb.datasheet.migrator.MigrationPlan.PlannedView;
+import org.reldb.datasheet.migrator.MigrationRequest.ColumnOverride;
+import org.reldb.datasheet.migrator.MigrationRequest.NewDatasheetViewSpec;
+import org.reldb.datasheet.migrator.MigrationRequest.NewFileTargetSpec;
+import org.reldb.datasheet.migrator.MigrationRequest.NewSqlDatabaseSpec;
 import org.reldb.datasheet.migrator.MigrationResult.TableMigrationResult;
+import org.reldb.datasheet.migrator.MigrationResult.ViewMigrationResult;
+import org.reldb.datasheet.provider.DataProviderRegistry;
+import org.reldb.datasheet.provider.GridDataProvider;
 import org.reldb.datasheet.report.ReportService;
 import org.reldb.datasheet.resource.ExposedResourceService;
+import org.reldb.datasheet.sdk.QueryResult;
+import org.reldb.datasheet.store.DatasourceRenameSupport;
 import org.reldb.datasheet.stream.GridEventBus;
 import org.reldb.datasheet.type.DatasheetTypeService;
 import org.reldb.datasheet.update.UpdateCatalog;
@@ -86,6 +106,12 @@ public class DatabaseMigratorService {
     @Setter private volatile GitEndpointManifestLoader manifestLoader;
     @Setter private volatile GridEventBus eventBus;
     @Setter private volatile IamService iamService;
+    @Setter private volatile LiquibaseMigrationService migrationService;
+    @Setter private volatile SqlObjectService sqlObjectService;
+    @Setter private volatile DataProviderRegistry providerRegistry;
+    @Setter private volatile DerivedDataService derivedDataService;
+    @Setter private volatile FileDatasourceCatalog fileCatalog;
+    @Setter private volatile FileDataService fileDataService;
 
     public DatabaseMigratorService(DatasourceCatalog catalog, SchemaIntrospector introspector) {
         this.catalog = Objects.requireNonNull(catalog, "catalog must not be null");
@@ -96,12 +122,22 @@ public class DatabaseMigratorService {
             MigrationPlan publicPlan,
             DbmsDialect sourceDialect,
             DbmsDialect targetDialect,
+            boolean sourceIsSql,
+            String sourceKind,
+            String targetKind,
+            String resolvedSourceDs,
+            String resolvedSourceTable,
             List<TableBlueprint> orderedBlueprints,
+            Map<String, List<ColumnBlueprint>> sourceColsBySourceLower,
             Map<String, String> actionBySourceLower,
             Map<String, List<PlannedForeignKey>> plannedFksBySourceLower,
             Map<String, Long> rowCountBySourceLower,
             Map<String, String> targetTableByLower,
-            Set<String> allSourceBaseTablesLower) {
+            Set<String> allSourceBaseTablesLower,
+            List<PlannedView> plannedViews,
+            DatasourceConfig pendingNewSqlDb,
+            FileDatasourceConfig pendingNewFileCfg,
+            DerivedDatasourceConfig pendingNewDatasheetView) {
     }
 
     public MigrationPlan plan(MigrationRequest rawRequest) throws SQLException {
@@ -114,19 +150,40 @@ public class DatabaseMigratorService {
         }
         Objects.requireNonNull(rawRequest, "Migration request must not be null");
         String sourceDs = requireNonBlank(rawRequest.sourceDatasourceId(), "sourceDatasourceId");
-        String targetDs = requireNonBlank(rawRequest.targetDatasourceId(), "targetDatasourceId");
+        String targetKind = rawRequest.normalizedTargetKind();
+        String targetDs = resolveLockTargetId(rawRequest, targetKind, sourceDs);
 
         // Lock datasources in deterministic alphabetical order to prevent deadlocks
         String firstKey = sourceDs.compareToIgnoreCase(targetDs) <= 0 ? sourceDs : targetDs;
         String secondKey = sourceDs.compareToIgnoreCase(targetDs) <= 0 ? targetDs : sourceDs;
         synchronized (lockFor(firstKey)) {
             synchronized (lockFor(secondKey)) {
-                return executeLocked(rawRequest, sourceDs, targetDs);
+                return executeLocked(rawRequest);
             }
         }
     }
 
-    private MigrationResult executeLocked(MigrationRequest rawRequest, String sourceDs, String targetDs)
+    private static String resolveLockTargetId(MigrationRequest req, String targetKind, String sourceDs) {
+        if (MigrationRequest.TARGET_NEW_SQL_DATABASE.equals(targetKind)) {
+            return (req.newSqlDatabase() != null && req.newSqlDatabase().id() != null && !req.newSqlDatabase().id().isBlank())
+                    ? req.newSqlDatabase().id().trim()
+                    : (req.targetDatasourceId() != null && !req.targetDatasourceId().isBlank()
+                            ? req.targetDatasourceId().trim() : "__new_db__");
+        }
+        if (MigrationRequest.TARGET_FILE_DATASOURCE.equals(targetKind)) {
+            return (req.newFileTarget() != null && req.newFileTarget().id() != null && !req.newFileTarget().id().isBlank())
+                    ? "file:" + req.newFileTarget().id().trim()
+                    : "__new_file__";
+        }
+        if (MigrationRequest.TARGET_DATASHEET_VIEW.equals(targetKind)) {
+            return DerivedDatasourceConfig.DATASOURCE_ID;
+        }
+        return (req.targetDatasourceId() != null && !req.targetDatasourceId().isBlank())
+                ? req.targetDatasourceId().trim()
+                : sourceDs;
+    }
+
+    private MigrationResult executeLocked(MigrationRequest rawRequest)
             throws SQLException {
         Instant started = Instant.now();
         InternalPlan internal = buildInternalPlan(rawRequest);
@@ -135,12 +192,38 @@ public class DatabaseMigratorService {
         if (!plan.canExecute()) {
             String msg = String.join("; ", plan.errors());
             boolean conflictOrReadOnly = plan.tables().stream().anyMatch(t -> "CONFLICT".equals(t.action()))
+                    || plan.views().stream().anyMatch(v -> "CONFLICT".equals(v.action()))
                     || plan.errors().stream().anyMatch(e -> e.toLowerCase(Locale.ROOT).contains("already exists")
                             || e.toLowerCase(Locale.ROOT).contains("read-only"));
             if (conflictOrReadOnly) {
                 throw new IllegalStateException("Migration blocked: " + msg);
             }
             throw new IllegalArgumentException("Migration plan is invalid: " + msg);
+        }
+
+        return switch (internal.targetKind()) {
+            case MigrationRequest.TARGET_FILE_DATASOURCE -> executeToFileTarget(rawRequest, internal, started);
+            case MigrationRequest.TARGET_SQL_VIEW -> executeToSqlViewTarget(rawRequest, internal, started);
+            case MigrationRequest.TARGET_DATASHEET_VIEW -> executeToDatasheetViewTarget(rawRequest, internal, started);
+            default -> executeToSqlTarget(rawRequest, internal, started);
+        };
+    }
+
+    private MigrationResult executeToSqlTarget(MigrationRequest rawRequest, InternalPlan internal, Instant started)
+            throws SQLException {
+        MigrationPlan plan = internal.publicPlan();
+        String sourceDs = internal.resolvedSourceDs();
+        String targetDs = plan.targetDatasourceId();
+        boolean isNewSqlDb = MigrationRequest.TARGET_NEW_SQL_DATABASE.equals(internal.targetKind());
+        boolean registeredNewDb = false;
+
+        if (isNewSqlDb) {
+            if (internal.pendingNewSqlDb() == null) {
+                throw new IllegalArgumentException("newSqlDatabase specification is required");
+            }
+            catalog.register(internal.pendingNewSqlDb());
+            registeredNewDb = true;
+            targetDs = internal.pendingNewSqlDb().id();
         }
 
         DbmsDialect srcDialect = internal.sourceDialect();
@@ -155,12 +238,15 @@ public class DatabaseMigratorService {
 
         List<String> warnings = new ArrayList<>(plan.warnings());
         List<String> newlyCreatedTables = new ArrayList<>();
+        List<String> liquibaseChangeSetIds = new ArrayList<>();
         Map<String, TableMigrationResult> resultBySourceLower = new LinkedHashMap<>();
+        List<ViewMigrationResult> viewResults = new ArrayList<>();
         int tablesMigrated = 0;
         int tablesSkipped = 0;
         long totalRowsCopied = 0L;
         int totalFksCreated = 0;
         int totalIndexesCreated = 0;
+        int viewsMigrated = 0;
 
         List<TableBlueprint> toProcess = new ArrayList<>();
         List<TableBlueprint> toCreateOrReplace = new ArrayList<>();
@@ -187,22 +273,25 @@ public class DatabaseMigratorService {
             }
         }
 
-        // Phases 1–3: Target schema prep, streaming row transfer, indexes & deferred FKs
+        // Phases 1–3: Target schema prep (via Liquibase), streaming row transfer, indexes & deferred FKs (via Liquibase)
         try {
-            // Phase 1: Drop replaced target tables (reverse target FK order) and create tables
             if (!toReplace.isEmpty()) {
                 List<String> replaceTargetOrder = orderTargetTablesForDrop(targetDs, toReplace);
-                try (Connection tgtConn = catalog.getConnection(targetDs)) {
-                    if (tgtDialect == DbmsDialect.SQLITE) {
-                        disableSqliteForeignKeys(tgtConn);
-                    }
-                    try (Statement st = tgtConn.createStatement()) {
-                        for (String existingTargetName : replaceTargetOrder) {
-                            st.execute(tgtDialect.buildDropTableDdl(existingTargetName));
-                        }
-                    } finally {
+                if (migrationService != null) {
+                    liquibaseChangeSetIds.addAll(migrationService.dropTablesForMigrator(targetDs, replaceTargetOrder));
+                } else {
+                    try (Connection tgtConn = catalog.getConnection(targetDs)) {
                         if (tgtDialect == DbmsDialect.SQLITE) {
-                            execPragmaQuietly(tgtConn, "PRAGMA foreign_keys = ON");
+                            disableSqliteForeignKeys(tgtConn);
+                        }
+                        try (Statement st = tgtConn.createStatement()) {
+                            for (String existingTargetName : replaceTargetOrder) {
+                                st.execute(tgtDialect.buildDropTableDdl(existingTargetName));
+                            }
+                        } finally {
+                            if (tgtDialect == DbmsDialect.SQLITE) {
+                                execPragmaQuietly(tgtConn, "PRAGMA foreign_keys = ON");
+                            }
                         }
                     }
                 }
@@ -210,38 +299,52 @@ public class DatabaseMigratorService {
 
             if (!toCreateOrReplace.isEmpty()) {
                 boolean inlineFks = includeFks && tgtDialect == DbmsDialect.SQLITE;
-                try (Connection tgtConn = catalog.getConnection(targetDs);
-                     Statement st = tgtConn.createStatement()) {
-                    for (TableBlueprint bp : toCreateOrReplace) {
-                        String ddl = tgtDialect.buildCreateTableDdl(
-                                applyIncludedFks(bp, internal.plannedFksBySourceLower().get(bp.sourceTable().toLowerCase(Locale.ROOT))),
-                                inlineFks, srcDialect, typeService, null);
-                        st.execute(ddl);
-                        newlyCreatedTables.add(bp.targetTable());
-                        if (inlineFks) {
-                            // Count inline FKs created on SQLite
-                            int fkCount = (int) internal.plannedFksBySourceLower()
-                                    .getOrDefault(bp.sourceTable().toLowerCase(Locale.ROOT), List.of())
-                                    .stream().filter(PlannedForeignKey::included).count();
-                            totalFksCreated += fkCount;
+                List<TableBlueprint> createBps = toCreateOrReplace.stream()
+                        .map(bp -> applyIncludedFks(bp,
+                                internal.plannedFksBySourceLower().get(bp.sourceTable().toLowerCase(Locale.ROOT))))
+                        .toList();
+                if (migrationService != null) {
+                    liquibaseChangeSetIds.addAll(migrationService.createTablesFromBlueprints(
+                            targetDs, tgtDialect, srcDialect, createBps, inlineFks));
+                } else {
+                    try (Connection tgtConn = catalog.getConnection(targetDs);
+                         Statement st = tgtConn.createStatement()) {
+                        for (TableBlueprint bp : createBps) {
+                            st.execute(tgtDialect.buildCreateTableDdl(bp, inlineFks, srcDialect, typeService, null));
                         }
+                    }
+                }
+                for (TableBlueprint bp : toCreateOrReplace) {
+                    newlyCreatedTables.add(bp.targetTable());
+                    if (inlineFks) {
+                        int fkCount = (int) internal.plannedFksBySourceLower()
+                                .getOrDefault(bp.sourceTable().toLowerCase(Locale.ROOT), List.of())
+                                .stream().filter(PlannedForeignKey::included).count();
+                        totalFksCreated += fkCount;
                     }
                 }
             }
 
-            // Phase 2: Streaming batched row transfer
+            // Phase 2: Streaming batched row transfer (SQL or non-SQL provider)
             for (TableBlueprint bp : toProcess) {
                 String srcLower = bp.sourceTable().toLowerCase(Locale.ROOT);
-                String action = internal.actionBySourceLower().get(srcLower);
+                String action = internal.actionBySourceLower().getOrDefault(srcLower, "CREATE");
                 long srcCount = internal.rowCountBySourceLower().getOrDefault(srcLower, 0L);
                 long rowsCopied = 0L;
                 long targetAfter;
                 boolean countVerified = true;
                 String note;
 
+                List<ColumnBlueprint> srcCols = internal.sourceColsBySourceLower()
+                        .getOrDefault(srcLower, bp.columns());
+
                 if (copyData) {
-                    TransferOutcome outcome = transferTableData(
-                            sourceDs, targetDs, srcDialect, tgtDialect, bp, action, batchSize, includeFks, warnings);
+                    TransferOutcome outcome = internal.sourceIsSql()
+                            ? transferTableData(
+                                    sourceDs, targetDs, srcDialect, tgtDialect, bp, srcCols, action, batchSize, includeFks, warnings)
+                            : transferProviderData(
+                                    sourceDs, targetDs, tgtDialect, bp, srcCols, rawRequest.effectiveSourceParams(),
+                                    action, batchSize, includeFks, warnings);
                     rowsCopied = outcome.rowsCopied();
                     targetAfter = outcome.targetRowsAfter();
                     countVerified = outcome.countVerified();
@@ -268,33 +371,65 @@ public class DatabaseMigratorService {
                 tablesMigrated++;
             }
 
-            // Phase 3: Secondary indexes and deferred foreign keys (non-SQLite)
+            // Phase 3: Secondary indexes and deferred foreign keys via Liquibase
             if (includeIndexes && !toCreateOrReplace.isEmpty()) {
-                try (Connection tgtConn = catalog.getConnection(targetDs);
-                     Statement st = tgtConn.createStatement()) {
-                    for (TableBlueprint bp : toCreateOrReplace) {
-                        if (bp.indexes() == null || bp.indexes().isEmpty()) {
-                            continue;
-                        }
-                        int createdForTable = 0;
+                List<Map.Entry<String, IndexBlueprint>> allIdxEntries = new ArrayList<>();
+                for (TableBlueprint bp : toCreateOrReplace) {
+                    if (bp.indexes() != null) {
                         for (IndexBlueprint idx : bp.indexes()) {
-                            try {
-                                st.execute(tgtDialect.buildCreateIndexDdl(bp.targetTable(), idx));
-                                createdForTable++;
-                                totalIndexesCreated++;
-                            } catch (SQLException e) {
-                                warnings.add("Skipped index '" + idx.targetName() + "' on '"
-                                        + bp.targetTable() + "': " + e.getMessage());
+                            allIdxEntries.add(Map.entry(bp.targetTable(), idx));
+                        }
+                    }
+                }
+                if (!allIdxEntries.isEmpty()) {
+                    List<Map.Entry<String, IndexBlueprint>> succeeded = new ArrayList<>();
+                    if (migrationService != null) {
+                        try {
+                            liquibaseChangeSetIds.addAll(
+                                    migrationService.createIndexesFromBlueprints(targetDs, allIdxEntries));
+                            succeeded.addAll(allIdxEntries);
+                        } catch (SQLException batchEx) {
+                            // Fall back to per-index creation so a single unsupported index becomes a warning
+                            for (Map.Entry<String, IndexBlueprint> entry : allIdxEntries) {
+                                try {
+                                    liquibaseChangeSetIds.addAll(
+                                            migrationService.createIndexesFromBlueprints(targetDs, List.of(entry)));
+                                    succeeded.add(entry);
+                                } catch (SQLException e) {
+                                    warnings.add("Skipped index '" + entry.getValue().targetName() + "' on '"
+                                            + entry.getKey() + "': " + e.getMessage());
+                                }
                             }
                         }
-                        if (createdForTable > 0) {
+                    } else {
+                        try (Connection tgtConn = catalog.getConnection(targetDs);
+                             Statement st = tgtConn.createStatement()) {
+                            for (Map.Entry<String, IndexBlueprint> entry : allIdxEntries) {
+                                try {
+                                    st.execute(tgtDialect.buildCreateIndexDdl(entry.getKey(), entry.getValue()));
+                                    succeeded.add(entry);
+                                } catch (SQLException e) {
+                                    warnings.add("Skipped index '" + entry.getValue().targetName() + "' on '"
+                                            + entry.getKey() + "': " + e.getMessage());
+                                }
+                            }
+                        }
+                    }
+                    Map<String, Integer> createdByTarget = new HashMap<>();
+                    for (Map.Entry<String, IndexBlueprint> entry : succeeded) {
+                        createdByTarget.merge(entry.getKey().toLowerCase(Locale.ROOT), 1, Integer::sum);
+                        totalIndexesCreated++;
+                    }
+                    for (TableBlueprint bp : toCreateOrReplace) {
+                        int c = createdByTarget.getOrDefault(bp.targetTable().toLowerCase(Locale.ROOT), 0);
+                        if (c > 0) {
                             String srcLower = bp.sourceTable().toLowerCase(Locale.ROOT);
                             TableMigrationResult prev = resultBySourceLower.get(srcLower);
                             if (prev != null) {
                                 resultBySourceLower.put(srcLower, new TableMigrationResult(
                                         prev.sourceTable(), prev.targetTable(), prev.action(),
                                         prev.sourceRows(), prev.rowsCopied(), prev.targetRowsAfter(),
-                                        prev.countVerified(), prev.foreignKeysCreated(), createdForTable,
+                                        prev.countVerified(), prev.foreignKeysCreated(), c,
                                         prev.sourceDropped(), prev.note()));
                             }
                         }
@@ -303,44 +438,95 @@ public class DatabaseMigratorService {
             }
 
             if (includeFks && tgtDialect != DbmsDialect.SQLITE && !toCreateOrReplace.isEmpty()) {
-                try (Connection tgtConn = catalog.getConnection(targetDs);
-                     Statement st = tgtConn.createStatement()) {
-                    for (TableBlueprint bp : toCreateOrReplace) {
-                        String srcLower = bp.sourceTable().toLowerCase(Locale.ROOT);
-                        List<PlannedForeignKey> fks = internal.plannedFksBySourceLower().getOrDefault(srcLower, List.of());
-                        int createdForTable = 0;
-                        for (PlannedForeignKey pfk : fks) {
-                            if (!pfk.included()) {
-                                continue;
-                            }
-                            ForeignKeyMetadata fkMeta = new ForeignKeyMetadata(
-                                    pfk.name(), pfk.columns(), pfk.referencedTable(),
-                                    pfk.referencedColumns(), pfk.onDelete(), pfk.onUpdate());
-                            String fkDdl = tgtDialect.buildAddForeignKeyDdl(bp.targetTable(), fkMeta, null);
-                            st.execute(fkDdl);
-                            createdForTable++;
-                            totalFksCreated++;
+                List<Map.Entry<String, ForeignKeySpec>> fkEntries = new ArrayList<>();
+                Map<String, Integer> fkCountByTarget = new HashMap<>();
+                for (TableBlueprint bp : toCreateOrReplace) {
+                    String srcLower = bp.sourceTable().toLowerCase(Locale.ROOT);
+                    List<PlannedForeignKey> fks = internal.plannedFksBySourceLower().getOrDefault(srcLower, List.of());
+                    for (PlannedForeignKey pfk : fks) {
+                        if (!pfk.included()) {
+                            continue;
                         }
-                        if (createdForTable > 0) {
+                        fkEntries.add(Map.entry(bp.targetTable(), new ForeignKeySpec(
+                                pfk.name(), pfk.columns(), pfk.referencedTable(),
+                                pfk.referencedColumns(), pfk.onDelete(), pfk.onUpdate())));
+                        fkCountByTarget.merge(bp.targetTable().toLowerCase(Locale.ROOT), 1, Integer::sum);
+                        totalFksCreated++;
+                    }
+                }
+                if (!fkEntries.isEmpty()) {
+                    if (migrationService != null) {
+                        liquibaseChangeSetIds.addAll(migrationService.addForeignKeysFromMigrator(targetDs, fkEntries));
+                    } else {
+                        try (Connection tgtConn = catalog.getConnection(targetDs);
+                             Statement st = tgtConn.createStatement()) {
+                            for (Map.Entry<String, ForeignKeySpec> entry : fkEntries) {
+                                ForeignKeySpec spec = entry.getValue();
+                                ForeignKeyMetadata fkMeta = new ForeignKeyMetadata(
+                                        spec.name(), spec.columns(), spec.referencedTable(),
+                                        spec.referencedColumns(), spec.onDelete(), spec.onUpdate());
+                                st.execute(tgtDialect.buildAddForeignKeyDdl(entry.getKey(), fkMeta, null));
+                            }
+                        }
+                    }
+                    for (TableBlueprint bp : toCreateOrReplace) {
+                        int c = fkCountByTarget.getOrDefault(bp.targetTable().toLowerCase(Locale.ROOT), 0);
+                        if (c > 0) {
+                            String srcLower = bp.sourceTable().toLowerCase(Locale.ROOT);
                             TableMigrationResult prev = resultBySourceLower.get(srcLower);
                             if (prev != null) {
                                 resultBySourceLower.put(srcLower, new TableMigrationResult(
                                         prev.sourceTable(), prev.targetTable(), prev.action(),
                                         prev.sourceRows(), prev.rowsCopied(), prev.targetRowsAfter(),
-                                        prev.countVerified(), createdForTable, prev.indexesCreated(),
+                                        prev.countVerified(), c, prev.indexesCreated(),
                                         prev.sourceDropped(), prev.note()));
                             }
                         }
                     }
                 }
             }
+
+            // Phase 3b: Optional SQL Views (when includeSqlViews=true)
+            if (internal.plannedViews() != null && !internal.plannedViews().isEmpty() && migrationService != null) {
+                for (PlannedView pv : internal.plannedViews()) {
+                    if ("SKIP".equals(pv.action())) {
+                        viewResults.add(new ViewMigrationResult(
+                                pv.viewName(), pv.targetViewName(), "SKIP", pv.note()));
+                        continue;
+                    }
+                    try {
+                        boolean replace = "REPLACE".equals(pv.action());
+                        String csId = migrationService.createView(targetDs, pv.targetViewName(), pv.selectSql(), replace);
+                        liquibaseChangeSetIds.add(csId);
+                        viewsMigrated++;
+                        viewResults.add(new ViewMigrationResult(
+                                pv.viewName(), pv.targetViewName(), pv.action(), pv.note()));
+                    } catch (SQLException | RuntimeException e) {
+                        warnings.add("Failed migrating SQL view '" + pv.viewName() + "': " + e.getMessage());
+                        viewResults.add(new ViewMigrationResult(
+                                pv.viewName(), pv.targetViewName(), "FAILED", e.getMessage()));
+                    }
+                }
+            }
         } catch (SQLException | RuntimeException ex) {
             rollbackNewlyCreatedTables(targetDs, tgtDialect, newlyCreatedTables);
+            if (migrationService != null && !liquibaseChangeSetIds.isEmpty()) {
+                migrationService.rollbackChangeSets(targetDs, liquibaseChangeSetIds);
+            }
+            if (registeredNewDb) {
+                catalog.unregister(targetDs);
+            }
             throw ex;
         }
 
-        // Ensure target includedTables lists any newly created tables when autoIncludeTables=false
-        updateIncludedTablesOnAdd(targetDs, newlyCreatedTables);
+        // Ensure target includedTables lists any newly created tables/views when autoIncludeTables=false
+        List<String> createdObjectNames = new ArrayList<>(newlyCreatedTables);
+        for (ViewMigrationResult vr : viewResults) {
+            if (!"SKIP".equals(vr.action()) && !"FAILED".equals(vr.action())) {
+                createdObjectNames.add(vr.targetView());
+            }
+        }
+        updateIncludedTablesOnAdd(targetDs, createdObjectNames);
 
         // Build migrated table map (sourceLower -> targetTableName) for non-skipped tables
         Map<String, String> migratedTableMapLower = new LinkedHashMap<>();
@@ -352,7 +538,7 @@ public class DatabaseMigratorService {
         int customTypesCopied = 0;
         int autoGenCopied = 0;
         int lookupsCopied = 0;
-        if (copyMetadata && !toProcess.isEmpty()) {
+        if (copyMetadata && internal.sourceIsSql() && !toProcess.isEmpty()) {
             for (TableBlueprint bp : toProcess) {
                 if (typeService != null) {
                     int[] counts = typeService.copyTableBindings(sourceDs, bp.sourceTable(), targetDs, bp.targetTable());
@@ -370,12 +556,12 @@ public class DatabaseMigratorService {
         metadataCopied.put("autoGeneratedColumns", autoGenCopied);
         metadataCopied.put("lookups", lookupsCopied);
 
-        // Phase 5: Reference rewriting & source cleanup (MIGRATE mode only)
+        // Phase 5: Reference rewriting & source cleanup (MIGRATE mode only, SQL sources)
         Map<String, Integer> updatedReferences = emptyRefBreakdown();
         int sourceTablesDropped = 0;
         boolean sourceDisconnected = false;
 
-        if (isMigrate && !toProcess.isEmpty()) {
+        if (isMigrate && internal.sourceIsSql() && !toProcess.isEmpty()) {
             boolean allBaseTablesMigrated = isWholeDbScope
                     && !internal.allSourceBaseTablesLower().isEmpty()
                     && migratedTableMapLower.keySet().containsAll(internal.allSourceBaseTablesLower());
@@ -387,29 +573,36 @@ public class DatabaseMigratorService {
             if (rawRequest.dropsSourceTables()) {
                 List<TableBlueprint> dropOrder = new ArrayList<>(toProcess);
                 Collections.reverse(dropOrder);
-                try (Connection srcConn = catalog.getConnection(sourceDs);
-                     Statement st = srcConn.createStatement()) {
-                    for (TableBlueprint bp : dropOrder) {
-                        st.execute(srcDialect.buildDropTableDdl(bp.sourceTable()));
-                        sourceTablesDropped++;
-                        if (typeService != null) {
-                            typeService.dropTable(sourceDs, bp.sourceTable());
-                        }
-                        if (lookupRegistry != null) {
-                            lookupRegistry.dropTable(sourceDs, bp.sourceTable());
-                        }
-                        String srcLower = bp.sourceTable().toLowerCase(Locale.ROOT);
-                        TableMigrationResult prev = resultBySourceLower.get(srcLower);
-                        if (prev != null) {
-                            resultBySourceLower.put(srcLower, new TableMigrationResult(
-                                    prev.sourceTable(), prev.targetTable(), prev.action(),
-                                    prev.sourceRows(), prev.rowsCopied(), prev.targetRowsAfter(),
-                                    prev.countVerified(), prev.foreignKeysCreated(), prev.indexesCreated(),
-                                    true, prev.note()));
+                List<String> dropNames = dropOrder.stream().map(TableBlueprint::sourceTable).toList();
+                if (migrationService != null) {
+                    migrationService.dropTablesForMigrator(sourceDs, dropNames);
+                } else {
+                    try (Connection srcConn = catalog.getConnection(sourceDs);
+                         Statement st = srcConn.createStatement()) {
+                        for (String name : dropNames) {
+                            st.execute(srcDialect.buildDropTableDdl(name));
                         }
                     }
                 }
-                removeIncludedTablesOnDrop(sourceDs, dropOrder.stream().map(TableBlueprint::sourceTable).toList());
+                for (TableBlueprint bp : dropOrder) {
+                    sourceTablesDropped++;
+                    if (typeService != null) {
+                        typeService.dropTable(sourceDs, bp.sourceTable());
+                    }
+                    if (lookupRegistry != null) {
+                        lookupRegistry.dropTable(sourceDs, bp.sourceTable());
+                    }
+                    String srcLower = bp.sourceTable().toLowerCase(Locale.ROOT);
+                    TableMigrationResult prev = resultBySourceLower.get(srcLower);
+                    if (prev != null) {
+                        resultBySourceLower.put(srcLower, new TableMigrationResult(
+                                prev.sourceTable(), prev.targetTable(), prev.action(),
+                                prev.sourceRows(), prev.rowsCopied(), prev.targetRowsAfter(),
+                                prev.countVerified(), prev.foreignKeysCreated(), prev.indexesCreated(),
+                                true, prev.note()));
+                    }
+                }
+                removeIncludedTablesOnDrop(sourceDs, dropNames);
             }
 
             if (rawRequest.disconnectsSource()) {
@@ -428,15 +621,16 @@ public class DatabaseMigratorService {
         if (persistCb != null) {
             persistCb.run();
         }
-        publishEvents(sourceDs, targetDs, toProcess, newlyCreatedTables, sourceTablesDropped > 0, sourceDisconnected);
+        publishEvents(sourceDs, targetDs, toProcess, createdObjectNames, sourceTablesDropped > 0, sourceDisconnected);
 
         Instant finished = Instant.now();
         long durationMs = Duration.between(started, finished).toMillis();
         String status = warnings.isEmpty() ? "COMPLETED" : "COMPLETED_WITH_WARNINGS";
 
-        log.info("Migration {} {} ({} -> {}): {} migrated, {} skipped, {} rows, {} FKs, {} indexes, {}ms",
-                plan.mode(), plan.scope(), sourceDs, targetDs,
-                tablesMigrated, tablesSkipped, totalRowsCopied, totalFksCreated, totalIndexesCreated, durationMs);
+        log.info("Migration {} {} ({} -> {} [{}]): {} migrated, {} skipped, {} views, {} rows, {} FKs, {} indexes, {} Liquibase changeSet(s), {}ms",
+                plan.mode(), plan.scope(), sourceDs, targetDs, internal.targetKind(),
+                tablesMigrated, tablesSkipped, viewsMigrated, totalRowsCopied,
+                totalFksCreated, totalIndexesCreated, liquibaseChangeSetIds.size(), durationMs);
 
         return new MigrationResult(
                 status,
@@ -460,13 +654,261 @@ public class DatabaseMigratorService {
                 updatedReferences,
                 List.copyOf(resultBySourceLower.values()),
                 List.copyOf(warnings),
-                plan.ddlScript());
+                plan.ddlScript(),
+                internal.sourceKind(),
+                internal.targetKind(),
+                List.copyOf(liquibaseChangeSetIds),
+                viewsMigrated,
+                List.copyOf(viewResults),
+                isNewSqlDb ? targetDs : null,
+                isNewSqlDb ? MigrationRequest.TARGET_NEW_SQL_DATABASE : MigrationRequest.TARGET_SQL_TABLE);
+    }
+
+    // ==================== Non-SQL Target Executors ====================
+
+    private MigrationResult executeToFileTarget(MigrationRequest rawRequest, InternalPlan internal, Instant started)
+            throws SQLException {
+        if (fileDataService == null || fileCatalog == null) {
+            throw new IllegalStateException("File datasource services are not configured on DatabaseMigratorService");
+        }
+        FileDatasourceConfig fileCfg = internal.pendingNewFileCfg();
+        if (fileCfg == null) {
+            throw new IllegalArgumentException("newFileTarget specification is required");
+        }
+        MigrationPlan plan = internal.publicPlan();
+        String sourceDs = internal.resolvedSourceDs();
+        List<String> warnings = new ArrayList<>(plan.warnings());
+        List<FileDataService.TableExportData> exports = new ArrayList<>();
+        List<TableMigrationResult> tableResults = new ArrayList<>();
+        long totalRows = 0L;
+
+        for (TableBlueprint bp : internal.orderedBlueprints()) {
+            String srcLower = bp.sourceTable().toLowerCase(Locale.ROOT);
+            String action = internal.actionBySourceLower().getOrDefault(srcLower, "CREATE");
+            if ("SKIP".equals(action)) {
+                continue;
+            }
+            List<ColumnBlueprint> srcCols = internal.sourceColsBySourceLower().getOrDefault(srcLower, bp.columns());
+            List<String> targetColNames = bp.columns().stream().map(ColumnBlueprint::name).toList();
+            List<Map<String, Object>> rows = readAllRowsFromSource(
+                    sourceDs, internal.sourceIsSql(), internal.sourceDialect(),
+                    bp.sourceTable(), srcCols, bp.columns(), rawRequest.effectiveSourceParams(),
+                    plan.batchSize());
+            exports.add(new FileDataService.TableExportData(bp.targetTable(), targetColNames, rows));
+            totalRows += rows.size();
+            tableResults.add(new TableMigrationResult(
+                    bp.sourceTable(), bp.targetTable(), "CREATE",
+                    rows.size(), rows.size(), rows.size(), true, 0, 0, false,
+                    "Exported to " + fileCfg.fullDatasourceId()));
+        }
+
+        try {
+            fileDataService.writeNewFileFromTables(fileCfg, exports);
+        } catch (Exception e) {
+            throw new SQLException("Failed writing file target '" + fileCfg.filePath() + "': " + e.getMessage(), e);
+        }
+        fileCatalog.register(fileCfg);
+
+        Map<String, Integer> updatedReferences = emptyRefBreakdown();
+        if (MigrationRequest.MODE_MIGRATE.equals(plan.mode()) && plan.updateReferences()) {
+            Map<String, String> migratedMap = new LinkedHashMap<>();
+            for (TableBlueprint bp : internal.orderedBlueprints()) {
+                migratedMap.put(bp.sourceTable().toLowerCase(Locale.ROOT), bp.targetTable());
+            }
+            updatedReferences = migrateReferences(sourceDs, fileCfg.fullDatasourceId(), migratedMap,
+                    MigrationRequest.SCOPE_DATABASE.equals(plan.scope()));
+        }
+
+        Runnable persistCb = this.onPersist;
+        if (persistCb != null) {
+            persistCb.run();
+        }
+        if (eventBus != null) {
+            eventBus.publish("SCHEMA_CREATED", fileCfg.fullDatasourceId(),
+                    exports.size() == 1 ? exports.getFirst().tableName() : null);
+        }
+
+        Instant finished = Instant.now();
+        return new MigrationResult(
+                warnings.isEmpty() ? "COMPLETED" : "COMPLETED_WITH_WARNINGS",
+                plan.scope(), plan.mode(),
+                sourceDs, internal.sourceDialect().name(),
+                fileCfg.fullDatasourceId(), "FILE",
+                started.toString(), finished.toString(),
+                Duration.between(started, finished).toMillis(),
+                tableResults.size(), 0, totalRows, 0, 0,
+                Map.of("customTypes", 0, "autoGeneratedColumns", 0, "lookups", 0),
+                0, false, updatedReferences, tableResults, List.copyOf(warnings), "",
+                internal.sourceKind(), MigrationRequest.TARGET_FILE_DATASOURCE,
+                List.of(), 0, List.of(),
+                fileCfg.fullDatasourceId(), MigrationRequest.TARGET_FILE_DATASOURCE);
+    }
+
+    private MigrationResult executeToSqlViewTarget(MigrationRequest rawRequest, InternalPlan internal, Instant started)
+            throws SQLException {
+        if (migrationService == null) {
+            throw new IllegalStateException("LiquibaseMigrationService is required to create SQL views");
+        }
+        MigrationPlan plan = internal.publicPlan();
+        String sourceDs = internal.resolvedSourceDs();
+        String targetDs = plan.targetDatasourceId();
+        List<String> warnings = new ArrayList<>(plan.warnings());
+        List<String> changeSetIds = new ArrayList<>();
+        List<ViewMigrationResult> viewResults = new ArrayList<>();
+        int viewsMigrated = 0;
+
+        for (PlannedView pv : internal.plannedViews()) {
+            if ("SKIP".equals(pv.action())) {
+                viewResults.add(new ViewMigrationResult(pv.viewName(), pv.targetViewName(), "SKIP", pv.note()));
+                continue;
+            }
+            boolean replace = "REPLACE".equals(pv.action());
+            String csId = migrationService.createView(targetDs, pv.targetViewName(), pv.selectSql(), replace);
+            changeSetIds.add(csId);
+            viewsMigrated++;
+            viewResults.add(new ViewMigrationResult(pv.viewName(), pv.targetViewName(), pv.action(), pv.note()));
+        }
+
+        List<String> createdViews = viewResults.stream()
+                .filter(v -> !"SKIP".equals(v.action()))
+                .map(ViewMigrationResult::targetView)
+                .toList();
+        updateIncludedTablesOnAdd(targetDs, createdViews);
+
+        Map<String, Integer> updatedReferences = emptyRefBreakdown();
+        int sourceDropped = 0;
+        boolean isMigrate = MigrationRequest.MODE_MIGRATE.equals(plan.mode());
+        if (isMigrate && viewsMigrated > 0) {
+            String srcObj = internal.resolvedSourceTable();
+            String tgtView = viewResults.getFirst().targetView();
+            if (plan.updateReferences() && srcObj != null) {
+                Map<String, String> map = Map.of(srcObj.toLowerCase(Locale.ROOT), tgtView);
+                updatedReferences = migrateReferences(sourceDs, targetDs, map, false);
+            }
+            if (rawRequest.dropsSourceTables() && srcObj != null) {
+                if (("VIEW".equalsIgnoreCase(internal.sourceKind())
+                        || "DERIVED".equalsIgnoreCase(internal.sourceKind())
+                        || DerivedDatasourceConfig.DATASOURCE_ID.equalsIgnoreCase(sourceDs))
+                        && derivedDataService != null) {
+                    if (derivedDataService.delete(srcObj)) {
+                        sourceDropped = 1;
+                    }
+                } else if (internal.sourceIsSql() && sqlObjectService != null) {
+                    sqlObjectService.dropView(sourceDs, srcObj);
+                    sourceDropped = 1;
+                }
+            }
+        }
+
+        Runnable persistCb = this.onPersist;
+        if (persistCb != null) {
+            persistCb.run();
+        }
+        if (eventBus != null && !createdViews.isEmpty()) {
+            eventBus.publish("SCHEMA_CREATED", targetDs, createdViews.getFirst());
+        }
+
+        Instant finished = Instant.now();
+        String firstCreated = createdViews.isEmpty() ? null : createdViews.getFirst();
+        return new MigrationResult(
+                warnings.isEmpty() ? "COMPLETED" : "COMPLETED_WITH_WARNINGS",
+                plan.scope(), plan.mode(),
+                sourceDs, internal.sourceDialect().name(),
+                targetDs, internal.targetDialect().name(),
+                started.toString(), finished.toString(),
+                Duration.between(started, finished).toMillis(),
+                0, 0, 0L, 0, 0,
+                Map.of("customTypes", 0, "autoGeneratedColumns", 0, "lookups", 0),
+                sourceDropped, false, updatedReferences,
+                List.of(), List.copyOf(warnings), plan.ddlScript(),
+                internal.sourceKind(), MigrationRequest.TARGET_SQL_VIEW,
+                List.copyOf(changeSetIds), viewsMigrated, List.copyOf(viewResults),
+                firstCreated, MigrationRequest.TARGET_SQL_VIEW);
+    }
+
+    private MigrationResult executeToDatasheetViewTarget(MigrationRequest rawRequest, InternalPlan internal, Instant started)
+            throws SQLException {
+        if (derivedDataService == null || derivedCatalog == null) {
+            throw new IllegalStateException("DerivedDataService is not configured on DatabaseMigratorService");
+        }
+        DerivedDatasourceConfig viewCfg = internal.pendingNewDatasheetView();
+        if (viewCfg == null) {
+            throw new IllegalArgumentException("Datasheet View specification could not be constructed");
+        }
+        MigrationPlan plan = internal.publicPlan();
+        String sourceDs = internal.resolvedSourceDs();
+        List<String> warnings = new ArrayList<>(plan.warnings());
+        List<ViewMigrationResult> viewResults = new ArrayList<>();
+        Map<String, Integer> updatedReferences = emptyRefBreakdown();
+        int viewsMigrated = 0;
+        int sourceDropped = 0;
+
+        PlannedView planned = internal.plannedViews().isEmpty() ? null : internal.plannedViews().getFirst();
+        if (planned != null && "SKIP".equals(planned.action())) {
+            viewResults.add(new ViewMigrationResult(
+                    planned.viewName(), planned.targetViewName(), "SKIP", planned.note()));
+        } else {
+            try {
+                derivedDataService.createOrUpdate(viewCfg, true, rawRequest.effectiveSourceParams());
+                viewsMigrated = 1;
+                viewResults.add(new ViewMigrationResult(
+                        planned != null ? planned.viewName() : internal.resolvedSourceTable(),
+                        viewCfg.id(),
+                        planned != null ? planned.action() : "CREATE",
+                        "Created Datasheet View views/" + viewCfg.id()));
+            } catch (Exception e) {
+                throw new SQLException("Failed creating Datasheet View '" + viewCfg.id() + "': " + e.getMessage(), e);
+            }
+
+            if (MigrationRequest.MODE_MIGRATE.equals(plan.mode())
+                    && plan.updateReferences()
+                    && internal.resolvedSourceTable() != null) {
+                Map<String, String> refMap = Map.of(
+                        internal.resolvedSourceTable().toLowerCase(Locale.ROOT), viewCfg.id());
+                updatedReferences = migrateReferences(
+                        sourceDs, DerivedDatasourceConfig.DATASOURCE_ID, refMap, false);
+            }
+
+            if (MigrationRequest.MODE_MIGRATE.equals(plan.mode())
+                    && rawRequest.dropsSourceTables()
+                    && internal.sourceIsSql()
+                    && sqlObjectService != null
+                    && internal.resolvedSourceTable() != null) {
+                sqlObjectService.dropView(sourceDs, internal.resolvedSourceTable());
+                sourceDropped = 1;
+            }
+        }
+
+        Runnable persistCb = this.onPersist;
+        if (persistCb != null) {
+            persistCb.run();
+        }
+        if (eventBus != null && viewsMigrated > 0) {
+            eventBus.publish("SCHEMA_CREATED", DerivedDatasourceConfig.DATASOURCE_ID, viewCfg.id());
+        }
+
+        Instant finished = Instant.now();
+        return new MigrationResult(
+                warnings.isEmpty() ? "COMPLETED" : "COMPLETED_WITH_WARNINGS",
+                plan.scope(), plan.mode(),
+                sourceDs, internal.sourceDialect().name(),
+                DerivedDatasourceConfig.DATASOURCE_ID, "DERIVED",
+                started.toString(), finished.toString(),
+                Duration.between(started, finished).toMillis(),
+                0, 0, 0L, 0, 0,
+                Map.of("customTypes", 0, "autoGeneratedColumns", 0, "lookups", 0),
+                sourceDropped, false, updatedReferences,
+                List.of(), List.copyOf(warnings), plan.ddlScript(),
+                internal.sourceKind(), MigrationRequest.TARGET_DATASHEET_VIEW,
+                List.of(), viewsMigrated, List.copyOf(viewResults),
+                viewCfg.id(), MigrationRequest.TARGET_DATASHEET_VIEW);
     }
 
     // ==================== Planning ====================
 
     private InternalPlan buildInternalPlan(MigrationRequest rawRequest) throws SQLException {
         Objects.requireNonNull(rawRequest, "Migration request must not be null");
+        String targetKind = rawRequest.normalizedTargetKind();
         String scope = rawRequest.normalizedScope();
         String mode = rawRequest.normalizedMode();
         String ifExists = rawRequest.normalizedIfTableExists();
@@ -475,23 +917,120 @@ public class DatabaseMigratorService {
         boolean includeFks = rawRequest.effectiveIncludeForeignKeys();
         boolean includeIndexes = rawRequest.effectiveIncludeIndexes();
         boolean copyMetadata = rawRequest.effectiveCopyMetadata();
+        boolean includeSqlViews = rawRequest.effectiveIncludeSqlViews();
         boolean updateRefs = rawRequest.effectiveUpdateReferences();
         int batchSize = rawRequest.effectiveBatchSize();
 
-        String sourceDs = requireNonBlank(rawRequest.sourceDatasourceId(), "sourceDatasourceId");
-        String targetDs = requireNonBlank(rawRequest.targetDatasourceId(), "targetDatasourceId");
+        String rawSourceDs = requireNonBlank(rawRequest.sourceDatasourceId(), "sourceDatasourceId");
+        String rawSourceTable = rawRequest.sourceTable();
+        // Accept shorthand "views/<viewId>" as sourceDatasourceId
+        if (rawSourceDs.startsWith(DerivedDatasourceConfig.DATASOURCE_ID + "/")
+                && (rawSourceTable == null || rawSourceTable.isBlank())) {
+            rawSourceTable = rawSourceDs.substring((DerivedDatasourceConfig.DATASOURCE_ID + "/").length()).trim();
+            rawSourceDs = DerivedDatasourceConfig.DATASOURCE_ID;
+            scope = MigrationRequest.SCOPE_TABLE;
+        }
 
-        DatasourceConfig sourceCfg = catalog.getConfig(sourceDs);
-        DatasourceConfig targetCfg = catalog.getConfig(targetDs);
+        boolean sourceIsSql = catalog.exists(rawSourceDs);
+        String sourceKind = sourceIsSql ? "SQL" : resolveNonSqlSourceKind(rawSourceDs);
 
-        String sourceProduct = safeProductName(sourceDs);
-        String targetProduct = safeProductName(targetDs);
-        DbmsDialect srcDialect = DbmsDialect.detect(sourceProduct, sourceCfg.jdbcUrl());
-        DbmsDialect tgtDialect = DbmsDialect.detect(targetProduct, targetCfg.jdbcUrl());
+        if (MigrationRequest.TARGET_SQL_VIEW.equals(targetKind)) {
+            return buildPlanToSqlView(rawRequest, rawSourceDs, rawSourceTable, sourceIsSql, sourceKind,
+                    mode, ifExists, sourceAction, updateRefs, batchSize);
+        }
+        if (MigrationRequest.TARGET_DATASHEET_VIEW.equals(targetKind)) {
+            return buildPlanToDatasheetView(rawRequest, rawSourceDs, rawSourceTable, sourceIsSql, sourceKind,
+                    mode, ifExists, sourceAction, updateRefs, batchSize);
+        }
+        if (MigrationRequest.TARGET_FILE_DATASOURCE.equals(targetKind)) {
+            return buildPlanToFileTarget(rawRequest, scope, mode, rawSourceDs, rawSourceTable, sourceIsSql, sourceKind,
+                    ifExists, sourceAction, copyData, updateRefs, batchSize);
+        }
 
+        boolean isNewSqlDb = MigrationRequest.TARGET_NEW_SQL_DATABASE.equals(targetKind);
+        String targetDs;
+        DatasourceConfig targetCfg;
+        DatasourceConfig pendingNewSqlDb = null;
+        String targetProduct;
+        DbmsDialect tgtDialect;
         List<String> errors = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
+
+        if (isNewSqlDb) {
+            NewSqlDatabaseSpec spec = rawRequest.newSqlDatabase();
+            String newId = (spec != null && spec.id() != null && !spec.id().isBlank())
+                    ? spec.id().trim()
+                    : (rawRequest.targetDatasourceId() != null ? rawRequest.targetDatasourceId().trim() : "");
+            if (newId.isBlank()) {
+                errors.add("newSqlDatabase.id is required when targetKind is NEW_SQL_DATABASE.");
+                newId = "new_db";
+            } else if (catalog.exists(newId)) {
+                errors.add("SQL datasource '" + newId + "' already exists.");
+            }
+            String slug = newId.replaceAll("[^A-Za-z0-9_-]+", "_").replaceAll("^_+|_+$", "");
+            if (slug.isEmpty()) slug = "new_db";
+            String jdbcUrl = (spec != null && spec.jdbcUrl() != null && !spec.jdbcUrl().isBlank())
+                    ? spec.jdbcUrl().trim()
+                    : "jdbc:sqlite:db/" + slug + ".db";
+            pendingNewSqlDb = new DatasourceConfig(
+                    newId, jdbcUrl,
+                    spec != null ? spec.username() : null,
+                    spec != null ? spec.password() : null,
+                    spec != null ? spec.driverClassName() : null,
+                    false, 4);
+            targetDs = newId;
+            targetCfg = pendingNewSqlDb;
+            targetProduct = guessProductFromJdbcUrl(jdbcUrl);
+            tgtDialect = DbmsDialect.detect(targetProduct, jdbcUrl);
+        } else {
+            targetDs = requireNonBlank(rawRequest.targetDatasourceId(), "targetDatasourceId");
+            targetCfg = catalog.getConfig(targetDs);
+            targetProduct = safeProductName(targetDs);
+            tgtDialect = DbmsDialect.detect(targetProduct, targetCfg.jdbcUrl());
+        }
+
+        if (sourceIsSql) {
+            return buildPlanFromSqlToSql(
+                    rawRequest, scope, mode, ifExists, sourceAction, targetKind, isNewSqlDb, pendingNewSqlDb,
+                    copyData, includeFks, includeIndexes, copyMetadata, includeSqlViews, updateRefs, batchSize,
+                    rawSourceDs, rawSourceTable, targetDs, targetCfg, targetProduct, tgtDialect, errors, warnings);
+        }
+        return buildPlanFromNonSqlToSql(
+                rawRequest, scope, mode, ifExists, sourceAction, targetKind, isNewSqlDb, pendingNewSqlDb,
+                copyData, includeFks, includeIndexes, updateRefs, batchSize,
+                rawSourceDs, rawSourceTable, sourceKind, targetDs, targetCfg, targetProduct, tgtDialect, errors, warnings);
+    }
+
+    private InternalPlan buildPlanFromSqlToSql(
+            MigrationRequest rawRequest,
+            String scope,
+            String mode,
+            String ifExists,
+            String sourceAction,
+            String targetKind,
+            boolean isNewSqlDb,
+            DatasourceConfig pendingNewSqlDb,
+            boolean copyData,
+            boolean includeFks,
+            boolean includeIndexes,
+            boolean copyMetadata,
+            boolean includeSqlViews,
+            boolean updateRefs,
+            int batchSize,
+            String sourceDs,
+            String rawSourceTable,
+            String targetDs,
+            DatasourceConfig targetCfg,
+            String targetProduct,
+            DbmsDialect tgtDialect,
+            List<String> errors,
+            List<String> warnings) throws SQLException {
+
+        DatasourceConfig sourceCfg = catalog.getConfig(sourceDs);
+        String sourceProduct = safeProductName(sourceDs);
+        DbmsDialect srcDialect = DbmsDialect.detect(sourceProduct, sourceCfg.jdbcUrl());
         List<String> skippedViews = new ArrayList<>();
+        List<PlannedView> plannedViews = new ArrayList<>();
 
         if (targetCfg.readOnly()) {
             errors.add("Target datasource '" + targetDs + "' is read-only.");
@@ -512,10 +1051,11 @@ public class DatabaseMigratorService {
         Set<String> allSourceBaseTablesLower = new LinkedHashSet<>();
 
         List<TableBlueprint> selectedBlueprints = new ArrayList<>();
+        Map<String, List<ColumnBlueprint>> sourceColsBySourceLower = new LinkedHashMap<>();
         Map<String, String> targetTableRenameLower = new LinkedHashMap<>();
 
         if (MigrationRequest.SCOPE_TABLE.equals(scope)) {
-            String srcTableReq = requireNonBlank(rawRequest.sourceTable(), "sourceTable");
+            String srcTableReq = requireNonBlank(rawSourceTable, "sourceTable");
             if (iamService != null) {
                 iamService.requireTablePermission(sourceDs, srcTableReq, "read");
             }
@@ -539,7 +1079,11 @@ public class DatabaseMigratorService {
                 allSourceBaseTablesLower.add(resolvedSrc.toLowerCase(Locale.ROOT));
             }
             targetTableRenameLower.put(resolvedSrc.toLowerCase(Locale.ROOT), tgtTable);
-            selectedBlueprints.add(buildBlueprint(sourceDs, srcDialect, meta, tgtTable));
+            TableBlueprint rawBp = buildBlueprint(sourceDs, srcDialect, meta, tgtTable);
+            AppliedOverrides applied = applyOverridesAndFks(
+                    rawBp, rawRequest.effectiveColumnOverrides(), rawRequest.effectiveAdditionalForeignKeys(), warnings);
+            selectedBlueprints.add(applied.blueprint());
+            sourceColsBySourceLower.put(resolvedSrc.toLowerCase(Locale.ROOT), applied.sourceColumns());
 
             // Populate remaining source base tables for FK-safety check when dropping source table
             if (rawRequest.dropsSourceTables()) {
@@ -561,18 +1105,54 @@ public class DatabaseMigratorService {
                 iamService.requireTablePermission(sourceDs, "*", "read");
             }
             Map<String, TableMetadata> baseByLower = new LinkedHashMap<>();
+            List<String> sourceViewNames = new ArrayList<>();
             for (String tbl : listedSourceTables) {
                 TableMetadata meta = enrichTableMeta(introspector.inspectTable(sourceDs, tbl));
                 if ("VIEW".equalsIgnoreCase(meta.tableType())) {
-                    skippedViews.add(meta.tableName());
+                    sourceViewNames.add(meta.tableName());
                 } else {
                     baseByLower.put(meta.tableName().toLowerCase(Locale.ROOT), meta);
                     allSourceBaseTablesLower.add(meta.tableName().toLowerCase(Locale.ROOT));
                     allSourceTableMetas.put(meta.tableName().toLowerCase(Locale.ROOT), meta);
                 }
             }
-            if (!skippedViews.isEmpty()) {
-                warnings.add("Skipped " + skippedViews.size() + " SQL view(s): " + String.join(", ", skippedViews));
+
+            if (includeSqlViews && sqlObjectService != null) {
+                Map<String, String> existingTargetTypes = isNewSqlDb
+                        ? Map.of()
+                        : introspector.discoverAllTablesWithTypes(targetDs);
+                for (String viewName : sourceViewNames) {
+                    try {
+                        SqlViewMetadata vm = sqlObjectService.getView(sourceDs, viewName);
+                        String existingType = findCaseInsensitiveValue(existingTargetTypes, viewName);
+                        String viewAction = "CREATE";
+                        String note = null;
+                        if (existingType != null) {
+                            if (!"VIEW".equalsIgnoreCase(existingType)) {
+                                viewAction = "CONFLICT";
+                                errors.add("Target base table '" + viewName + "' conflicts with migrated SQL view.");
+                            } else if (MigrationRequest.EXISTS_SKIP.equals(ifExists)) {
+                                viewAction = "SKIP";
+                                note = "Target view already exists — will be skipped";
+                            } else if (MigrationRequest.EXISTS_REPLACE.equals(ifExists)) {
+                                viewAction = "REPLACE";
+                                note = "Existing target view will be replaced";
+                            } else {
+                                viewAction = "CONFLICT";
+                                errors.add("Target SQL view '" + viewName + "' already exists in '" + targetDs + "' (policy=" + ifExists + ").");
+                            }
+                        }
+                        plannedViews.add(new PlannedView(viewName, viewName, vm.selectSql(), viewAction, note));
+                    } catch (Exception e) {
+                        warnings.add("Could not introspect SQL view '" + viewName + "': " + e.getMessage());
+                        skippedViews.add(viewName);
+                    }
+                }
+            } else {
+                skippedViews.addAll(sourceViewNames);
+                if (!skippedViews.isEmpty()) {
+                    warnings.add("Skipped " + skippedViews.size() + " SQL view(s): " + String.join(", ", skippedViews));
+                }
             }
 
             List<String> requestedTables = rawRequest.tables();
@@ -598,7 +1178,7 @@ public class DatabaseMigratorService {
                 chosen.addAll(baseByLower.values());
             }
 
-            if (chosen.isEmpty() && errors.isEmpty()) {
+            if (chosen.isEmpty() && plannedViews.isEmpty() && errors.isEmpty()) {
                 errors.add("No base tables found to migrate in datasource '" + sourceDs + "'.");
             }
             if (rawRequest.disconnectsSource() && chosen.size() < baseByLower.size()) {
@@ -607,7 +1187,9 @@ public class DatabaseMigratorService {
 
             for (TableMetadata meta : chosen) {
                 targetTableRenameLower.put(meta.tableName().toLowerCase(Locale.ROOT), meta.tableName());
-                selectedBlueprints.add(buildBlueprint(sourceDs, srcDialect, meta, meta.tableName()));
+                TableBlueprint bp = buildBlueprint(sourceDs, srcDialect, meta, meta.tableName());
+                selectedBlueprints.add(bp);
+                sourceColsBySourceLower.put(meta.tableName().toLowerCase(Locale.ROOT), bp.columns());
             }
         }
 
@@ -615,11 +1197,208 @@ public class DatabaseMigratorService {
         List<TableBlueprint> orderedBlueprints = topologicalSort(selectedBlueprints, warnings);
 
         // Inspect existing target tables (case-insensitive map of canonical target names)
-        List<String> targetExistingList = introspector.discoverAllTables(targetDs);
+        List<String> targetExistingList = isNewSqlDb ? List.of() : introspector.discoverAllTables(targetDs);
         Map<String, String> targetTableByLower = new LinkedHashMap<>();
         for (String t : targetExistingList) {
             targetTableByLower.put(t.toLowerCase(Locale.ROOT), t);
         }
+
+        return finalizeSqlTargetPlan(
+                scope, mode, ifExists, sourceAction, targetKind, isNewSqlDb, pendingNewSqlDb,
+                true, "SQL", sourceDs, sourceProduct, srcDialect,
+                targetDs, targetProduct, tgtDialect,
+                copyData, includeFks, includeIndexes, copyMetadata, updateRefs, batchSize,
+                rawRequest.dropsSourceTables(),
+                orderedBlueprints, sourceColsBySourceLower, targetTableRenameLower,
+                targetTableByLower, allSourceTableMetas, allSourceBaseTablesLower,
+                skippedViews, plannedViews, errors, warnings);
+    }
+
+    private InternalPlan buildPlanFromNonSqlToSql(
+            MigrationRequest rawRequest,
+            String scope,
+            String mode,
+            String ifExists,
+            String sourceAction,
+            String targetKind,
+            boolean isNewSqlDb,
+            DatasourceConfig pendingNewSqlDb,
+            boolean copyData,
+            boolean includeFks,
+            boolean includeIndexes,
+            boolean updateRefs,
+            int batchSize,
+            String sourceDs,
+            String rawSourceTable,
+            String sourceKind,
+            String targetDs,
+            DatasourceConfig targetCfg,
+            String targetProduct,
+            DbmsDialect tgtDialect,
+            List<String> errors,
+            List<String> warnings) throws SQLException {
+
+        if (providerRegistry == null) {
+            throw new IllegalStateException("DataProviderRegistry is not configured on DatabaseMigratorService");
+        }
+        GridDataProvider provider = providerRegistry.resolve(sourceDs);
+        String canonicalSourceDs = provider.canonicalizeDatasourceId(sourceDs);
+
+        if (targetCfg.readOnly()) {
+            errors.add("Target datasource '" + targetDs + "' is read-only.");
+        }
+        if (rawRequest.dropsSourceTables()) {
+            warnings.add("Source '" + canonicalSourceDs + "' is a non-SQL datastore (" + sourceKind + "); source objects will not be dropped.");
+        }
+        if (rawRequest.disconnectsSource()) {
+            warnings.add("DISCONNECT_SOURCE applies only to SQL datasources.");
+        }
+
+        List<String> tableList;
+        try {
+            if (MigrationRequest.SCOPE_TABLE.equals(scope)) {
+                String t = requireNonBlank(rawSourceTable, "sourceTable");
+                tableList = List.of(t);
+            } else if (rawRequest.tables() != null && !rawRequest.tables().isEmpty()) {
+                tableList = rawRequest.tables();
+            } else {
+                tableList = provider.listTables(canonicalSourceDs);
+            }
+        } catch (Exception e) {
+            errors.add("Failed listing tables in '" + canonicalSourceDs + "': " + e.getMessage());
+            tableList = List.of();
+        }
+
+        List<TableBlueprint> selectedBlueprints = new ArrayList<>();
+        Map<String, List<ColumnBlueprint>> sourceColsBySourceLower = new LinkedHashMap<>();
+        Map<String, String> targetTableRenameLower = new LinkedHashMap<>();
+        Map<String, Long> precomputedRowCounts = new LinkedHashMap<>();
+
+        for (String srcTbl : tableList) {
+            if (srcTbl == null || srcTbl.isBlank()) {
+                continue;
+            }
+            if (iamService != null) {
+                iamService.requireTablePermission(canonicalSourceDs, srcTbl, "read");
+            }
+            String tgtTbl = (MigrationRequest.SCOPE_TABLE.equals(scope)
+                    && rawRequest.targetTable() != null && !rawRequest.targetTable().isBlank())
+                    ? rawRequest.targetTable().trim()
+                    : sanitizeDefaultSqlTableName(srcTbl);
+            validateTargetTableName(tgtTbl, errors);
+
+            try {
+                TableMetadata meta = inspectProviderTable(provider, canonicalSourceDs, srcTbl, rawRequest.effectiveSourceParams());
+                QueryResult sample = sampleProviderRows(provider, canonicalSourceDs, srcTbl, rawRequest.effectiveSourceParams(), 200);
+                TableBlueprint inferredBp = buildBlueprintFromProvider(meta, tgtTbl, sample.getRows());
+                if (MigrationRequest.SCOPE_TABLE.equals(scope)) {
+                    AppliedOverrides applied = applyOverridesAndFks(
+                            inferredBp, rawRequest.effectiveColumnOverrides(), rawRequest.effectiveAdditionalForeignKeys(), warnings);
+                    selectedBlueprints.add(applied.blueprint());
+                    sourceColsBySourceLower.put(inferredBp.sourceTable().toLowerCase(Locale.ROOT), applied.sourceColumns());
+                } else {
+                    selectedBlueprints.add(inferredBp);
+                    sourceColsBySourceLower.put(inferredBp.sourceTable().toLowerCase(Locale.ROOT), inferredBp.columns());
+                }
+                targetTableRenameLower.put(inferredBp.sourceTable().toLowerCase(Locale.ROOT), tgtTbl);
+                long estCount = (sample.getPageInfo() != null && sample.getPageInfo().totalCount() != null)
+                        ? sample.getPageInfo().totalCount()
+                        : sample.rowCount();
+                precomputedRowCounts.put(inferredBp.sourceTable().toLowerCase(Locale.ROOT), estCount);
+            } catch (Exception e) {
+                errors.add("Failed inspecting '" + canonicalSourceDs + "." + srcTbl + "': " + e.getMessage());
+            }
+        }
+
+        if (selectedBlueprints.isEmpty() && errors.isEmpty()) {
+            errors.add("No tables found in source datastore '" + canonicalSourceDs + "'.");
+        }
+
+        List<String> targetExistingList = isNewSqlDb ? List.of() : introspector.discoverAllTables(targetDs);
+        Map<String, String> targetTableByLower = new LinkedHashMap<>();
+        for (String t : targetExistingList) {
+            targetTableByLower.put(t.toLowerCase(Locale.ROOT), t);
+        }
+
+        InternalPlan built = finalizeSqlTargetPlan(
+                scope, mode, ifExists, sourceAction, targetKind, isNewSqlDb, pendingNewSqlDb,
+                false, sourceKind, canonicalSourceDs, sourceKind, DbmsDialect.STANDARD,
+                targetDs, targetProduct, tgtDialect,
+                copyData, includeFks, includeIndexes, false, updateRefs, batchSize,
+                false,
+                selectedBlueprints, sourceColsBySourceLower, targetTableRenameLower,
+                targetTableByLower, Map.of(), Set.of(),
+                List.of(), List.of(), errors, warnings);
+
+        // Patch estimated row counts with provider counts
+        built.rowCountBySourceLower().putAll(precomputedRowCounts);
+        long totalEst = 0L;
+        List<PlannedTable> refreshedTables = new ArrayList<>(built.publicPlan().tables().size());
+        for (PlannedTable pt : built.publicPlan().tables()) {
+            long est = precomputedRowCounts.getOrDefault(pt.sourceTable().toLowerCase(Locale.ROOT), pt.estimatedRows());
+            if (!"SKIP".equals(pt.action())) {
+                totalEst += est;
+            }
+            refreshedTables.add(new PlannedTable(
+                    pt.sourceTable(), pt.targetTable(), pt.tableType(), pt.action(), pt.targetExists(),
+                    est, pt.primaryKeyColumns(), pt.columns(), pt.foreignKeys(), pt.indexes(),
+                    pt.createTableDdl(), pt.note()));
+        }
+        MigrationPlan orig = built.publicPlan();
+        String summary = isNewSqlDb
+                ? "Create new " + tgtDialect.displayName() + " database '" + targetDs + "' (" + pendingNewSqlDb.jdbcUrl() + ")"
+                : null;
+        MigrationPlan updatedPlan = new MigrationPlan(
+                orig.scope(), orig.mode(), orig.sourceDatasourceId(), orig.sourceProduct(), orig.sourceDialect(),
+                orig.targetDatasourceId(), orig.targetProduct(), orig.targetDialect(), orig.ifTableExists(),
+                orig.sourceAction(), orig.copyData(), orig.includeForeignKeys(), orig.includeIndexes(),
+                orig.copyMetadata(), orig.updateReferences(), orig.batchSize(), orig.canExecute(),
+                orig.errors(), orig.warnings(), orig.skippedViews(), refreshedTables,
+                refreshedTables.size(), totalEst, orig.totalForeignKeys(), orig.totalIndexes(), orig.ddlScript(),
+                sourceKind, targetKind, orig.views(), summary);
+
+        return new InternalPlan(
+                updatedPlan, built.sourceDialect(), built.targetDialect(),
+                false, sourceKind, targetKind, canonicalSourceDs, rawSourceTable,
+                built.orderedBlueprints(), built.sourceColsBySourceLower(), built.actionBySourceLower(),
+                built.plannedFksBySourceLower(), built.rowCountBySourceLower(), built.targetTableByLower(),
+                built.allSourceBaseTablesLower(), built.plannedViews(),
+                pendingNewSqlDb, null, null);
+    }
+
+    private InternalPlan finalizeSqlTargetPlan(
+            String scope,
+            String mode,
+            String ifExists,
+            String sourceAction,
+            String targetKind,
+            boolean isNewSqlDb,
+            DatasourceConfig pendingNewSqlDb,
+            boolean sourceIsSql,
+            String sourceKind,
+            String sourceDs,
+            String sourceProduct,
+            DbmsDialect srcDialect,
+            String targetDs,
+            String targetProduct,
+            DbmsDialect tgtDialect,
+            boolean copyData,
+            boolean includeFks,
+            boolean includeIndexes,
+            boolean copyMetadata,
+            boolean updateRefs,
+            int batchSize,
+            boolean dropsSourceTables,
+            List<TableBlueprint> orderedBlueprints,
+            Map<String, List<ColumnBlueprint>> sourceColsBySourceLower,
+            Map<String, String> targetTableRenameLower,
+            Map<String, String> targetTableByLower,
+            Map<String, TableMetadata> allSourceTableMetas,
+            Set<String> allSourceBaseTablesLower,
+            List<String> skippedViews,
+            List<PlannedView> plannedViews,
+            List<String> errors,
+            List<String> warnings) {
 
         // Assign per-table actions
         Map<String, String> actionBySourceLower = new LinkedHashMap<>();
@@ -661,7 +1440,7 @@ public class DatabaseMigratorService {
         }
 
         // Safety check: when dropping source tables, ensure no unmigrated source table references them via FK
-        if (rawRequest.dropsSourceTables()) {
+        if (dropsSourceTables) {
             Set<String> droppingLower = new HashSet<>();
             for (TableBlueprint bp : orderedBlueprints) {
                 String srcLower = bp.sourceTable().toLowerCase(Locale.ROOT);
@@ -705,7 +1484,7 @@ public class DatabaseMigratorService {
             boolean exists = targetTableByLower.containsKey(tgtLower);
             boolean isCreating = "CREATE".equals(action) || "REPLACE".equals(action);
 
-            long rowCount = queryRowCount(sourceDs, srcDialect, bp.sourceTable(), warnings);
+            long rowCount = sourceIsSql ? queryRowCount(sourceDs, srcDialect, bp.sourceTable(), warnings) : 0L;
             rowCountBySourceLower.put(srcLower, rowCount);
             if (!"SKIP".equals(action)) {
                 totalEstimatedRows += rowCount;
@@ -832,6 +1611,17 @@ public class DatabaseMigratorService {
         if (!deferredFkDdls.isEmpty()) {
             combinedDdl.append("\n\n-- Foreign Key Constraints\n").append(String.join("\n", deferredFkDdls));
         }
+        for (PlannedView pv : plannedViews) {
+            if (!"SKIP".equals(pv.action())) {
+                combinedDdl.append("\n\n-- SQL View: ").append(pv.targetViewName())
+                        .append("\nCREATE VIEW ").append(tgtDialect.quoteIdentifier(pv.targetViewName()))
+                        .append(" AS\n").append(pv.selectSql()).append(';');
+            }
+        }
+
+        String summary = isNewSqlDb && pendingNewSqlDb != null
+                ? "Create new " + tgtDialect.displayName() + " database '" + targetDs + "' (" + pendingNewSqlDb.jdbcUrl() + ")"
+                : null;
 
         MigrationPlan plan = new MigrationPlan(
                 scope,
@@ -859,12 +1649,415 @@ public class DatabaseMigratorService {
                 totalEstimatedRows,
                 totalFks,
                 totalIndexes,
-                combinedDdl.toString());
+                combinedDdl.toString(),
+                sourceKind,
+                targetKind,
+                List.copyOf(plannedViews),
+                summary);
 
         return new InternalPlan(
-                plan, srcDialect, tgtDialect, orderedBlueprints,
-                actionBySourceLower, plannedFksBySourceLower, rowCountBySourceLower,
-                targetTableByLower, allSourceBaseTablesLower);
+                plan, srcDialect, tgtDialect, sourceIsSql, sourceKind, targetKind, sourceDs, null,
+                orderedBlueprints, sourceColsBySourceLower, actionBySourceLower,
+                plannedFksBySourceLower, rowCountBySourceLower, targetTableByLower,
+                allSourceBaseTablesLower, List.copyOf(plannedViews),
+                pendingNewSqlDb, null, null);
+    }
+
+    private InternalPlan buildPlanToFileTarget(
+            MigrationRequest rawRequest,
+            String scope,
+            String mode,
+            String sourceDs,
+            String rawSourceTable,
+            boolean sourceIsSql,
+            String sourceKind,
+            String ifExists,
+            String sourceAction,
+            boolean copyData,
+            boolean updateRefs,
+            int batchSize) throws SQLException {
+        List<String> errors = new ArrayList<>();
+        List<String> warnings = new ArrayList<>();
+        NewFileTargetSpec spec = rawRequest.newFileTarget();
+        if (fileCatalog == null || fileDataService == null) {
+            errors.add("File datasource services are not configured.");
+        }
+        String fileId = (spec != null && spec.id() != null && !spec.id().isBlank())
+                ? spec.id().trim()
+                : "export_" + sanitizeSlug(sourceDs);
+        if (fileCatalog != null && fileCatalog.contains(fileId)) {
+            errors.add("File datasource 'file:" + fileId + "' already exists.");
+        }
+        String rawFormat = (spec != null && spec.format() != null && !spec.format().isBlank())
+                ? spec.format().trim().toUpperCase(Locale.ROOT)
+                : "CSV";
+        FileDatasourceFormat fmt;
+        try {
+            fmt = FileDatasourceFormat.valueOf(rawFormat);
+            if (fmt == FileDatasourceFormat.AUTO) {
+                fmt = FileDatasourceFormat.CSV;
+            }
+        } catch (IllegalArgumentException e) {
+            errors.add("Unsupported file target format: " + rawFormat + " (use CSV, XLSX, XLS, or TXT)");
+            fmt = FileDatasourceFormat.CSV;
+        }
+        String ext = "." + fmt.name().toLowerCase(Locale.ROOT);
+        String filePath = (spec != null && spec.filePath() != null && !spec.filePath().isBlank())
+                ? spec.filePath().trim()
+                : "files/" + sanitizeSlug(fileId) + ext;
+
+        FileDatasourceConfig fileCfg = new FileDatasourceConfig(
+                fileId, filePath, fmt, false,
+                spec != null ? spec.hasHeader() : Boolean.TRUE,
+                spec != null ? spec.delimiter() : null,
+                spec != null ? spec.charset() : null,
+                spec != null ? spec.primaryKeyColumn() : null,
+                spec != null ? spec.tableName() : null,
+                null, null, null, null, null,
+                spec != null ? spec.description() : null);
+
+        DbmsDialect srcDialect = sourceIsSql
+                ? DbmsDialect.detect(safeProductName(sourceDs), catalog.getConfig(sourceDs).jdbcUrl())
+                : DbmsDialect.STANDARD;
+
+        List<String> srcTables;
+        if (MigrationRequest.SCOPE_TABLE.equals(scope)) {
+            srcTables = List.of(requireNonBlank(rawSourceTable, "sourceTable"));
+        } else if (rawRequest.tables() != null && !rawRequest.tables().isEmpty()) {
+            srcTables = rawRequest.tables();
+        } else if (sourceIsSql) {
+            srcTables = introspector.listTables(sourceDs);
+        } else if (providerRegistry != null) {
+            try {
+                srcTables = providerRegistry.resolve(sourceDs).listTables(sourceDs);
+            } catch (Exception e) {
+                errors.add("Failed listing tables in '" + sourceDs + "': " + e.getMessage());
+                srcTables = List.of();
+            }
+        } else {
+            srcTables = List.of();
+        }
+
+        if (!fmt.isExcel() && srcTables.size() > 1) {
+            errors.add("CSV/TXT file export supports only a single table (selected " + srcTables.size() + "). Choose XLSX or XLS for multi-table export.");
+        }
+
+        List<TableBlueprint> blueprints = new ArrayList<>();
+        Map<String, List<ColumnBlueprint>> srcColsMap = new LinkedHashMap<>();
+        List<PlannedTable> plannedTables = new ArrayList<>();
+        long totalRows = 0L;
+
+        for (String tbl : srcTables) {
+            try {
+                TableBlueprint bp;
+                long estCount;
+                if (sourceIsSql) {
+                    TableMetadata meta = enrichTableMeta(introspector.inspectTable(sourceDs, tbl));
+                    String tgt = (MigrationRequest.SCOPE_TABLE.equals(scope)
+                            && rawRequest.targetTable() != null && !rawRequest.targetTable().isBlank())
+                            ? rawRequest.targetTable().trim()
+                            : meta.tableName();
+                    bp = buildBlueprint(sourceDs, srcDialect, meta, tgt);
+                    estCount = queryRowCount(sourceDs, srcDialect, meta.tableName(), warnings);
+                } else {
+                    GridDataProvider provider = providerRegistry.resolve(sourceDs);
+                    TableMetadata meta = inspectProviderTable(provider, sourceDs, tbl, rawRequest.effectiveSourceParams());
+                    QueryResult sample = sampleProviderRows(provider, sourceDs, tbl, rawRequest.effectiveSourceParams(), 50);
+                    String tgt = (MigrationRequest.SCOPE_TABLE.equals(scope)
+                            && rawRequest.targetTable() != null && !rawRequest.targetTable().isBlank())
+                            ? rawRequest.targetTable().trim()
+                            : meta.tableName();
+                    bp = buildBlueprintFromProvider(meta, tgt, sample.getRows());
+                    estCount = (sample.getPageInfo() != null && sample.getPageInfo().totalCount() != null)
+                            ? sample.getPageInfo().totalCount() : sample.rowCount();
+                }
+                if (MigrationRequest.SCOPE_TABLE.equals(scope)) {
+                    AppliedOverrides applied = applyOverridesAndFks(
+                            bp, rawRequest.effectiveColumnOverrides(), List.of(), warnings);
+                    bp = applied.blueprint();
+                    srcColsMap.put(bp.sourceTable().toLowerCase(Locale.ROOT), applied.sourceColumns());
+                } else {
+                    srcColsMap.put(bp.sourceTable().toLowerCase(Locale.ROOT), bp.columns());
+                }
+                blueprints.add(bp);
+                totalRows += estCount;
+                final String fmtName = fmt.name();
+                List<PlannedColumn> cols = bp.columns().stream()
+                        .map(c -> new PlannedColumn(
+                                c.name(), c.datasheetType().name(), c.customType(), c.nativeType(),
+                                fmtName, c.primaryKey(), c.autoIncrement(), c.autoGeneratedUuid(),
+                                c.nullable(), c.maxLength(), c.precision(), c.scale(), c.defaultValue(), null))
+                        .toList();
+                plannedTables.add(new PlannedTable(
+                        bp.sourceTable(), bp.targetTable(), bp.tableType(), "CREATE", false, estCount,
+                        bp.primaryKeyColumns(), cols, List.of(), List.of(), "", "Export to " + fmtName + " file"));
+            } catch (Exception e) {
+                errors.add("Failed inspecting '" + sourceDs + "." + tbl + "': " + e.getMessage());
+            }
+        }
+
+        if (blueprints.isEmpty() && errors.isEmpty()) {
+            errors.add("No tables selected for file export.");
+        }
+
+        String summary = "Create " + fmt.name() + " file datasource '" + fileCfg.fullDatasourceId() + "' at " + fileCfg.filePath();
+        MigrationPlan plan = new MigrationPlan(
+                scope, mode, sourceDs, sourceIsSql ? safeProductName(sourceDs) : sourceKind, srcDialect.name(),
+                fileCfg.fullDatasourceId(), fmt.name(), "FILE", ifExists, sourceAction,
+                copyData, false, false, false, updateRefs, batchSize,
+                errors.isEmpty(), List.copyOf(errors), List.copyOf(warnings), List.of(),
+                plannedTables, plannedTables.size(), totalRows, 0, 0, "",
+                sourceKind, MigrationRequest.TARGET_FILE_DATASOURCE, List.of(), summary);
+
+        Map<String, String> actionMap = new LinkedHashMap<>();
+        for (TableBlueprint bp : blueprints) {
+            actionMap.put(bp.sourceTable().toLowerCase(Locale.ROOT), "CREATE");
+        }
+        return new InternalPlan(
+                plan, srcDialect, DbmsDialect.STANDARD, sourceIsSql, sourceKind,
+                MigrationRequest.TARGET_FILE_DATASOURCE, sourceDs, rawSourceTable,
+                blueprints, srcColsMap, actionMap, Map.of(), Map.of(), Map.of(), Set.of(),
+                List.of(), null, fileCfg, null);
+    }
+
+    private InternalPlan buildPlanToSqlView(
+            MigrationRequest rawRequest,
+            String sourceDs,
+            String rawSourceTable,
+            boolean sourceIsSql,
+            String sourceKind,
+            String mode,
+            String ifExists,
+            String sourceAction,
+            boolean updateRefs,
+            int batchSize) throws SQLException {
+        List<String> errors = new ArrayList<>();
+        List<String> warnings = new ArrayList<>();
+        String targetDs = requireNonBlank(rawRequest.targetDatasourceId(), "targetDatasourceId");
+        DatasourceConfig targetCfg = catalog.getConfig(targetDs);
+        String targetProduct = safeProductName(targetDs);
+        DbmsDialect tgtDialect = DbmsDialect.detect(targetProduct, targetCfg.jdbcUrl());
+        if (targetCfg.readOnly()) {
+            errors.add("Target datasource '" + targetDs + "' is read-only.");
+        }
+
+        String srcObj = requireNonBlank(rawSourceTable, "sourceTable");
+        String targetViewName = (rawRequest.targetTable() == null || rawRequest.targetTable().isBlank())
+                ? sanitizeDefaultSqlTableName(srcObj)
+                : rawRequest.targetTable().trim();
+        validateTargetTableName(targetViewName, errors);
+
+        String selectSql = "";
+        if ("VIEW".equalsIgnoreCase(sourceKind)
+                || "DERIVED".equalsIgnoreCase(sourceKind)
+                || DerivedDatasourceConfig.DATASOURCE_ID.equalsIgnoreCase(sourceDs)) {
+            if (derivedCatalog == null || !derivedCatalog.contains(srcObj)) {
+                errors.add("Datasheet View '" + srcObj + "' not found.");
+            } else {
+                DerivedDatasourceConfig vCfg = derivedCatalog.get(srcObj);
+                if (vCfg.kind() == DerivedDatasourceConfig.DerivationKind.SQL_QUERY) {
+                    if (vCfg.sourceDatasourceId() == null || !vCfg.sourceDatasourceId().equalsIgnoreCase(targetDs)) {
+                        errors.add("Datasheet View '" + srcObj + "' queries '" + vCfg.sourceDatasourceId()
+                                + "' which differs from target SQL database '" + targetDs
+                                + "'. Use targetKind=SQL_TABLE to materialize it as a table instead.");
+                    } else {
+                        selectSql = vCfg.sql();
+                    }
+                } else {
+                    boolean allSameTargetDb = !vCfg.inputs().isEmpty();
+                    List<String> ctes = new ArrayList<>();
+                    for (DerivedDatasourceConfig.DerivedInput inp : vCfg.inputs()) {
+                        if (!inp.datasourceId().equalsIgnoreCase(targetDs)) {
+                            allSameTargetDb = false;
+                            errors.add("Cross-source Datasheet View '" + srcObj + "' reads from '"
+                                    + inp.datasourceId() + "', not '" + targetDs
+                                    + "'. Use targetKind=SQL_TABLE to materialize it as a table instead.");
+                        } else if (!inp.alias().equalsIgnoreCase(inp.tableName())) {
+                            ctes.add(tgtDialect.quoteIdentifier(inp.alias())
+                                    + " AS (SELECT * FROM " + tgtDialect.quoteIdentifier(inp.tableName()) + ")");
+                        }
+                    }
+                    if (allSameTargetDb) {
+                        selectSql = prependCtes(ctes, vCfg.sql());
+                    }
+                }
+                if (!selectSql.isBlank() && !vCfg.effectiveParameters().isEmpty()) {
+                    try {
+                        ViewParameterSupport.CompiledSql compiled = ViewParameterSupport.compileSql(
+                                vCfg.id(), selectSql, vCfg.effectiveParameters(),
+                                rawRequest.effectiveSourceParams(), false);
+                        selectSql = inlineParametersAsSqlLiterals(selectSql, compiled.resolvedValues(), tgtDialect);
+                        warnings.add("Parameterized Datasheet View values were inlined as SQL literals in SQL view '"
+                                + targetViewName + "'.");
+                    } catch (Exception e) {
+                        errors.add("Missing/invalid parameters for Datasheet View '" + srcObj + "': " + e.getMessage());
+                    }
+                }
+            }
+        } else if (sourceIsSql) {
+            if (!sourceDs.equalsIgnoreCase(targetDs)) {
+                errors.add("Source SQL object '" + sourceDs + "." + srcObj
+                        + "' is on a different database than target '" + targetDs
+                        + "'. Use targetKind=SQL_TABLE to copy cross-database data instead.");
+            } else {
+                TableMetadata meta = introspector.inspectTable(sourceDs, srcObj);
+                if ("VIEW".equalsIgnoreCase(meta.tableType()) && sqlObjectService != null) {
+                    selectSql = sqlObjectService.getView(sourceDs, meta.tableName()).selectSql();
+                } else {
+                    selectSql = "SELECT * FROM " + tgtDialect.quoteIdentifier(meta.tableName());
+                }
+            }
+        } else {
+            errors.add("Non-SQL datasource '" + sourceDs + "' cannot be translated directly into a native SQL view. "
+                    + "Use targetKind=SQL_TABLE to materialize it into '" + targetDs + "'.");
+        }
+
+        String action = "CREATE";
+        String note = "Create SQL view via Liquibase";
+        Map<String, String> targetTypes = introspector.discoverAllTablesWithTypes(targetDs);
+        String existingType = findCaseInsensitiveValue(targetTypes, targetViewName);
+        if (existingType != null) {
+            if (!"VIEW".equalsIgnoreCase(existingType)) {
+                action = "CONFLICT";
+                errors.add("A base table named '" + targetViewName + "' already exists in '" + targetDs + "'.");
+            } else if (MigrationRequest.EXISTS_SKIP.equals(ifExists)) {
+                action = "SKIP";
+                note = "SQL view already exists — skipped";
+            } else if (MigrationRequest.EXISTS_REPLACE.equals(ifExists)) {
+                action = "REPLACE";
+                note = "Existing SQL view will be replaced via Liquibase";
+            } else {
+                action = "CONFLICT";
+                errors.add("SQL view '" + targetViewName + "' already exists in '" + targetDs + "' (policy=" + ifExists + ").");
+            }
+        }
+
+        PlannedView pv = new PlannedView(srcObj, targetViewName, selectSql, action, note);
+        String ddl = selectSql.isBlank()
+                ? ""
+                : "CREATE VIEW " + tgtDialect.quoteIdentifier(targetViewName) + " AS\n" + selectSql + ";";
+        String summary = "Create SQL view '" + targetViewName + "' in '" + targetDs + "' via Liquibase";
+
+        MigrationPlan plan = new MigrationPlan(
+                MigrationRequest.SCOPE_TABLE, mode, sourceDs, sourceIsSql ? safeProductName(sourceDs) : sourceKind,
+                sourceIsSql ? tgtDialect.name() : "STANDARD",
+                targetDs, targetProduct, tgtDialect.name(), ifExists, sourceAction,
+                false, false, false, false, updateRefs, batchSize,
+                errors.isEmpty(), List.copyOf(errors), List.copyOf(warnings), List.of(),
+                List.of(), 0, 0L, 0, 0, ddl,
+                sourceKind, MigrationRequest.TARGET_SQL_VIEW, List.of(pv), summary);
+
+        return new InternalPlan(
+                plan, tgtDialect, tgtDialect, sourceIsSql, sourceKind, MigrationRequest.TARGET_SQL_VIEW,
+                sourceDs, srcObj, List.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Set.of(),
+                List.of(pv), null, null, null);
+    }
+
+    private InternalPlan buildPlanToDatasheetView(
+            MigrationRequest rawRequest,
+            String sourceDs,
+            String rawSourceTable,
+            boolean sourceIsSql,
+            String sourceKind,
+            String mode,
+            String ifExists,
+            String sourceAction,
+            boolean updateRefs,
+            int batchSize) throws SQLException {
+        List<String> errors = new ArrayList<>();
+        String srcObj = requireNonBlank(rawSourceTable, "sourceTable");
+        NewDatasheetViewSpec spec = rawRequest.newDatasheetView();
+        String rawId = (spec != null && spec.id() != null && !spec.id().isBlank())
+                ? spec.id().trim()
+                : (rawRequest.targetTable() != null && !rawRequest.targetTable().isBlank()
+                        ? rawRequest.targetTable().trim()
+                        : srcObj);
+        String viewId = DerivedDatasourceConfig.normalizeId(rawId);
+
+        String action = "CREATE";
+        String note = "Create Datasheet View views/" + viewId;
+        if (derivedCatalog != null && derivedCatalog.contains(viewId)) {
+            if (MigrationRequest.EXISTS_SKIP.equals(ifExists)) {
+                action = "SKIP";
+                note = "Datasheet View already exists — skipped";
+            } else if (MigrationRequest.EXISTS_REPLACE.equals(ifExists)) {
+                action = "REPLACE";
+                note = "Existing Datasheet View will be replaced";
+            } else {
+                action = "CONFLICT";
+                errors.add("Datasheet View 'views/" + viewId + "' already exists (policy=" + ifExists + ").");
+            }
+        }
+
+        DerivedDatasourceConfig viewCfg;
+        String selectSql;
+        DbmsDialect srcDialect = DbmsDialect.STANDARD;
+
+        if (sourceIsSql) {
+            srcDialect = DbmsDialect.detect(safeProductName(sourceDs), catalog.getConfig(sourceDs).jdbcUrl());
+            TableMetadata meta = introspector.inspectTable(sourceDs, srcObj);
+            boolean isView = "VIEW".equalsIgnoreCase(meta.tableType());
+            if (rawRequest.dropsSourceTables() && !isView) {
+                errors.add("Cannot drop base SQL table '" + meta.tableName()
+                        + "' when migrating to a virtual Datasheet View. Only SQL views can be dropped.");
+            }
+            if (isView && sqlObjectService != null) {
+                selectSql = sqlObjectService.getView(sourceDs, meta.tableName()).selectSql();
+            } else {
+                selectSql = "SELECT * FROM " + srcDialect.quoteIdentifier(meta.tableName());
+            }
+            viewCfg = new DerivedDatasourceConfig(
+                    viewId,
+                    DerivedDatasourceConfig.DerivationKind.SQL_QUERY,
+                    sourceDs,
+                    List.of(),
+                    selectSql,
+                    spec != null ? spec.primaryKeyColumn() : null,
+                    spec != null && Boolean.TRUE.equals(spec.materialized()),
+                    spec != null && Boolean.TRUE.equals(spec.editable()),
+                    false,
+                    spec != null ? spec.description() : "Migrated from " + sourceDs + "." + meta.tableName(),
+                    org.reldb.datasheet.derived.DerivedDefinitionMode.SQL,
+                    null, null, List.of(),
+                    spec != null ? spec.group() : null);
+        } else {
+            String alias = sanitizeAlias(srcObj);
+            selectSql = "SELECT * FROM " + DbmsDialect.SQLITE.quoteIdentifier(alias);
+            viewCfg = new DerivedDatasourceConfig(
+                    viewId,
+                    DerivedDatasourceConfig.DerivationKind.CROSS_SOURCE_SQL,
+                    null,
+                    List.of(new DerivedDatasourceConfig.DerivedInput(
+                            alias, sourceDs, srcObj, rawRequest.effectiveSourceParams())),
+                    selectSql,
+                    spec != null ? spec.primaryKeyColumn() : null,
+                    spec != null && Boolean.TRUE.equals(spec.materialized()),
+                    spec != null && Boolean.TRUE.equals(spec.editable()),
+                    false,
+                    spec != null ? spec.description() : "Derived from " + sourceDs + "." + srcObj,
+                    org.reldb.datasheet.derived.DerivedDefinitionMode.SQL,
+                    null, null, List.of(),
+                    spec != null ? spec.group() : null);
+        }
+
+        PlannedView pv = new PlannedView(srcObj, viewId, selectSql, action, note);
+        String summary = "Create Datasheet View 'views/" + viewId + "'"
+                + (viewCfg.materialized() ? " (materialized)" : " (live query)");
+
+        MigrationPlan plan = new MigrationPlan(
+                MigrationRequest.SCOPE_TABLE, mode, sourceDs, sourceIsSql ? safeProductName(sourceDs) : sourceKind,
+                srcDialect.name(),
+                DerivedDatasourceConfig.DATASOURCE_ID, "Datasheet View", "DERIVED", ifExists, sourceAction,
+                false, false, false, false, updateRefs, batchSize,
+                errors.isEmpty(), List.copyOf(errors), List.of(), List.of(),
+                List.of(), 0, 0L, 0, 0, selectSql,
+                sourceKind, MigrationRequest.TARGET_DATASHEET_VIEW, List.of(pv), summary);
+
+        return new InternalPlan(
+                plan, srcDialect, DbmsDialect.STANDARD, sourceIsSql, sourceKind,
+                MigrationRequest.TARGET_DATASHEET_VIEW, sourceDs, srcObj,
+                List.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Set.of(),
+                List.of(pv), null, null, viewCfg);
     }
 
     // ==================== Schema Blueprint Introspection ====================
@@ -1055,6 +2248,7 @@ public class DatabaseMigratorService {
             DbmsDialect srcDialect,
             DbmsDialect tgtDialect,
             TableBlueprint bp,
+            List<ColumnBlueprint> sourceColsForBp,
             String action,
             int batchSize,
             boolean includeFks,
@@ -1069,16 +2263,18 @@ public class DatabaseMigratorService {
             }
             copySrcCols = new ArrayList<>();
             copyTgtCols = new ArrayList<>();
-            for (ColumnBlueprint sc : bp.columns()) {
-                ColumnMetadata tc = targetByLower.get(sc.name().toLowerCase(Locale.ROOT));
+            for (int i = 0; i < bp.columns().size(); i++) {
+                ColumnBlueprint targetBpCol = bp.columns().get(i);
+                ColumnBlueprint srcBpCol = i < sourceColsForBp.size() ? sourceColsForBp.get(i) : targetBpCol;
+                ColumnMetadata tc = targetByLower.get(targetBpCol.name().toLowerCase(Locale.ROOT));
                 if (tc != null) {
-                    copySrcCols.add(sc);
+                    copySrcCols.add(srcBpCol);
                     copyTgtCols.add(new ColumnBlueprint(
                             tc.name(),
-                            tc.datasheetType() == null ? sc.datasheetType() : tc.datasheetType(),
+                            tc.datasheetType() == null ? targetBpCol.datasheetType() : tc.datasheetType(),
                             tc.nativeType(), tc.customType(), tc.primaryKey(),
-                            sc.autoIncrement(), sc.autoGeneratedUuid(), tc.nullable(),
-                            tc.maxLength(), sc.precision(), sc.scale(), tc.defaultValue()));
+                            targetBpCol.autoIncrement(), targetBpCol.autoGeneratedUuid(), tc.nullable(),
+                            tc.maxLength(), targetBpCol.precision(), targetBpCol.scale(), tc.defaultValue()));
                 }
             }
             if (copySrcCols.isEmpty()) {
@@ -1087,7 +2283,7 @@ public class DatabaseMigratorService {
                                 + "' and existing target '" + bp.targetTable() + "'.");
             }
         } else {
-            copySrcCols = bp.columns();
+            copySrcCols = sourceColsForBp.size() == bp.columns().size() ? sourceColsForBp : bp.columns();
             copyTgtCols = bp.columns();
         }
 
@@ -1581,5 +2777,436 @@ public class DatabaseMigratorService {
 
     private Object lockFor(String datasourceId) {
         return locks.computeIfAbsent(datasourceId.toLowerCase(Locale.ROOT), _ -> new Object());
+    }
+
+    // ==================== Non-SQL Provider, Override & View Helpers ====================
+
+    private record AppliedOverrides(TableBlueprint blueprint, List<ColumnBlueprint> sourceColumns) {
+    }
+
+    private AppliedOverrides applyOverridesAndFks(
+            TableBlueprint bp,
+            List<ColumnOverride> overrides,
+            List<ForeignKeySpec> additionalFks,
+            List<String> warnings) {
+        Map<String, ColumnOverride> bySourceLower = new HashMap<>();
+        if (overrides != null) {
+            for (ColumnOverride ov : overrides) {
+                if (ov != null && ov.sourceColumn() != null && !ov.sourceColumn().isBlank()) {
+                    bySourceLower.put(ov.sourceColumn().trim().toLowerCase(Locale.ROOT), ov);
+                }
+            }
+        }
+
+        List<ColumnBlueprint> nextTgtCols = new ArrayList<>(bp.columns().size());
+        List<ColumnBlueprint> keptSrcCols = new ArrayList<>(bp.columns().size());
+        List<String> nextPks = new ArrayList<>();
+        for (ColumnBlueprint col : bp.columns()) {
+            ColumnOverride ov = bySourceLower.get(col.name().toLowerCase(Locale.ROOT));
+            String tgtName = (ov != null && ov.targetName() != null && !ov.targetName().isBlank())
+                    ? ov.targetName().trim() : col.name();
+            DatasheetType dt = col.datasheetType();
+            if (ov != null && ov.datasheetType() != null && !ov.datasheetType().isBlank()) {
+                try {
+                    dt = DatasheetType.valueOf(ov.datasheetType().trim().toUpperCase(Locale.ROOT));
+                } catch (IllegalArgumentException e) {
+                    warnings.add("Unknown override type '" + ov.datasheetType() + "' for column '" + col.name() + "'; kept " + dt);
+                }
+            }
+            boolean nullable = (ov != null && ov.nullable() != null) ? ov.nullable() : col.nullable();
+            boolean pk = (ov != null && ov.primaryKey() != null) ? ov.primaryKey() : col.primaryKey();
+            Integer maxLen = (ov != null && ov.maxLength() != null) ? ov.maxLength() : col.maxLength();
+            String defVal = (ov != null && ov.defaultValue() != null) ? ov.defaultValue() : col.defaultValue();
+            if (pk) {
+                nullable = false;
+                nextPks.add(tgtName);
+            }
+            nextTgtCols.add(new ColumnBlueprint(
+                    tgtName, dt, col.nativeType(), col.customType(),
+                    pk, pk && col.autoIncrement(), pk && col.autoGeneratedUuid(),
+                    nullable, maxLen, col.precision(), col.scale(), defVal));
+            keptSrcCols.add(col);
+        }
+
+        List<ForeignKeyMetadata> nextFks = new ArrayList<>();
+        if (bp.foreignKeys() != null) {
+            nextFks.addAll(bp.foreignKeys());
+        }
+        if (additionalFks != null) {
+            for (ForeignKeySpec spec : additionalFks) {
+                if (spec == null || spec.referencedTable() == null || spec.referencedTable().isBlank()) {
+                    continue;
+                }
+                String fkName = spec.resolvedName(bp.targetTable());
+                nextFks.add(new ForeignKeyMetadata(
+                        fkName, spec.columns(), spec.referencedTable(),
+                        spec.referencedColumns(), spec.onDelete(), spec.onUpdate()));
+            }
+        }
+        return new AppliedOverrides(
+                new TableBlueprint(bp.sourceTable(), bp.targetTable(), bp.tableType(),
+                        nextPks, nextTgtCols, nextFks, bp.indexes()),
+                keptSrcCols);
+    }
+
+    private TableMetadata inspectProviderTable(
+            GridDataProvider provider,
+            String sourceDs,
+            String tableName,
+            Map<String, String> sourceParams) throws Exception {
+        if ("DERIVED".equalsIgnoreCase(provider.sourceKind()) && derivedDataService != null) {
+            return derivedDataService.inspectTable(tableName, sourceParams);
+        }
+        return provider.inspectTable(sourceDs, tableName);
+    }
+
+    private QueryResult sampleProviderRows(
+            GridDataProvider provider,
+            String sourceDs,
+            String tableName,
+            Map<String, String> sourceParams,
+            int limit) throws Exception {
+        if ("DERIVED".equalsIgnoreCase(provider.sourceKind())
+                && derivedDataService != null && derivedCatalog != null && derivedCatalog.contains(tableName)) {
+            DerivedDatasourceConfig cfg = derivedCatalog.get(tableName);
+            return derivedDataService.evaluateRaw(cfg, sourceParams, false);
+        }
+        return provider.listRows(sourceDs, tableName, sourceParams, limit, 0, null, null, null, null, null, true);
+    }
+
+    private TableBlueprint buildBlueprintFromProvider(
+            TableMetadata meta,
+            String targetTable,
+            List<Map<String, Object>> sampleRows) {
+        List<ColumnBlueprint> cols = new ArrayList<>(meta.columns().size());
+        for (ColumnMetadata col : meta.columns()) {
+            DatasheetType dt = col.datasheetType() == null ? DatasheetType.UNKNOWN : col.datasheetType();
+            if (dt == DatasheetType.UNKNOWN) {
+                dt = inferDatasheetType(col.name(), sampleRows);
+            }
+            cols.add(new ColumnBlueprint(
+                    col.name(), dt, col.nativeType(), col.customType(),
+                    col.primaryKey(), false, false, col.nullable(),
+                    col.maxLength(), null, null, col.defaultValue()));
+        }
+        return new TableBlueprint(
+                meta.tableName(), targetTable,
+                meta.tableType() == null ? "TABLE" : meta.tableType(),
+                meta.primaryKeyColumns() == null ? List.of() : meta.primaryKeyColumns(),
+                cols, List.of(), List.of());
+    }
+
+    private static DatasheetType inferDatasheetType(String colName, List<Map<String, Object>> sampleRows) {
+        if (sampleRows == null || sampleRows.isEmpty()) {
+            return DatasheetType.STRING;
+        }
+        DatasheetType inferred = null;
+        for (Map<String, Object> row : sampleRows) {
+            if (row == null) continue;
+            Object v = row.get(colName);
+            if (v == null) continue;
+            DatasheetType sample;
+            if (v instanceof Boolean) sample = DatasheetType.BOOLEAN;
+            else if (v instanceof Byte || v instanceof Short || v instanceof Integer || v instanceof Long) sample = DatasheetType.INTEGER;
+            else if (v instanceof Number) sample = DatasheetType.DECIMAL;
+            else if (v instanceof java.util.UUID) sample = DatasheetType.UUID;
+            else if (v instanceof byte[]) sample = DatasheetType.BINARY;
+            else if (v instanceof String s && s.length() > 255) sample = DatasheetType.TEXT;
+            else sample = DatasheetType.STRING;
+            if (inferred == null) inferred = sample;
+            else if (inferred != sample) {
+                if ((inferred == DatasheetType.INTEGER && sample == DatasheetType.DECIMAL)
+                        || (inferred == DatasheetType.DECIMAL && sample == DatasheetType.INTEGER)) {
+                    inferred = DatasheetType.DECIMAL;
+                } else {
+                    inferred = DatasheetType.STRING;
+                    break;
+                }
+            }
+        }
+        return inferred == null ? DatasheetType.STRING : inferred;
+    }
+
+    private TransferOutcome transferProviderData(
+            String sourceDs,
+            String targetDs,
+            DbmsDialect tgtDialect,
+            TableBlueprint bp,
+            List<ColumnBlueprint> srcCols,
+            Map<String, String> sourceParams,
+            String action,
+            int batchSize,
+            boolean includeFks,
+            List<String> warnings) throws SQLException {
+        List<Map<String, Object>> rows = readAllRowsFromSource(
+                sourceDs, false, DbmsDialect.STANDARD, bp.sourceTable(), srcCols, bp.columns(),
+                sourceParams, batchSize);
+        List<ColumnBlueprint> copyTgtCols;
+        if ("APPEND".equals(action) || "TRUNCATE_AND_LOAD".equals(action)) {
+            TableMetadata targetMeta = introspector.inspectTable(targetDs, bp.targetTable());
+            Map<String, ColumnMetadata> targetByLower = new HashMap<>();
+            for (ColumnMetadata tc : targetMeta.columns()) {
+                targetByLower.put(tc.name().toLowerCase(Locale.ROOT), tc);
+            }
+            copyTgtCols = new ArrayList<>();
+            for (ColumnBlueprint bpCol : bp.columns()) {
+                ColumnMetadata tc = targetByLower.get(bpCol.name().toLowerCase(Locale.ROOT));
+                if (tc != null) {
+                    copyTgtCols.add(new ColumnBlueprint(
+                            tc.name(),
+                            tc.datasheetType() == null ? bpCol.datasheetType() : tc.datasheetType(),
+                            tc.nativeType(), tc.customType(), tc.primaryKey(),
+                            bpCol.autoIncrement(), bpCol.autoGeneratedUuid(), tc.nullable(),
+                            tc.maxLength(), bpCol.precision(), bpCol.scale(), tc.defaultValue()));
+                }
+            }
+            if (copyTgtCols.isEmpty()) {
+                throw new IllegalStateException(
+                        "No matching columns found between source '" + bp.sourceTable()
+                                + "' and existing target '" + bp.targetTable() + "'.");
+            }
+        } else {
+            copyTgtCols = bp.columns();
+        }
+
+        String insertSql = "INSERT INTO " + tgtDialect.quoteIdentifier(bp.targetTable())
+                + " (" + String.join(", ", copyTgtCols.stream().map(c -> tgtDialect.quoteIdentifier(c.name())).toList()) + ")"
+                + " VALUES (" + String.join(", ", copyTgtCols.stream().map(tgtDialect::insertPlaceholder).toList()) + ")";
+
+        long targetBefore = 0L;
+        long rowsCopied = 0L;
+        try (Connection tgtConn = catalog.getConnection(targetDs)) {
+            if (tgtDialect == DbmsDialect.SQLITE) {
+                disableSqliteForeignKeys(tgtConn);
+            }
+            boolean prevAuto = tgtConn.getAutoCommit();
+            tgtConn.setAutoCommit(false);
+            try {
+                if ("TRUNCATE_AND_LOAD".equals(action)) {
+                    try (Statement st = tgtConn.createStatement()) {
+                        st.execute(tgtDialect.buildDeleteAllDdl(bp.targetTable()));
+                    }
+                } else if ("APPEND".equals(action)) {
+                    targetBefore = countOnConnection(tgtConn, tgtDialect, bp.targetTable());
+                }
+                try (PreparedStatement insPs = tgtConn.prepareStatement(insertSql)) {
+                    int pending = 0;
+                    for (Map<String, Object> row : rows) {
+                        for (int i = 0; i < copyTgtCols.size(); i++) {
+                            Object val = row.get(copyTgtCols.get(i).name());
+                            tgtDialect.bindTargetParameter(insPs, i + 1, copyTgtCols.get(i), val);
+                        }
+                        insPs.addBatch();
+                        pending++;
+                        rowsCopied++;
+                        if (pending >= batchSize) {
+                            insPs.executeBatch();
+                            pending = 0;
+                        }
+                    }
+                    if (pending > 0) {
+                        insPs.executeBatch();
+                    }
+                }
+                tgtConn.commit();
+            } catch (SQLException | RuntimeException e) {
+                try {
+                    tgtConn.rollback();
+                } catch (SQLException suppressed) {
+                    e.addSuppressed(suppressed);
+                }
+                throw e;
+            } finally {
+                try {
+                    tgtConn.setAutoCommit(prevAuto);
+                } catch (SQLException ignored) {
+                }
+                if (tgtDialect == DbmsDialect.SQLITE) {
+                    execPragmaQuietly(tgtConn, "PRAGMA foreign_keys = ON");
+                }
+            }
+            if (tgtDialect == DbmsDialect.SQLITE && includeFks) {
+                checkSqliteForeignKeys(tgtConn, bp.targetTable(), warnings);
+            }
+            long targetAfter = countOnConnection(tgtConn, tgtDialect, bp.targetTable());
+            long expectedAfter = "APPEND".equals(action) ? targetBefore + rowsCopied : rowsCopied;
+            return new TransferOutcome(rowsCopied, expectedAfter, targetAfter, targetAfter == expectedAfter, null);
+        }
+    }
+
+    private List<Map<String, Object>> readAllRowsFromSource(
+            String sourceDs,
+            boolean sourceIsSql,
+            DbmsDialect srcDialect,
+            String tableName,
+            List<ColumnBlueprint> srcCols,
+            List<ColumnBlueprint> tgtCols,
+            Map<String, String> sourceParams,
+            int batchSize) throws SQLException {
+        if (sourceIsSql) {
+            List<Map<String, Object>> out = new ArrayList<>();
+            String selectSql = "SELECT "
+                    + String.join(", ", srcCols.stream().map(c -> srcDialect.quoteIdentifier(c.name())).toList())
+                    + " FROM " + srcDialect.quoteIdentifier(tableName);
+            try (Connection srcConn = catalog.getConnection(sourceDs);
+                 PreparedStatement ps = srcConn.prepareStatement(selectSql);
+                 ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    for (int i = 0; i < srcCols.size(); i++) {
+                        String key = i < tgtCols.size() ? tgtCols.get(i).name() : srcCols.get(i).name();
+                        row.put(key, srcDialect.readSourceValue(rs, i + 1, srcCols.get(i)));
+                    }
+                    out.add(row);
+                }
+            }
+            return out;
+        }
+        try {
+            GridDataProvider provider = providerRegistry.resolve(sourceDs);
+            String canonical = provider.canonicalizeDatasourceId(sourceDs);
+            if ("DERIVED".equalsIgnoreCase(provider.sourceKind())
+                    && derivedDataService != null && derivedCatalog != null && derivedCatalog.contains(tableName)) {
+                DerivedDatasourceConfig cfg = derivedCatalog.get(tableName);
+                QueryResult raw = derivedDataService.evaluateRaw(cfg, sourceParams, false);
+                return remapRowKeys(raw.getRows(), srcCols, tgtCols);
+            }
+            List<Map<String, Object>> collected = new ArrayList<>();
+            int pageSize = Math.clamp(batchSize, 100, 1000);
+            int offset = 0;
+            String cursor = null;
+            int safetyPages = 0;
+            while (safetyPages++ < 500) {
+                QueryResult page = provider.listRows(
+                        canonical, tableName, sourceParams, pageSize, offset,
+                        cursor, null, null, null, null, false);
+                if (page.getRows().isEmpty()) {
+                    break;
+                }
+                collected.addAll(remapRowKeys(page.getRows(), srcCols, tgtCols));
+                if (page.getPageInfo() == null || !page.getPageInfo().hasMore()) {
+                    break;
+                }
+                String nextCursor = page.getPageInfo().nextCursor();
+                if (nextCursor != null && !nextCursor.isBlank() && !nextCursor.equals(cursor)) {
+                    cursor = nextCursor;
+                    offset = 0;
+                } else {
+                    offset += page.getRows().size();
+                }
+            }
+            return collected;
+        } catch (Exception e) {
+            throw new SQLException("Failed reading rows from '" + sourceDs + "." + tableName + "': " + e.getMessage(), e);
+        }
+    }
+
+    private static List<Map<String, Object>> remapRowKeys(
+            List<Map<String, Object>> rows,
+            List<ColumnBlueprint> srcCols,
+            List<ColumnBlueprint> tgtCols) {
+        if (srcCols.size() != tgtCols.size()) {
+            return rows;
+        }
+        boolean anyRenamed = false;
+        for (int i = 0; i < srcCols.size(); i++) {
+            if (!srcCols.get(i).name().equals(tgtCols.get(i).name())) {
+                anyRenamed = true;
+                break;
+            }
+        }
+        if (!anyRenamed) {
+            return rows;
+        }
+        List<Map<String, Object>> remapped = new ArrayList<>(rows.size());
+        for (Map<String, Object> row : rows) {
+            Map<String, Object> next = new LinkedHashMap<>();
+            for (int i = 0; i < srcCols.size(); i++) {
+                next.put(tgtCols.get(i).name(), row.get(srcCols.get(i).name()));
+            }
+            remapped.add(next);
+        }
+        return remapped;
+    }
+
+    private String resolveNonSqlSourceKind(String sourceDs) {
+        if (providerRegistry == null) {
+            return "CUSTOM";
+        }
+        try {
+            return providerRegistry.resolve(sourceDs).sourceKind();
+        } catch (Exception ignored) {
+            return "CUSTOM";
+        }
+    }
+
+    private static String guessProductFromJdbcUrl(String jdbcUrl) {
+        if (jdbcUrl == null) return "SQLite";
+        String lower = jdbcUrl.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("jdbc:sqlite:")) return "SQLite";
+        if (lower.startsWith("jdbc:h2:")) return "H2";
+        if (lower.startsWith("jdbc:postgresql:")) return "PostgreSQL";
+        if (lower.startsWith("jdbc:mariadb:")) return "MariaDB";
+        if (lower.startsWith("jdbc:mysql:")) return "MySQL";
+        if (lower.startsWith("jdbc:sqlserver:")) return "Microsoft SQL Server";
+        if (lower.startsWith("jdbc:oracle:")) return "Oracle";
+        return "SQL";
+    }
+
+    private static String findCaseInsensitiveValue(Map<String, String> map, String key) {
+        for (Map.Entry<String, String> e : map.entrySet()) {
+            if (e.getKey().equalsIgnoreCase(key)) {
+                return e.getValue();
+            }
+        }
+        return null;
+    }
+
+    private static String prependCtes(List<String> ctes, String sql) {
+        if (ctes.isEmpty()) {
+            return sql;
+        }
+        String trimmed = sql.trim();
+        if (trimmed.toUpperCase(Locale.ROOT).startsWith("WITH ")) {
+            return "WITH " + String.join(",\n     ", ctes) + ",\n     " + trimmed.substring(5).trim();
+        }
+        return "WITH " + String.join(",\n     ", ctes) + "\n" + trimmed;
+    }
+
+    private static String inlineParametersAsSqlLiterals(
+            String sql,
+            Map<String, Object> resolvedValues,
+            DbmsDialect dialect) {
+        return ViewParameterSupport.scanSql(sql, (name, _, _) -> {
+            Object val = null;
+            for (Map.Entry<String, Object> e : resolvedValues.entrySet()) {
+                if (e.getKey().equalsIgnoreCase(name)) {
+                    val = e.getValue();
+                    break;
+                }
+            }
+            return switch (val) {
+                case null -> "NULL";
+                case Number n -> String.valueOf(n);
+                case Boolean b -> (dialect == DbmsDialect.SQLITE || dialect == DbmsDialect.ORACLE || dialect == DbmsDialect.SQLSERVER)
+                        ? (b ? "1" : "0") : (b ? "TRUE" : "FALSE");
+                default -> "'" + String.valueOf(val).replace("'", "''") + "'";
+            };
+        }, false);
+    }
+
+    private static String sanitizeSlug(String raw) {
+        String s = raw == null ? "item" : raw.trim().replaceAll("[^A-Za-z0-9_-]+", "_").replaceAll("^_+|_+$", "");
+        return s.isEmpty() ? "item" : s;
+    }
+
+    private static String sanitizeDefaultSqlTableName(String raw) {
+        String s = raw == null ? "table" : raw.trim().replaceAll("[^A-Za-z0-9_]+", "_").replaceAll("^_+|_+$", "");
+        return s.isEmpty() ? "table_data" : s;
+    }
+
+    private static String sanitizeAlias(String raw) {
+        String s = sanitizeDefaultSqlTableName(raw);
+        return Character.isDigit(s.charAt(0)) ? "t_" + s : s;
     }
 }

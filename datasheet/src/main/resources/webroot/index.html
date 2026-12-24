@@ -179,6 +179,7 @@
                             <span class="nav-section-title">Datasources</span>
                         </button>
                     </h2>
+                    <button id="open-migrator-global-btn" class="btn-mini" type="button" title="Copy or migrate any datastore to a new table, database, file, or view">Migrate</button>
                 </div>
                 <div id="datasources-nav" class="nav-section-body nav-subsections tree-children">
                     <section class="nav-section nav-subsection" data-section-key="sql">
@@ -508,6 +509,14 @@
                 <button id="edit-file-btn" class="btn btn-secondary hidden" title="Edit, rename, or unmount file datasource">Edit File</button>
                 <button id="refresh-derived-btn" class="btn btn-secondary hidden" title="Recompute view from inputs">Recompute View</button>
                 <button id="edit-derived-btn" class="btn btn-secondary hidden" title="Edit view definition and materialization settings">Edit View</button>
+                <button id="migrate-derived-to-sql-view-btn" class="btn btn-secondary hidden" type="button" title="Migrate or copy this Datasheet View into a native SQL database view">To SQL View</button>
+                <button id="edit-sql-view-btn" class="btn btn-secondary hidden" type="button" title="Edit this SQL database view in the View Designer">Edit SQL View</button>
+                <button id="migrate-sql-view-to-derived-btn" class="btn btn-secondary hidden" type="button" title="Migrate or copy this SQL database view into a Datasheet View">To Datasheet View</button>
+                <button id="drop-sql-view-btn" class="btn btn-danger hidden" type="button" title="Drop this SQL database view (recorded via Liquibase)">Drop View</button>
+                <button id="exec-sql-proc-btn" class="btn btn-primary hidden" type="button" title="Execute this stored procedure or function">Execute</button>
+                <button id="edit-sql-proc-btn" class="btn btn-secondary hidden" type="button" title="Edit stored procedure or function DDL">Edit Routine</button>
+                <button id="open-sql-proc-session-btn" class="btn btn-secondary hidden" type="button" title="Open SQL Session for this database">SQL Session</button>
+                <button id="delete-sql-proc-btn" class="btn btn-danger hidden" type="button" title="Drop this stored procedure or function (recorded via Liquibase)">Drop Routine</button>
                 <button id="preview-update-btn" class="btn btn-secondary hidden" type="button" title="Simulate this update without modifying the target datasource">Dry-Run Preview</button>
                 <button id="run-update-btn" class="btn btn-primary hidden" type="button" title="Execute this update against its target datasource">Run Update</button>
                 <button id="open-update-source-btn" class="btn btn-secondary hidden" type="button" title="Open the source datasource">Open Source</button>
@@ -731,6 +740,78 @@
                     <span>Related Resources</span>
                     <div id="hook-detail-links" class="table-chips"></div>
                 </div>
+            </div>
+        </section>
+
+        <section id="sql-proc-detail-view" class="exposed-detail-view hidden" aria-label="Stored Procedure Details">
+            <div class="exposed-detail-card">
+                <div class="exposed-detail-header">
+                    <div class="exposed-detail-identity">
+                        <div>
+                            <h3 id="sql-proc-detail-name" class="exposed-detail-title"></h3>
+                            <p class="exposed-detail-desc">Native SQL stored procedure / user-defined function (Liquibase-managed).</p>
+                        </div>
+                    </div>
+                    <div id="sql-proc-detail-badges" class="exposed-detail-badges"></div>
+                </div>
+
+                <div class="form-field">
+                    <span>Routine ds:// URI</span>
+                    <div class="uri-preview-bar">
+                        <code id="sql-proc-detail-uri" class="uri-preview-code"></code>
+                        <button type="button" id="sql-proc-detail-copy-btn" class="btn-mini" title="Copy ds:// URI">Copy</button>
+                    </div>
+                </div>
+
+                <div class="exposed-meta-grid">
+                    <div class="exposed-meta-item">
+                        <span class="exposed-meta-label">Database</span>
+                        <span id="sql-proc-detail-ds" class="exposed-meta-value is-code"></span>
+                    </div>
+                    <div class="exposed-meta-item">
+                        <span class="exposed-meta-label">Routine Type</span>
+                        <span id="sql-proc-detail-type" class="exposed-meta-value"></span>
+                    </div>
+                    <div class="exposed-meta-item">
+                        <span class="exposed-meta-label">Language</span>
+                        <span id="sql-proc-detail-lang" class="exposed-meta-value"></span>
+                    </div>
+                    <div class="exposed-meta-item">
+                        <span class="exposed-meta-label">Return Type</span>
+                        <span id="sql-proc-detail-return" class="exposed-meta-value is-code"></span>
+                    </div>
+                </div>
+
+                <div class="subpanel">
+                    <div class="nav-section-header">
+                        <span class="ds-section-label">Execute Routine</span>
+                        <span id="sql-proc-exec-status" class="form-hint"></span>
+                    </div>
+                    <div id="sql-proc-params-form" class="sql-proc-params-form"></div>
+                    <div class="sql-proc-run-bar">
+                        <label class="form-field sql-proc-maxrows-field">
+                            <span>Max Rows</span>
+                            <input id="sql-proc-max-rows" type="number" min="1" max="5000" value="500">
+                        </label>
+                        <button type="button" id="sql-proc-run-btn" class="btn btn-primary">Execute Routine</button>
+                    </div>
+                </div>
+
+                <div id="sql-proc-output-section" class="subpanel sql-proc-output hidden">
+                    <div class="nav-section-header">
+                        <span class="ds-section-label">Execution Output</span>
+                        <div class="migrator-picker-actions">
+                            <span id="sql-proc-output-summary" class="form-hint"></span>
+                            <button type="button" id="sql-proc-copy-json-btn" class="btn-mini">Copy JSON</button>
+                        </div>
+                    </div>
+                    <div id="sql-proc-output-body" class="sql-proc-output-body"></div>
+                </div>
+
+                <details class="migrator-ddl-details" open>
+                    <summary><span>Definition SQL</span></summary>
+                    <pre id="sql-proc-def-code" class="migrator-ddl-pre"></pre>
+                </details>
             </div>
         </section>
 
@@ -1256,16 +1337,97 @@
 
             <div class="form-grid migrator-endpoints">
                 <label class="form-field">
-                    <span>Source Database</span>
+                    <span>Source Datastore</span>
                     <select id="migrator-source-ds"></select>
                 </label>
-                <div class="form-field">
-                    <label for="migrator-target-ds">Target Database</label>
-                    <div class="input-action-row">
-                        <select id="migrator-target-ds"></select>
-                        <button type="button" id="migrator-connect-target-btn" class="btn btn-secondary" title="Connect another SQL/JDBC database">+ Connect DB</button>
+                <label class="form-field">
+                    <span>Target Kind</span>
+                    <select id="migrator-target-kind">
+                        <option value="SQL_TABLE">Existing SQL Database Table(s)</option>
+                        <option value="NEW_SQL_DATABASE">New SQL Database</option>
+                        <option value="FILE_DATASOURCE">New File Datasource (CSV / XLSX / XLS / TXT)</option>
+                        <option value="SQL_VIEW">SQL Database View</option>
+                        <option value="DATASHEET_VIEW">Datasheet View (views/)</option>
+                    </select>
+                </label>
+            </div>
+
+            <div id="migrator-target-ds-wrap" class="form-field">
+                <label for="migrator-target-ds">Target Database</label>
+                <div class="input-action-row">
+                    <select id="migrator-target-ds"></select>
+                    <button type="button" id="migrator-connect-target-btn" class="btn btn-secondary" title="Connect another SQL/JDBC database">+ Connect DB</button>
+                </div>
+            </div>
+
+            <div id="migrator-new-db-fields" class="subpanel hidden">
+                <span class="ds-section-label">New SQL Database</span>
+                <div class="form-grid">
+                    <label class="form-field">
+                        <span>New Database ID</span>
+                        <input id="migrator-new-db-id" type="text" placeholder="analytics_db" spellcheck="false">
+                    </label>
+                    <label class="form-field">
+                        <span>JDBC URL (optional — defaults to SQLite)</span>
+                        <input id="migrator-new-db-url" type="text" placeholder="jdbc:sqlite:db/analytics_db.db" spellcheck="false">
+                    </label>
+                    <label class="form-field">
+                        <span>Username (optional)</span>
+                        <input id="migrator-new-db-user" type="text" spellcheck="false">
+                    </label>
+                    <label class="form-field">
+                        <span>Password (optional)</span>
+                        <input id="migrator-new-db-pass" type="password">
+                    </label>
+                </div>
+            </div>
+
+            <div id="migrator-new-file-fields" class="subpanel hidden">
+                <span class="ds-section-label">New File Datasource</span>
+                <div class="form-grid">
+                    <label class="form-field">
+                        <span>File Datasource ID</span>
+                        <input id="migrator-new-file-id" type="text" placeholder="exported_data" spellcheck="false">
+                    </label>
+                    <label class="form-field">
+                        <span>Format</span>
+                        <select id="migrator-new-file-format">
+                            <option value="CSV">CSV (Single Table)</option>
+                            <option value="XLSX">XLSX (Excel, Multi-Sheet)</option>
+                            <option value="XLS">XLS (Legacy Excel, Multi-Sheet)</option>
+                            <option value="TXT">TXT (Single Table)</option>
+                        </select>
+                    </label>
+                    <label class="form-field">
+                        <span>File Path (optional)</span>
+                        <input id="migrator-new-file-path" type="text" placeholder="files/exported_data.csv" spellcheck="false">
+                    </label>
+                </div>
+            </div>
+
+            <div id="migrator-new-view-fields" class="subpanel hidden">
+                <span class="ds-section-label">New Datasheet View</span>
+                <div class="form-grid">
+                    <label class="form-field">
+                        <span>Datasheet View ID</span>
+                        <input id="migrator-new-view-id" type="text" placeholder="my-derived-view" spellcheck="false">
+                    </label>
+                    <div class="migrator-checks" style="align-self:end;">
+                        <label class="form-check">
+                            <input id="migrator-new-view-materialized" type="checkbox">
+                            <span>Materialize to SQLite</span>
+                        </label>
+                        <label class="form-check">
+                            <input id="migrator-new-view-editable" type="checkbox">
+                            <span>Editable when materialized</span>
+                        </label>
                     </div>
                 </div>
+            </div>
+
+            <div id="migrator-source-params-wrap" class="subpanel hidden">
+                <span class="ds-section-label">Source View Parameters</span>
+                <div id="migrator-source-params-list" class="columns-editor"></div>
             </div>
 
             <div id="migrator-table-fields" class="form-grid hidden">
@@ -1323,10 +1485,23 @@
                         <span>Include secondary indexes</span>
                     </label>
                     <label class="form-check">
+                        <input id="migrator-include-sql-views" type="checkbox">
+                        <span>Include SQL views</span>
+                    </label>
+                    <label class="form-check">
                         <input id="migrator-copy-metadata" type="checkbox" checked>
                         <span>Copy custom types, UUID auto-gen &amp; lookups</span>
                     </label>
                 </div>
+                <details id="migrator-col-overrides-wrap" class="migrator-ddl-details hidden">
+                    <summary><span>Column Overrides (optional — rename, type, PK, nullable)</span></summary>
+                    <table class="migrator-col-table migrator-col-override-table">
+                        <thead>
+                            <tr><th>Source</th><th>Target Name</th><th>Type</th><th>Nullable</th><th>PK</th></tr>
+                        </thead>
+                        <tbody id="migrator-col-overrides-body"></tbody>
+                    </table>
+                </details>
                 <div id="migrator-migrate-options" class="migrator-migrate-options hidden">
                     <div class="form-grid">
                         <label class="form-check" style="align-self:center;">
@@ -1900,6 +2075,43 @@
     </div>
 </div>
 
+<!-- Create / Edit Stored Procedure or Function Panel -->
+<div id="sql-proc-modal" class="workspace-panel hidden" aria-label="Create or Edit Stored Procedure">
+    <div class="modal-card modal-card-xl">
+        <div class="modal-header">
+            <h3 id="sql-proc-modal-title">Create Stored Procedure / Function</h3>
+            <button id="sql-proc-modal-close" class="btn btn-secondary" type="button">Close</button>
+        </div>
+        <div class="modal-form modal-scroll">
+            <div class="form-grid">
+                <label class="form-field">
+                    <span>Routine Name</span>
+                    <input id="sql-proc-name" type="text" placeholder="calc_discount" spellcheck="false">
+                </label>
+                <label class="form-field">
+                    <span>Routine Type</span>
+                    <select id="sql-proc-type">
+                        <option value="FUNCTION">FUNCTION</option>
+                        <option value="PROCEDURE">PROCEDURE</option>
+                    </select>
+                </label>
+            </div>
+            <div class="form-field">
+                <div class="nav-section-header">
+                    <label for="sql-proc-sql">Definition SQL (Liquibase-tracked)</label>
+                    <button type="button" id="sql-proc-template-btn" class="btn-mini">Insert Template</button>
+                </div>
+                <textarea id="sql-proc-sql" class="spec-textarea" spellcheck="false" rows="14" placeholder="CREATE ALIAS ..."></textarea>
+            </div>
+            <div id="sql-proc-error" class="inline-status error hidden"></div>
+        </div>
+        <div class="modal-footer">
+            <button type="button" id="sql-proc-delete-btn" class="btn btn-danger hidden">Drop Routine</button>
+            <button type="button" id="sql-proc-submit-btn" class="btn btn-primary">Create Routine</button>
+        </div>
+    </div>
+</div>
+
 <!-- Create / Edit View Panel -->
 <div id="derive-modal" class="workspace-panel hidden">
     <div class="modal-card modal-card-xl">
@@ -1913,6 +2125,7 @@
             <button type="button" id="derive-mode-btn-qbe" class="tab-btn" data-derive-mode="QBE">Query-by-Example (QBE)</button>
         </div>
         <div class="modal-form modal-scroll">
+            <div id="derive-sql-view-banner" class="inline-status ok hidden"></div>
             <div id="derive-rename-wrap" class="subpanel hidden">
                 <span class="ds-section-label">Rename View</span>
                 <div class="input-action-row">
@@ -1999,6 +2212,7 @@
                 <div class="form-hint">Users are prompted to fill in these parameters when opening or invoking this View.</div>
             </div>
 
+            <div id="derive-datasheet-options">
             <div class="form-grid">
                 <label class="form-field">
                     <span>Primary Key Column (optional)</span>
@@ -2028,6 +2242,7 @@
                     <input id="derive-readonly" type="checkbox">
                     <span>Force read-only</span>
                 </label>
+            </div>
             </div>
 
             <div id="derive-preview-box" class="preview-box hidden"></div>

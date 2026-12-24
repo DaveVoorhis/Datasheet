@@ -37,7 +37,8 @@ public record EndpointDefinition(
     public enum HandlerKind {
         PLUGIN,
         SQL,
-        TABLE_RESOURCE
+        TABLE_RESOURCE,
+        PROCEDURE
     }
 
     @JsonCreator

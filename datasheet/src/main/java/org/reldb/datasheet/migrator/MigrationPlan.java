@@ -6,7 +6,7 @@ import java.util.List;
 
 /**
  * Dry-run migration/copy plan detailing topological table order, type mappings,
- * foreign keys, indexes, skipped views, warnings, blocking errors, and target DDL.
+ * foreign keys, indexes, views, skipped views, warnings, blocking errors, and target DDL.
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record MigrationPlan(
@@ -35,7 +35,11 @@ public record MigrationPlan(
         long totalEstimatedRows,
         int totalForeignKeys,
         int totalIndexes,
-        String ddlScript) {
+        String ddlScript,
+        String sourceKind,
+        String targetKind,
+        List<PlannedView> views,
+        String newObjectSummary) {
 
     public record PlannedTable(
             String sourceTable,
@@ -85,5 +89,13 @@ public record MigrationPlan(
             String targetName,
             List<String> columns,
             boolean unique) {
+    }
+
+    public record PlannedView(
+            String viewName,
+            String targetViewName,
+            String selectSql,
+            String action,
+            String note) {
     }
 }

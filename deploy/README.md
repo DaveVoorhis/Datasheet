@@ -19,6 +19,7 @@ standalone applications built as datasheets.
     - Windows: `<AppName>-<version>-<target>-server.zip`
 - `clearProduct.sh`: Deletes previously generated packages in `product/`.
 - `updateVersion.sh <new-version>`: Validates strict SemVer 2.0.0 syntax and updates the Maven project version across all modules (propagating into Engine & SDK runtime/UI version metadata).
+- `incrementVersion.sh [--dry-run]`: Reads the current `datasheet-parent` version from `pom.xml`, increments its minor version by 1 (e.g. `0.6.0` -> `0.7.0`), and invokes `updateVersion.sh`.
 - `uploadRelease.sh`: Generates `product/SHA256SUMS.txt` (with flat basenames) for matching `<AppName>-<version>-*` desktop and `StandAloneServer` archives, renders `RELEASE_NOTES.md`, and creates or updates a GitHub Release via the `gh` CLI.
 - `RELEASE_NOTES.md`: Markdown release notes template expanded by `uploadRelease.sh` (`{{APP_NAME}}`, `{{VERSION}}`, `{{TAG}}`).
 

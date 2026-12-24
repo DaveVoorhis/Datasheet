@@ -74,7 +74,7 @@ JRE_DIR="${JRE_DIR:-$HOME/Documents/OpenJDKs}"
 JAVA_VERSION="${JAVA_VERSION:-}"
 TARGETS="${TARGETS:-}"
 SKIP_BUILD="${SKIP_BUILD:-false}"
-WITH_TESTS="${WITH_TESTS:-false}"
+SKIP_TESTS="${SKIP_TESTS:-false}"
 NO_DMG="${NO_DMG:-false}"
 TEMP_BUNDLE_DIR=""
 TEMP_SPLASH_DIR=""
@@ -135,7 +135,7 @@ Options:
                           host, default (6 core targets), all (core 6 + linux-musl-*),
                           or comma-separated <os>-<arch> targets/aliases
   --skip-build            Skip Maven build step (reuse existing shaded engine JAR)
-  --with-tests            Run full Maven test suite during build (default skips tests)
+  --skip-tests            Skip Maven test suite during 'mvn clean install' (default runs tests)
   --no-dmg                Produce .tar.gz instead of .dmg on macOS
   -h, --help              Show this help message
 
@@ -165,7 +165,8 @@ while [ $# -gt 0 ]; do
         --java-version) require_opt_arg "$1" $#; JAVA_VERSION="$2"; shift 2 ;;
         --targets) require_opt_arg "$1" $#; TARGETS="$2"; shift 2 ;;
         --skip-build) SKIP_BUILD="true"; shift ;;
-        --with-tests) WITH_TESTS="true"; shift ;;
+        --skip-tests) SKIP_TESTS="true"; shift ;;
+        --with-tests) SKIP_TESTS="false"; shift ;;
         --no-dmg) NO_DMG="true"; shift ;;
         -h|--help) usage; exit 0 ;;
         *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -866,25 +867,20 @@ echo "Host platform: $HOST_TARGET"
 echo "Using host JDK $HOST_JDK_MAJOR: $HOST_JDK"
 echo "Target platforms: ${ACTIVE_TARGETS[*]}"
 
-# Validate every target jmods directory up front before clearing artifacts / running Maven
+# Validate every target jmods directory up front before running Maven / clearing artifacts
 idx=0
 while [ "$idx" -lt "${#ACTIVE_TARGETS[@]}" ]; do
     validate_jmods_target "${ACTIVE_TARGETS[$idx]}" "${ACTIVE_MODS[$idx]}"
     idx=$((idx + 1))
 done
 
-# Clear previous product artifacts
-mkdir -p "$PROD_DIR"
-"$SCRIPT_DIR/clearProduct.sh" "$PROD_DIR"
-find "$SCRIPT_DIR" -name .DS_Store -delete 2>/dev/null || true
-
-# Maven build
+# Maven build (full multi-module clean install so sdk, worker, and datasheet are all built cleanly)
 if [ "$SKIP_BUILD" != "true" ]; then
     pushd "$REPO_ROOT"
-    if [ "$WITH_TESTS" = "true" ]; then
-        JAVA_HOME="$HOST_JDK" PATH="$HOST_JDK/bin:$PATH" mvn clean install
+    if [ "$SKIP_TESTS" = "true" ]; then
+        JAVA_HOME="$HOST_JDK" PATH="$HOST_JDK/bin:$PATH" mvn clean install -DskipTests
     else
-        JAVA_HOME="$HOST_JDK" PATH="$HOST_JDK/bin:$PATH" mvn -pl datasheet -am clean package -DskipTests
+        JAVA_HOME="$HOST_JDK" PATH="$HOST_JDK/bin:$PATH" mvn clean install
     fi
     popd
 fi
@@ -895,6 +891,11 @@ if [ ! -f "$ENGINE_JAR" ]; then
     exit 1
 fi
 ENGINE_JAR_NAME="$(basename "$ENGINE_JAR")"
+
+# Clear previous product artifacts
+mkdir -p "$PROD_DIR"
+"$SCRIPT_DIR/clearProduct.sh" "$PROD_DIR"
+find "$SCRIPT_DIR" -name .DS_Store -delete 2>/dev/null || true
 
 # Generate splash PNGs (1x and @2x) if none were supplied or bundled in SEED_DIR
 if [ -z "$SPLASH_PNG" ]; then

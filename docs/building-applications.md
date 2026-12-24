@@ -209,7 +209,7 @@ Click **Export Standalone** to download a self-contained runnable ZIP archive bu
 
 ### 4. Native Desktop and Server Installers
 
-From the repository's `deploy/` directory, package your `.dsapp.zip` bundle into native installers (macOS `.dmg`, Linux `.tar.gz`, Windows `.zip`, and `StandAloneServer` archives) with bundled custom JREs and icons picked up automatically:
+From the repository's `deploy/` directory, package your `.dsapp.zip` bundle into native installers (macOS `.dmg`, Linux `.tar.gz`, Windows `.zip`, and `StandAloneServer` archives) with bundled custom JREs and icons picked up automatically. By default, `buildProduct.sh` runs a full `mvn clean install` (including tests); pass `--skip-tests` or `--skip-build` when iterating on standalone app packaging:
 
 ```bash
 cd deploy

@@ -615,7 +615,7 @@ public class ApplicationPackageService {
 
         throw new IllegalStateException(
                 "Shaded Cell Engine JAR (datasheet-*-all.jar) not found. "
-                        + "Build it with 'mvn -pl datasheet -am package -DskipTests' or set DATASHEET_ENGINE_JAR.");
+                        + "Build it with 'mvn clean install -DskipTests' or set DATASHEET_ENGINE_JAR.");
     }
 
     private static Path resolveCodeSourcePath() {

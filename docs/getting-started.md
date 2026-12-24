@@ -66,12 +66,12 @@ Prerequisites:
 - **Python 3** and **Node.js** *(optional)* — automatically launched on loopback when available so you can run Python and JavaScript plugins locally
 - **Docker** *(optional)* — only needed if you want to run polyglot workers in isolated containers
 
-Clone and build the shaded engine JAR:
+Clone and build all modules (`sdk`, `worker`, and the shaded engine JAR; omit `-DskipTests` to run the full test suite):
 
 ```bash
 git clone https://github.com/DaveVoorhis/Datasheet.git
 cd Datasheet
-mvn -pl datasheet -am package -DskipTests
+mvn clean install -DskipTests
 ```
 
 Start your local Cell (replace `<version>` with the version built in `datasheet/target/`, for example `0.4.0`):

@@ -21,8 +21,8 @@ For pre-built releases, step-by-step tutorials, and setup guides, see **[docs/in
 ## Quick Start
 
 ```bash
-# 1. Build (skipping tests for fastest first launch)
-mvn -pl datasheet -am package -DskipTests
+# 1. Build all modules (skipping tests for fastest first launch; omit -DskipTests to run the full test suite)
+mvn clean install -DskipTests
 
 # 2. Launch locally (binds 127.0.0.1:8080 and opens the Grid UI)
 java -jar datasheet/target/datasheet-<version>-all.jar
@@ -92,7 +92,7 @@ See [Module Boundaries & Polyglot Runtime Architecture](#module-boundaries--poly
 
 ```bash
 mvn test
-mvn package
+mvn clean install
 ```
 
 `mvn test` runs JVM unit and integration tests covering Liquibase migrations and FK lookups, file datasources, SQL/Graph/QBE View translation, Form/subform predicates, endpoint-calling forms, Application packaging and standalone guards, Summary Reports and 2D/3D exports, ERD layout and exports, the unified `code/` workspace and Git artifacts, polyglot Python/Node.js workers, offline IAM RBAC, 2PC/XA transactions, streaming codecs, and startup splash handling.

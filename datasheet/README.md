@@ -33,8 +33,8 @@ See the [root README](../README.md) and [Architecture](../README.md#architecture
 ## Build, Test & Run
 
 ```bash
-# Build shaded fat JAR (datasheet-<version>-all.jar)
-mvn -pl datasheet -am package -DskipTests
+# Build and install all modules, including the shaded fat JAR (datasheet-<version>-all.jar)
+mvn clean install -DskipTests
 
 # Run unit, integration, and Playwright tests
 mvn -pl datasheet test

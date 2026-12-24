@@ -7,7 +7,7 @@ standalone applications built as datasheets.
 ## Scripts
 
 - `fetchJDKs.sh`: Downloads and SHA-256 verifies Eclipse Temurin JDK binaries (matching `<maven.compiler.release>` in `pom.xml`) from the Adoptium API into `~/Documents/OpenJDKs/<os>-<arch>/` in one command (handling JEP 493 separate `jmods` archives automatically and falling back to Azul Zulu Community JDK when Adoptium has no asset for a target, such as `windows-aarch64`).
-- `buildProduct.sh`: Builds the shaded engine JAR, generates stripped custom JREs
+- `buildProduct.sh`: Runs a full `mvn clean install` across all modules (`sdk`, `worker`, and `datasheet`, including the test suite; pass `--skip-tests` to skip tests or `--skip-build` to reuse an existing shaded engine JAR), generates stripped custom JREs
   via `MakeJRE` (`jlink`), compiles/bundles native launchers, and packages per-target
   `<os>-<arch>` distributions:
   - Launchable desktop applications:
@@ -47,6 +47,8 @@ Subsequent runs skip targets whose installed release name, SHA-256 checksum, and
 cd deploy
 ./buildProduct.sh
 ```
+
+By default, `./buildProduct.sh` runs a full `mvn clean install` (including tests) before packaging; pass `--skip-tests` or `--skip-build` for faster local iteration.
 
 By default (`--targets auto`), `buildProduct.sh` builds packages for every `<os>-<arch>` JDK found under `~/Documents/OpenJDKs/<os>-<arch>/`, automatically falling back to the host JDK for the running platform so it works out of the box without extra JDK downloads. Use `--targets` to select specific targets (`host`, `default`, `all`, or a comma-separated list such as `--targets macos-aarch64,linux-x64`).
 
@@ -96,7 +98,7 @@ Prerequisite: install the [GitHub CLI](https://cli.github.com/) (`gh`) and sign 
 ```bash
 cd deploy
 ./updateVersion.sh 0.4.0        # bump pom.xml version across all modules (avoid -SNAPSHOT)
-./buildProduct.sh               # build desktop + StandAloneServer archives into deploy/product/
+./buildProduct.sh               # run full mvn clean install and build desktop + StandAloneServer archives into deploy/product/
 ./uploadRelease.sh --dry-run    # generate SHA256SUMS.txt and preview notes + gh commands
 ./uploadRelease.sh --draft      # upload all matching archives + SHA256SUMS.txt as a draft release
 ```

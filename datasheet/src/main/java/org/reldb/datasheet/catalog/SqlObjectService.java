@@ -65,10 +65,9 @@ public class SqlObjectService {
                 continue;
             }
             String viewName = entry.getKey();
-            if (!cfg.isTableIncluded(viewName)) {
-                continue;
+            if (cfg.isTableIncluded(viewName)) {
+                out.add(getView(datasourceId, viewName));
             }
-            out.add(getView(datasourceId, viewName));
         }
         out.sort(Comparator.comparing(SqlViewMetadata::viewName, String.CASE_INSENSITIVE_ORDER));
         return out;

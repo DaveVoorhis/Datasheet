@@ -1,3 +1,4 @@
+import { actions as appActions } from "./actions.js";
 import { FK_ACTION_OPTIONS } from "./constants.js";
 import { closeWorkspacePanel, els, openWorkspacePanel } from "./dom.js";
 import { state } from "./state.js";
@@ -517,6 +518,9 @@ export function addFkPairRow(fkRow, defaults = {}) {
     syncFkPairRemoveButtons(fkRow);
 }
 
+let createTableOptions = null;
+let addColumnTarget = null;
+
 /**
  * Builds a reusable foreign-key editor row (shared by Create Table and Manage Schema)
  * with `<select>` local/referenced column pair rows and an optional constraint name input.
@@ -525,11 +529,15 @@ export function createForeignKeyEditorRow(options = {}) {
     const {
         getDatasourceId = () => "",
         getLocalColumns = () => [],
+        getRefTables = null,
         defaults = {},
         removable = true,
         nameInputId = "",
         footerAction = null
     } = options;
+    const resolveRefTables = () => (typeof getRefTables === "function"
+        ? getRefTables()
+        : getSqlDatasourceTables(getDatasourceId()));
 
     const row = document.createElement("div");
     row.className = "fk-spec-row";
@@ -544,7 +552,7 @@ export function createForeignKeyEditorRow(options = {}) {
     refTableSel.setAttribute("aria-label", "Referenced table");
     populateFkRefTableSelect(
         refTableSel,
-        getSqlDatasourceTables(getDatasourceId()),
+        resolveRefTables(),
         defaults.referencedTable || ""
     );
 
@@ -629,7 +637,7 @@ export function createForeignKeyEditorRow(options = {}) {
 
     row._refreshRefTables = () => {
         const prev = refTableSel.value;
-        const tables = getSqlDatasourceTables(getDatasourceId());
+        const tables = resolveRefTables();
         const stillPresent = prev && tables.some(t => t.toLowerCase() === prev.toLowerCase());
         populateFkRefTableSelect(refTableSel, tables, stillPresent ? prev : "");
         if (prev && !stillPresent) {
@@ -639,7 +647,7 @@ export function createForeignKeyEditorRow(options = {}) {
 
     row._reset = () => {
         row._refSchema = null;
-        populateFkRefTableSelect(refTableSel, getSqlDatasourceTables(getDatasourceId()), "");
+        populateFkRefTableSelect(refTableSel, resolveRefTables(), "");
         onDeleteSel.value = "NO ACTION";
         onUpdateSel.value = "NO ACTION";
         nameInput.value = "";
@@ -658,6 +666,10 @@ export function createForeignKeyEditorRow(options = {}) {
     if (defaultLocalCols.length > 0) {
         defaultLocalCols.forEach((col, idx) => {
             addFkPairRow(row, { localCol: col, refCol: defaultRefCols[idx] || null });
+        });
+    } else if (defaultRefCols.length > 1) {
+        defaultRefCols.forEach((refCol) => {
+            addFkPairRow(row, { localCol: "", refCol });
         });
     } else {
         addFkPairRow(row);
@@ -744,18 +756,31 @@ export function addTableFkRow(defaults = {}) {
     els.tableFksList.appendChild(row);
 }
 
-export function openCreateTableModal(datasourceId) {
+export function openCreateTableModal(datasourceId, options = {}) {
     state.tableTargetDatasource = datasourceId;
-    els.tableModalTitle.textContent = `Create Table in '${datasourceId}'`;
-    els.tableNameInput.value = "";
+    createTableOptions = options && typeof options === "object" ? { ...options } : null;
+    els.tableModalTitle.textContent = options?.title || `Create Table in '${datasourceId}'`;
+    els.tableNameInput.value = options?.initialTableName || "";
     els.tableColumnsList.innerHTML = "";
     if (els.tableFksList) els.tableFksList.innerHTML = "";
     if (els.tableCreateError) {
         els.tableCreateError.classList.add("hidden");
         els.tableCreateError.textContent = "";
     }
-    addTableColumnRow({ name: "id", datasheetType: "INTEGER", primaryKey: true, autoIncrement: true, nullable: false });
-    addTableColumnRow({ name: "name", datasheetType: "STRING", primaryKey: false, autoIncrement: false, nullable: false });
+    const defaultCols = Array.isArray(options?.defaultColumns) && options.defaultColumns.length > 0
+        ? options.defaultColumns
+        : [
+            { name: "id", datasheetType: "INTEGER", primaryKey: true, autoIncrement: true, nullable: false },
+            { name: "name", datasheetType: "STRING", primaryKey: false, autoIncrement: false, nullable: false }
+        ];
+    for (const col of defaultCols) {
+        addTableColumnRow(col);
+    }
+    if (Array.isArray(options?.defaultForeignKeys)) {
+        for (const fk of options.defaultForeignKeys) {
+            addTableFkRow(fk);
+        }
+    }
     openWorkspacePanel(els.tableModal);
 }
 
@@ -885,16 +910,45 @@ export async function submitCreateTable() {
             }
             return;
         }
+        const createdName = res.data?.tableName || tableName;
+        const shouldStayInErd = Boolean(
+            createTableOptions?.stayInErd
+            || (state.activeView?.kind === "erd"
+                && String(state.activeView.id || "").toLowerCase() === String(dsId || "").toLowerCase())
+        );
+        createTableOptions = null;
         closeWorkspacePanel(els.tableModal);
-        await loadCellInfo();
-        await openSqlTable(dsId, tableName);
-        showBanner("ok", `Created table '${tableName}' in '${dsId}'.`);
+        if (shouldStayInErd) {
+            await loadCellInfo({ autoOpenDefault: false, refreshErd: false });
+            await appActions.refreshActiveErdView?.({ preserveView: false, selectEntity: createdName });
+        } else {
+            await loadCellInfo();
+            await openSqlTable(dsId, createdName);
+        }
+        showBanner("ok", `Created table '${createdName}' in '${dsId}'.`);
     });
 }
 
-export function openAddColumnModal() {
-    if (!canAddColumns()) return;
-    const { kind, id, table } = state.activeView;
+export function openAddColumnModal(target = null) {
+    if (target && target.id && target.table) {
+        addColumnTarget = {
+            kind: target.kind || "sql",
+            id: target.id,
+            table: target.table,
+            fromErd: Boolean(target.fromErd),
+            refTables: Array.isArray(target.refTables) ? target.refTables : null
+        };
+    } else {
+        if (!canAddColumns()) return;
+        addColumnTarget = {
+            kind: state.activeView.kind,
+            id: state.activeView.id,
+            table: state.activeView.table,
+            fromErd: false,
+            refTables: null
+        };
+    }
+    const { kind, id, table, refTables } = addColumnTarget;
     const isFile = kind === "file";
     els.addColModalTitle.textContent = isFile
         ? `Add Column to 'file:${id} / ${table}'`
@@ -919,7 +973,7 @@ export function openAddColumnModal() {
         populateDatasheetTypeSelect(els.addColType, "STRING");
         els.addColNullable.checked = true;
         if (els.addColFkTable) {
-            const tables = getSqlDatasourceTables(id);
+            const tables = refTables || getSqlDatasourceTables(id);
             els.addColFkTable.innerHTML = `<option value="">(None)</option>`;
             for (const t of tables) {
                 const opt = document.createElement("option");
@@ -942,10 +996,10 @@ export function openAddColumnModal() {
     els.addColName.focus();
 }
 
-export function previewSqlTypeForActiveDatasource(datasheetType) {
+export function previewSqlTypeForActiveDatasource(datasheetType, datasourceId = state.activeView?.id) {
     const customDef = getCustomTypeDef(datasheetType);
     const effectiveType = customDef?.baseType || datasheetType;
-    const ds = (state.cellInfo?.datasources || []).find(d => d.id === state.activeView?.id);
+    const ds = (state.cellInfo?.datasources || []).find(d => d.id === datasourceId);
     const product = String(ds?.databaseProduct || "").toLowerCase();
     const sqlite = product.includes("sqlite");
     const postgres = product.includes("postgresql");
@@ -964,11 +1018,12 @@ export function previewSqlTypeForActiveDatasource(datasheetType) {
 }
 
 export function updateAddColumnPreview() {
-    const table = state.activeView?.table || "";
+    const ctx = addColumnTarget || state.activeView;
+    const table = ctx?.table || "";
     const colName = els.addColName.value.trim() || "<column_name>";
     const dsType = els.addColType.value;
     const effectiveType = getCustomTypeDef(dsType)?.baseType || dsType;
-    const sqlType = previewSqlTypeForActiveDatasource(dsType);
+    const sqlType = previewSqlTypeForActiveDatasource(dsType, ctx?.id);
     const nullable = els.addColNullable.checked;
     const defVal = els.addColDefault.value.trim();
 
@@ -993,8 +1048,9 @@ export function updateAddColumnPreview() {
 }
 
 export async function submitAddColumn() {
-    if (!canAddColumns()) return;
-    const { kind, id, table } = state.activeView;
+    const ctx = addColumnTarget || state.activeView;
+    if (!ctx || (!ctx.fromErd && !canAddColumns())) return;
+    const { kind, id, table, fromErd } = ctx;
     const isFile = kind === "file";
     const name = els.addColName.value.trim();
     const defaultValue = els.addColDefault.value.trim();
@@ -1027,6 +1083,7 @@ export async function submitAddColumn() {
             els.addColError.classList.remove("hidden");
             return;
         }
+        addColumnTarget = null;
         els.addColModal.classList.add("hidden");
         await reloadActiveViewRows();
         showBanner("ok", `Added column '${name}' to file:${id} / ${table}.`);
@@ -1078,8 +1135,14 @@ export async function submitAddColumn() {
         return;
     }
 
+    addColumnTarget = null;
     els.addColModal.classList.add("hidden");
-    await openSqlTable(id, table);
+    if (fromErd) {
+        await loadCellInfo({ autoOpenDefault: false, refreshErd: false });
+        await appActions.refreshActiveErdView?.({ preserveView: true, selectEntity: table });
+    } else {
+        await openSqlTable(id, table);
+    }
     showBanner("ok", `Added column '${name}' (${datasheetType}) to ${id} / ${table}.`);
 }
 
@@ -1161,12 +1224,18 @@ export function wireSqlModalsEvents() {
     els.sqlTestBtn.addEventListener("click", testSqlConnection);
     els.sqlConnectSubmit.addEventListener("click", submitConnectSql);
     // Create Table modal events
-    els.tableModalClose.addEventListener("click", () => closeWorkspacePanel(els.tableModal));
+    els.tableModalClose.addEventListener("click", () => {
+        createTableOptions = null;
+        closeWorkspacePanel(els.tableModal);
+    });
     els.tableAddColBtn.addEventListener("click", () => addTableColumnRow());
     if (els.tableAddFkBtn) els.tableAddFkBtn.addEventListener("click", () => addTableFkRow());
     els.tableCreateSubmit.addEventListener("click", submitCreateTable);
     // Add Column modal events
-    els.addColModalClose.addEventListener("click", () => els.addColModal.classList.add("hidden"));
+    els.addColModalClose.addEventListener("click", () => {
+        addColumnTarget = null;
+        els.addColModal.classList.add("hidden");
+    });
     els.addColName.addEventListener("input", updateAddColumnPreview);
     els.addColType.addEventListener("change", updateAddColumnPreview);
     els.addColNullable.addEventListener("change", updateAddColumnPreview);
@@ -1175,7 +1244,7 @@ export function wireSqlModalsEvents() {
         els.addColFkTable.addEventListener("change", async () => {
             if (els.addColFkColumn) els.addColFkColumn.value = "";
             await populateReferencedColumnsDatalist(
-                state.activeView?.id,
+                addColumnTarget?.id || state.activeView?.id,
                 els.addColFkTable.value,
                 els.addColFkColsList,
                 els.addColFkColumn,

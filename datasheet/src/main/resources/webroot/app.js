@@ -111,6 +111,7 @@ import {
     syncErdDbSelectFromCellInfo,
     wireErdViewerEvents
 } from "./app/erd-viewer.js";
+import { closeErdFkModal, wireErdEditorModalEvents } from "./app/erd-editor.js";
 import {
     clearWorkspaceGrid,
     highlightActiveNav,
@@ -207,7 +208,12 @@ import { openSqlSessionPanel, openSqlSessionWithQuery, syncSqlSessionUiFromCellI
 import { openHostedTryEndpoint, openRestProxyTryEndpoint, wireTryEndpointEvents } from "./app/try-endpoint.js";
 import { wireTypesModalEvents } from "./app/types-modal.js";
 import { openDatasheet, wireDatasheetWorkspaceEvents } from "./app/datasheet-workspace.js";
-import { openSchemaModal, wireSchemaModalEvents } from "./app/schema-modal.js";
+import {
+    openMigrationsModalForDatasource,
+    openSchemaModal,
+    openSchemaModalForTable,
+    wireSchemaModalEvents
+} from "./app/schema-modal.js";
 import { initThemeController } from "./app/theme.js";
 import { initPwaController } from "./app/pwa.js";
 import { restoreModalFocus, trapModalFocus } from "./shared/modal-a11y.js";
@@ -840,7 +846,7 @@ function wireGlobalShortcuts({ txtEditor, textCellEditor }) {
     document.addEventListener("keydown", (e) => {
         if (e.key === "Tab") {
             const activeOverlay = [
-                els.connectionModal, els.textCellModal, els.viewParamsModal, els.authModal, els.fileBrowserModal, els.addColModal
+                els.connectionModal, els.textCellModal, els.viewParamsModal, els.authModal, els.fileBrowserModal, els.addColModal, els.erdFkModal
             ].find(m => m && !m.classList.contains("hidden"));
             if (activeOverlay && trapModalFocus(e, activeOverlay)) {
                 return;
@@ -871,7 +877,7 @@ function wireGlobalShortcuts({ txtEditor, textCellEditor }) {
             return;
         }
         const anyOverlayModalOpen = [
-            els.addColModal, els.connectionModal, els.authModal, els.textCellModal, els.viewParamsModal, els.fileBrowserModal
+            els.addColModal, els.erdFkModal, els.connectionModal, els.authModal, els.textCellModal, els.viewParamsModal, els.fileBrowserModal
         ].some(m => m && !m.classList.contains("hidden"));
         const anyModalOpen = anyOverlayModalOpen || isWorkspacePanelOpen();
         if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
@@ -888,6 +894,11 @@ function wireGlobalShortcuts({ txtEditor, textCellEditor }) {
             return;
         }
         if (e.key === "Escape" && !state.activeLookupDropdown) {
+            if (els.erdFkModal && !els.erdFkModal.classList.contains("hidden")) {
+                e.preventDefault();
+                closeErdFkModal();
+                return;
+            }
             if (els.fileBrowserModal && !els.fileBrowserModal.classList.contains("hidden")) {
                 e.preventDefault();
                 els.fileBrowserModal.classList.add("hidden");
@@ -1112,6 +1123,8 @@ registerActions({
     openEditUpdateModal,
     openEndpointFormGenerator: (target, initialValues = null) => formsController.openEditorForEndpoint(target, initialValues),
     openErdView,
+    openSchemaModalForTable,
+    openMigrationsModalForDatasource,
     openFileModal,
     openFormView,
     openGitEditor,
@@ -1181,6 +1194,7 @@ wireLocationBarEvents();
 wireApplicationsEvents();
 wireReportsEvents();
 wireErdViewerEvents();
+wireErdEditorModalEvents();
 wireCodeWorkbenchEvents();
 wireCodeDebuggerEvents();
 wireMigratorEvents();

@@ -314,7 +314,7 @@ export function renderDatasheetSwitcher(info) {
 }
 
 export async function loadCellInfo(options = {}) {
-    const { autoOpenDefault = true, datasheetId = null } = options;
+    const { autoOpenDefault = true, datasheetId = null, refreshErd = true } = options;
     const targetDsId = String(datasheetId || state.currentDatasheetId || getCurrentDatasheetId() || "default").trim();
     const { ok, networkError, data } = await apiJson(dsUrl("/api/v1/info", targetDsId), {
         actionLabel: `Load Datasheet '${targetDsId}' info`,
@@ -418,7 +418,9 @@ export async function loadCellInfo(options = {}) {
         );
         if (updated) {
             state.activeView.meta = updated;
-            void appActions.refreshActiveErdView?.({ preserveView: true });
+            if (refreshErd !== false) {
+                void appActions.refreshActiveErdView?.({ preserveView: true });
+            }
         } else {
             clearWorkspaceGrid({ clearLastDisplayed: true });
         }

@@ -16,6 +16,7 @@ public record ErdModel(
         @JsonProperty("datasourceId") String datasourceId,
         @JsonProperty("databaseProduct") String databaseProduct,
         @JsonProperty("readOnly") boolean readOnly,
+        @JsonProperty("canEdit") Boolean canEdit,
         @JsonProperty("generatedAt") String generatedAt,
         @JsonProperty("entities") List<ErdEntity> entities,
         @JsonProperty("relationships") List<ErdRelationship> relationships,
@@ -25,8 +26,22 @@ public record ErdModel(
 
     @JsonCreator
     public ErdModel {
+        canEdit = canEdit == null ? !readOnly : canEdit;
         entities = entities == null ? List.of() : List.copyOf(entities);
         relationships = relationships == null ? List.of() : List.copyOf(relationships);
+    }
+
+    public ErdModel(
+            String datasourceId,
+            String databaseProduct,
+            boolean readOnly,
+            String generatedAt,
+            List<ErdEntity> entities,
+            List<ErdRelationship> relationships,
+            ErdLayout detailedLayout,
+            ErdLayout overviewLayout,
+            ErdStats stats) {
+        this(datasourceId, databaseProduct, readOnly, !readOnly, generatedAt, entities, relationships, detailedLayout, overviewLayout, stats);
     }
 
     public ErdLayout layoutFor(ErdMode mode) {
@@ -39,12 +54,22 @@ public record ErdModel(
             @JsonProperty("name") String name,
             @JsonProperty("tableType") String tableType,
             @JsonProperty("primaryKeyColumns") List<String> primaryKeyColumns,
-            @JsonProperty("columns") List<ErdColumn> columns) {
+            @JsonProperty("columns") List<ErdColumn> columns,
+            @JsonProperty("canAlter") Boolean canAlter) {
 
         @JsonCreator
         public ErdEntity {
             primaryKeyColumns = primaryKeyColumns == null ? List.of() : List.copyOf(primaryKeyColumns);
             columns = columns == null ? List.of() : List.copyOf(columns);
+            canAlter = canAlter == null ? !"VIEW".equalsIgnoreCase(tableType) : canAlter;
+        }
+
+        public ErdEntity(
+                String name,
+                String tableType,
+                List<String> primaryKeyColumns,
+                List<ErdColumn> columns) {
+            this(name, tableType, primaryKeyColumns, columns, !"VIEW".equalsIgnoreCase(tableType));
         }
 
         public boolean isView() {

@@ -2047,6 +2047,36 @@ public class LiquibaseMigrationService {
             localCols.add(matched);
         }
 
+        if (spec.referencedTable().equalsIgnoreCase(tableName)) {
+            List<String> pkCols = cols.stream()
+                    .filter(CreateTableRequest.ColumnSpec::primaryKey)
+                    .map(CreateTableRequest.ColumnSpec::name)
+                    .toList();
+            List<String> refCols;
+            if (spec.referencedColumns().isEmpty()) {
+                if (pkCols.size() != localCols.size()) {
+                    throw new IllegalArgumentException(
+                            "referencedColumns required for composite/mismatched PK on table '" + tableName + "'");
+                }
+                refCols = pkCols;
+            } else {
+                if (spec.referencedColumns().size() != localCols.size()) {
+                    throw new IllegalArgumentException(
+                            "Foreign key local column count (" + localCols.size()
+                                    + ") must match referencedColumns count (" + spec.referencedColumns().size() + ")");
+                }
+                refCols = new ArrayList<>();
+                for (String rc : spec.referencedColumns()) {
+                    String matchedRef = colLookup.get(rc.toLowerCase(Locale.ROOT));
+                    if (matchedRef == null) {
+                        throw new IllegalArgumentException("Unknown referenced column: " + rc);
+                    }
+                    refCols.add(matchedRef);
+                }
+            }
+            return new ForeignKeySpec(spec.name(), localCols, tableName, refCols, spec.onDelete(), spec.onUpdate());
+        }
+
         TableMetadata refSchema = introspector.inspectTable(datasourceId, spec.referencedTable());
         List<String> refCols;
         if (spec.referencedColumns().isEmpty()) {

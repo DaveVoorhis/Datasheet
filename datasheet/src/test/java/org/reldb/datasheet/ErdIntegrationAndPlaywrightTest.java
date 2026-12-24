@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.microsoft.playwright.Browser;
 import com.microsoft.playwright.BrowserContext;
 import com.microsoft.playwright.BrowserType;
+import com.microsoft.playwright.Dialog;
 import com.microsoft.playwright.Download;
 import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
@@ -192,6 +193,7 @@ class ErdIntegrationAndPlaywrightTest {
             // 1. Seeded inventory database (6 tables, 6 FK relationships)
             JsonNode inv = getJson(http, baseUrl + "/datasheets/default/api/v1/datasources/inventory/erd");
             assertEquals("inventory", inv.path("datasourceId").asText());
+            assertTrue(inv.path("canEdit").asBoolean(), "Writable inventory ERD must report canEdit=true");
             assertEquals(6, inv.path("entities").size());
             assertEquals(6, inv.path("relationships").size());
             assertEquals(6, inv.path("stats").path("tableCount").asInt());
@@ -267,6 +269,9 @@ class ErdIntegrationAndPlaywrightTest {
             assertEquals(5, cx.path("stats").path("tableCount").asInt());
             assertEquals(1, cx.path("stats").path("viewCount").asInt());
             assertEquals(6, cx.path("entities").size());
+            assertTrue(cx.path("canEdit").asBoolean());
+            assertTrue(findEntity(cx, "Member").path("canAlter").asBoolean());
+            assertFalse(findEntity(cx, "ActiveMembers").path("canAlter").asBoolean());
             assertEquals(5, cx.path("relationships").size(), "cx rels=" + cx.path("relationships"));
             assertNoBoxOverlaps(cx.path("detailedLayout"), "complex-detailed");
             assertNoBoxOverlaps(cx.path("overviewLayout"), "complex-overview");
@@ -332,7 +337,18 @@ class ErdIntegrationAndPlaywrightTest {
                 assertTrue(resp.body().length > 100);
             }
 
-            // 5. Unknown datasource returns 404
+            // 5. Read-only datasource reports canEdit=false and canAlter=false
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/datasources", Map.of(
+                    "id", "ro_db",
+                    "jdbcUrl", "jdbc:sqlite:" + complexDb.toAbsolutePath(),
+                    "readOnly", true)).statusCode());
+            JsonNode roErd = getJson(http, baseUrl + "/datasheets/default/api/v1/datasources/ro_db/erd");
+            assertFalse(roErd.path("canEdit").asBoolean());
+            for (JsonNode ent : roErd.path("entities")) {
+                assertFalse(ent.path("canAlter").asBoolean(), "Read-only entity must report canAlter=false: " + ent);
+            }
+
+            // 6. Unknown datasource returns 404
             assertEquals(404, getBytes(http, baseUrl + "/datasheets/default/api/v1/datasources/does_not_exist/erd").statusCode());
         }
     }
@@ -482,9 +498,15 @@ class ErdIntegrationAndPlaywrightTest {
             JsonNode json = JsonSupport.MAPPER.readTree(limitedErd.body());
             assertEquals(1, json.path("entities").size());
             assertEquals("Orders", json.path("entities").get(0).path("name").asText());
+            assertFalse(json.path("canEdit").asBoolean(), "Read-only IAM user must get canEdit=false");
+            assertFalse(json.path("entities").get(0).path("canAlter").asBoolean());
             assertEquals(0, json.path("relationships").size());
             assertFalse(limitedErd.body().contains("Locations"));
             assertFalse(limitedErd.body().contains("Suppliers"));
+
+            HttpResponse<String> adminErd = getAuthString(http, baseUrl + "/datasheets/default/api/v1/datasources/inventory/erd", adminToken);
+            assertEquals(200, adminErd.statusCode());
+            assertTrue(JsonSupport.MAPPER.readTree(adminErd.body()).path("canEdit").asBoolean());
 
             // Unpermitted user receives 403
             assertEquals(403, getAuthString(http, baseUrl + "/datasheets/default/api/v1/datasources/inventory/erd", noneToken).statusCode());
@@ -894,6 +916,273 @@ class ErdIntegrationAndPlaywrightTest {
                                         + java.util.Arrays.toString(b));
                     }
                 }
+            }
+        }
+    }
+
+    @Test
+    void selfReferentialForeignKeyOnCreateTableViaLiquibase(@TempDir Path tempDir) throws Exception {
+        Path cellDir = tempDir.resolve("cell-self-fk");
+        Path sqliteDb = tempDir.resolve("self-fk.db");
+        Path h2Db = tempDir.resolve("self-fk-h2");
+        try (CellEngineServer server = new CellEngineServer(new CellConfig("erd-self-fk-cell", "127.0.0.1", 0, cellDir, true, null));
+             HttpClient http = HttpClient.newHttpClient()) {
+            server.start();
+            String baseUrl = "http://127.0.0.1:" + server.getActualPort();
+
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/datasources", Map.of(
+                    "id", "sf_sqlite",
+                    "jdbcUrl", "jdbc:sqlite:" + sqliteDb.toAbsolutePath(),
+                    "readOnly", false)).statusCode());
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/datasources", Map.of(
+                    "id", "sf_h2",
+                    "jdbcUrl", "jdbc:h2:file:" + h2Db.toAbsolutePath() + ";MODE=PostgreSQL",
+                    "username", "sa",
+                    "password", "",
+                    "driverClassName", "org.h2.Driver",
+                    "readOnly", false)).statusCode());
+
+            for (String dsId : List.of("sf_sqlite", "sf_h2")) {
+                HttpResponse<String> createRes = postJson(http, baseUrl + "/datasheets/default/api/v1/datasources/" + dsId + "/tables", Map.of(
+                        "tableName", "Categories",
+                        "columns", List.of(
+                                Map.of("name", "id", "datasheetType", "INTEGER", "primaryKey", true, "autoIncrement", true, "nullable", false),
+                                Map.of("name", "parent_id", "datasheetType", "INTEGER", "nullable", true),
+                                Map.of("name", "name", "datasheetType", "STRING", "nullable", false)),
+                        "foreignKeys", List.of(Map.of(
+                                "name", "fk_categories_parent",
+                                "columns", List.of("parent_id"),
+                                "referencedTable", "Categories",
+                                "referencedColumns", List.of("id"),
+                                "onDelete", "SET NULL",
+                                "onUpdate", "NO ACTION"))));
+                assertEquals(201, createRes.statusCode(), dsId + ": " + createRes.body());
+
+                HttpResponse<String> createOmittedRefRes = postJson(http, baseUrl + "/datasheets/default/api/v1/datasources/" + dsId + "/tables", Map.of(
+                        "tableName", "Employees",
+                        "columns", List.of(
+                                Map.of("name", "id", "datasheetType", "INTEGER", "primaryKey", true, "autoIncrement", true, "nullable", false),
+                                Map.of("name", "manager_id", "datasheetType", "INTEGER", "nullable", true),
+                                Map.of("name", "name", "datasheetType", "STRING", "nullable", false)),
+                        "foreignKeys", List.of(Map.of(
+                                "name", "fk_employees_manager",
+                                "columns", List.of("manager_id"),
+                                "referencedTable", "Employees",
+                                "referencedColumns", List.of(),
+                                "onDelete", "SET NULL",
+                                "onUpdate", "NO ACTION"))));
+                assertEquals(201, createOmittedRefRes.statusCode(), dsId + ": " + createOmittedRefRes.body());
+
+                JsonNode erd = getJson(http, baseUrl + "/datasheets/default/api/v1/datasources/" + dsId + "/erd");
+                assertEquals(2, erd.path("entities").size());
+                assertEquals(2, erd.path("relationships").size());
+                for (JsonNode rel : erd.path("relationships")) {
+                    assertTrue(rel.path("selfReferential").asBoolean(), dsId + " expected selfReferential=true: " + rel);
+                }
+
+                JsonNode migs = getJson(http, baseUrl + "/datasheets/default/api/v1/datasources/" + dsId + "/migrations");
+                assertTrue(migs.path("databaseChangelog").size() >= 2, dsId + " expected Liquibase changelog rows: " + migs);
+            }
+        }
+    }
+
+    @Test
+    void erdEditingCreatesTablesAndForeignKeysViaLiquibase(@TempDir Path tempDir) throws Exception {
+        Path cellDir = tempDir.resolve("cell-erd-edit-pw");
+        Path sqliteDb = tempDir.resolve("edit.db");
+        Path h2Db = tempDir.resolve("edit-h2");
+        Path roDb = tempDir.resolve("ro.db");
+        try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + roDb);
+             Statement st = conn.createStatement()) {
+            st.execute("CREATE TABLE ReadOnlyItems (id INTEGER PRIMARY KEY, name TEXT)");
+        }
+
+        try (CellEngineServer server = new CellEngineServer(new CellConfig("erd-edit-cell", "127.0.0.1", 0, cellDir, true, null));
+             HttpClient http = HttpClient.newHttpClient()) {
+            server.start();
+            String baseUrl = "http://127.0.0.1:" + server.getActualPort();
+
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/datasources", Map.of(
+                    "id", "erd_edit_sqlite",
+                    "jdbcUrl", "jdbc:sqlite:" + sqliteDb.toAbsolutePath(),
+                    "readOnly", false)).statusCode());
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/datasources", Map.of(
+                    "id", "erd_edit_h2",
+                    "jdbcUrl", "jdbc:h2:file:" + h2Db.toAbsolutePath() + ";MODE=PostgreSQL",
+                    "username", "sa",
+                    "password", "",
+                    "driverClassName", "org.h2.Driver",
+                    "readOnly", false)).statusCode());
+            assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/datasources", Map.of(
+                    "id", "erd_ro",
+                    "jdbcUrl", "jdbc:sqlite:" + roDb.toAbsolutePath(),
+                    "readOnly", true)).statusCode());
+
+            try (BrowserContext ctx = browser.newContext(new Browser.NewContextOptions()
+                    .setViewportSize(1440, 900)
+                    .setColorScheme(ColorScheme.DARK))) {
+                Page page = ctx.newPage();
+                page.navigate(baseUrl + "/");
+                page.waitForSelector("#sql-nav .tree-group[data-group-key='sql:erd_edit_sqlite'] button.sql-erd-open-btn");
+
+                // 1. Open empty SQLite ERD and create first table via empty-state CTA
+                page.locator("#sql-nav .tree-group[data-group-key='sql:erd_edit_sqlite'] button.sql-erd-open-btn").click();
+                assertThat(page.locator("#erd-viewer-view")).isVisible();
+                assertThat(page.locator("#erd-empty-create-table-btn")).isVisible();
+                page.locator("#erd-empty-create-table-btn").click();
+                assertThat(page.locator("#table-modal")).isVisible();
+                page.locator("#table-name-input").fill("Customers");
+                page.locator("#table-create-submit").click();
+                assertThat(page.locator("#table-modal")).isHidden();
+                assertThat(page.locator("#erd-viewer-view")).isVisible();
+                page.waitForSelector("#erd-svg [data-erd-entity='Customers']");
+
+                // 2. Select Customers -> + Child Table creates Projects with pre-filled FK
+                page.locator("#erd-svg [data-erd-entity='Customers']").click();
+                assertThat(page.locator("#erd-ctx-new-child-table-btn")).isVisible();
+                page.locator("#erd-ctx-new-child-table-btn").click();
+                assertThat(page.locator("#table-modal")).isVisible();
+                page.locator("#table-name-input").fill("Projects");
+                page.waitForFunction("() => { const s = document.querySelector('#table-fks-list .fk-ref-col'); return s && s.value === 'id'; }");
+                page.locator("#table-create-submit").click();
+                assertThat(page.locator("#table-modal")).isHidden();
+                assertThat(page.locator("#erd-viewer-view")).isVisible();
+                page.waitForSelector("#erd-svg [data-erd-entity='Projects']");
+                assertEquals(1, page.locator("#erd-svg [data-erd-rel]").count());
+
+                // 3. Create standalone Tags table via toolbar + Table
+                page.locator("#erd-new-table-btn").click();
+                assertThat(page.locator("#table-modal")).isVisible();
+                page.locator("#table-name-input").fill("Tags");
+                page.locator("#table-create-submit").click();
+                assertThat(page.locator("#table-modal")).isHidden();
+                page.waitForSelector("#erd-svg [data-erd-entity='Tags']");
+                assertEquals(3, page.locator("#erd-svg [data-erd-entity]").count());
+
+                // 4. Connect FK mode (click-to-connect): Tags -> Projects creates new FK column project_id
+                page.locator("#erd-connect-fk-btn").click();
+                assertThat(page.locator("#erd-context-bar")).containsText("Connect FK mode");
+                page.locator("#erd-svg [data-erd-entity='Tags'] .erd-entity-hdr").click();
+                assertThat(page.locator("#erd-context-bar")).containsText("Connect FK from Tags");
+                page.locator("#erd-svg [data-erd-entity='Projects'] .erd-entity-hdr").click();
+                assertThat(page.locator("#erd-fk-modal")).isVisible();
+                assertThat(page.locator("#erd-fk-mode-new-col-btn")).hasAttribute("aria-pressed", "true");
+                assertThat(page.locator("#erd-fk-new-col-name")).hasValue("project_id");
+                page.locator("#erd-fk-submit-btn").click();
+                assertThat(page.locator("#erd-fk-modal")).isHidden();
+                page.waitForSelector("#erd-svg [data-erd-rel][data-from='Tags'][data-to='Projects']");
+                page.locator("#erd-connect-fk-btn").click(); // Exit connect mode
+
+                // 5. Add nullable column parent_tag_id on Tags from ERD context bar
+                page.locator("#erd-svg [data-erd-entity='Tags']").click();
+                page.locator("#erd-ctx-add-col-btn").click();
+                assertThat(page.locator("#add-column-modal")).isVisible();
+                page.locator("#add-col-name").fill("parent_tag_id");
+                page.locator("#add-col-type").selectOption("INTEGER");
+                page.locator("#add-col-submit").click();
+                assertThat(page.locator("#add-column-modal")).isHidden();
+                assertThat(page.locator("#erd-viewer-view")).isVisible();
+                page.waitForSelector("#erd-svg [data-erd-entity='Tags'] [data-erd-attr='parent_tag_id']");
+
+                // 6. Click FK handle on Tags -> click Tags to create self-referential FK using existing column
+                page.locator("#erd-svg [data-erd-entity='Tags']").hover();
+                page.locator("#erd-svg [data-erd-fk-handle='Tags']").click();
+                assertThat(page.locator("#erd-context-bar")).containsText("Connect FK from Tags");
+                page.locator("#erd-svg [data-erd-entity='Tags'] .erd-entity-hdr").click();
+                assertThat(page.locator("#erd-fk-modal")).isVisible();
+                page.locator("#erd-fk-mode-existing-btn").click();
+                page.locator("#erd-fk-existing-host .fk-local-col").selectOption("parent_tag_id");
+                page.waitForFunction("() => { const s = document.querySelector('#erd-fk-existing-host .fk-ref-col'); return s && Array.from(s.options).some(o => o.value === 'id'); }");
+                page.locator("#erd-fk-existing-host .fk-ref-col").selectOption("id");
+                page.locator("#erd-fk-submit-btn").click();
+                assertThat(page.locator("#erd-fk-modal")).isHidden();
+                page.waitForSelector("#erd-svg [data-erd-rel][data-from='Tags'][data-to='Tags']");
+                page.locator("#erd-connect-fk-btn").click(); // Exit connect mode
+
+                // 7. Create composite PK + child tables and link with composite FK via + FK modal
+                assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/datasources/erd_edit_sqlite/tables", Map.of(
+                        "tableName", "TenantRegions",
+                        "columns", List.of(
+                                Map.of("name", "tenant_id", "datasheetType", "INTEGER", "primaryKey", true, "nullable", false),
+                                Map.of("name", "region_code", "datasheetType", "STRING", "primaryKey", true, "nullable", false),
+                                Map.of("name", "title", "datasheetType", "STRING", "nullable", false)))).statusCode());
+                assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/datasources/erd_edit_sqlite/tables", Map.of(
+                        "tableName", "RegionalItems",
+                        "columns", List.of(
+                                Map.of("name", "id", "datasheetType", "INTEGER", "primaryKey", true, "autoIncrement", true, "nullable", false),
+                                Map.of("name", "tenant_id", "datasheetType", "INTEGER", "nullable", false),
+                                Map.of("name", "region_code", "datasheetType", "STRING", "nullable", false)))).statusCode());
+                page.locator("#refresh-erd-btn").click();
+                page.waitForSelector("#erd-svg [data-erd-entity='RegionalItems']");
+                page.locator("#erd-add-fk-btn").click();
+                assertThat(page.locator("#erd-fk-modal")).isVisible();
+                page.locator("#erd-fk-source-table").selectOption("RegionalItems");
+                page.locator("#erd-fk-existing-host .fk-ref-table").selectOption("TenantRegions");
+                page.waitForFunction("() => { const s = document.querySelector('#erd-fk-existing-host .fk-ref-col'); return s && Array.from(s.options).some(o => o.value === 'tenant_id'); }");
+                page.locator("#erd-fk-existing-host .fk-add-pair-btn").click();
+                Locator localSelects = page.locator("#erd-fk-existing-host .fk-local-col");
+                Locator refSelects = page.locator("#erd-fk-existing-host .fk-ref-col");
+                localSelects.nth(0).selectOption("tenant_id");
+                refSelects.nth(0).selectOption("tenant_id");
+                localSelects.nth(1).selectOption("region_code");
+                refSelects.nth(1).selectOption("region_code");
+                page.locator("#erd-fk-submit-btn").click();
+                assertThat(page.locator("#erd-fk-modal")).isHidden();
+                page.waitForSelector("#erd-svg [data-erd-rel][data-from='RegionalItems'][data-to='TenantRegions']");
+
+                // 8. Select FK edge Tags -> Projects and drop it via context bar
+                page.locator("#erd-svg [data-erd-label]").filter(new Locator.FilterOptions().setHasText("project_id")).click();
+                assertThat(page.locator("#erd-ctx-drop-fk-btn")).isVisible();
+                page.onceDialog(Dialog::accept);
+                page.locator("#erd-ctx-drop-fk-btn").click();
+                assertThat(page.locator("#erd-svg [data-erd-rel][data-from='Tags'][data-to='Projects']")).hasCount(0);
+
+                // 9. Open Migrations modal from ERD -> verify migrations-only mode + revert DROP_FOREIGN_KEY
+                page.locator("#erd-migrations-btn").click();
+                assertThat(page.locator("#schema-modal")).isVisible();
+                assertThat(page.locator("#schema-tab-btn-structure")).isHidden();
+                assertThat(page.locator("#schema-tab-btn-lookups")).isHidden();
+                assertThat(page.locator("#schema-drop-table-btn")).isHidden();
+                page.waitForSelector("#schema-mig-history-list .migration-card");
+                String migText = page.locator("#schema-mig-history-list").textContent();
+                assertNotNull(migText, "Expected migration history text");
+                assertTrue(migText.contains("CREATE_TABLE") && migText.contains("ADD_COLUMN")
+                        && migText.contains("ADD_FOREIGN_KEY") && migText.contains("DROP_FOREIGN_KEY"),
+                        "Expected all migration ops in history: " + migText);
+                Locator dropFkCard = page.locator("#schema-mig-history-list .migration-card")
+                        .filter(new Locator.FilterOptions().setHasText("DROP_FOREIGN_KEY")).first();
+                page.onceDialog(Dialog::accept);
+                dropFkCard.locator("button", new Locator.LocatorOptions().setHasText("Revert")).click();
+                page.waitForSelector("#schema-status-ok:not(.hidden)");
+                page.locator("#schema-modal-close").click();
+                assertThat(page.locator("#schema-modal")).isHidden();
+                page.waitForSelector("#erd-svg [data-erd-rel][data-from='Tags'][data-to='Projects']");
+
+                JsonNode sqliteMigs = getJson(http, baseUrl + "/datasheets/default/api/v1/datasources/erd_edit_sqlite/migrations");
+                assertTrue(sqliteMigs.path("databaseChangelog").size() >= 6, "Expected Liquibase DATABASECHANGELOG rows: " + sqliteMigs);
+
+                // 10. Switch to H2 database and verify table + child table FK creation via ERD UI
+                page.locator("#erd-db-select").selectOption("erd_edit_h2");
+                assertThat(page.locator("#erd-empty-create-table-btn")).isVisible();
+                page.locator("#erd-empty-create-table-btn").click();
+                page.locator("#table-name-input").fill("Accounts");
+                page.locator("#table-create-submit").click();
+                page.waitForSelector("#erd-svg [data-erd-entity='Accounts']");
+                page.locator("#erd-svg [data-erd-entity='Accounts']").click();
+                page.locator("#erd-ctx-new-child-table-btn").click();
+                page.locator("#table-name-input").fill("Entries");
+                page.waitForFunction("() => { const s = document.querySelector('#table-fks-list .fk-ref-col'); return s && s.value === 'id'; }");
+                page.locator("#table-create-submit").click();
+                page.waitForSelector("#erd-svg [data-erd-entity='Entries']");
+                assertEquals(1, page.locator("#erd-svg [data-erd-rel]").count());
+                JsonNode h2Migs = getJson(http, baseUrl + "/datasheets/default/api/v1/datasources/erd_edit_h2/migrations");
+                assertTrue(h2Migs.path("databaseChangelog").size() >= 2, "Expected H2 Liquibase changelog rows: " + h2Migs);
+
+                // 11. Switch to read-only database and verify edit buttons and FK handles are hidden
+                page.locator("#erd-db-select").selectOption("erd_ro");
+                page.waitForSelector("#erd-svg [data-erd-entity='ReadOnlyItems']");
+                assertThat(page.locator("#erd-edit-tools")).isHidden();
+                assertEquals(0, page.locator("#erd-svg [data-erd-fk-handle]").count());
             }
         }
     }

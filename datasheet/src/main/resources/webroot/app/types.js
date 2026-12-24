@@ -257,6 +257,9 @@
  * @property {(...args: any[]) => any} openTableMigratorModal
  * @property {(...args: any[]) => any} openEditSqlModal
  * @property {(...args: any[]) => any} openEndpointFormGenerator
+ * @property {(...args: any[]) => any} openErdView
+ * @property {(...args: any[]) => any} openSchemaModalForTable
+ * @property {(...args: any[]) => any} openMigrationsModalForDatasource
  * @property {(...args: any[]) => any} openFileModal
  * @property {(...args: any[]) => any} openGitEditor
  * @property {(...args: any[]) => any} openGitFileInWorkbench

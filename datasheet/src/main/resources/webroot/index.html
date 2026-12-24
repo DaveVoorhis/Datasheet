@@ -914,6 +914,12 @@
                         <button id="erd-mode-detailed-btn" class="mode-btn active" type="button" aria-pressed="true" title="Show entity attributes, types, and key constraints">Detailed</button>
                         <button id="erd-mode-overview-btn" class="mode-btn" type="button" aria-pressed="false" title="Show entities and relationships without attributes">Overview</button>
                     </div>
+                    <div id="erd-edit-tools" class="erd-edit-tools hidden" role="group" aria-label="ERD schema editing tools">
+                        <button id="erd-new-table-btn" class="btn-mini" type="button" title="Create a new SQL table via Liquibase migration">+ Table</button>
+                        <button id="erd-add-fk-btn" class="btn-mini" type="button" title="Add a foreign key constraint via Liquibase migration">+ FK</button>
+                        <button id="erd-connect-fk-btn" class="btn-mini erd-connect-toggle" type="button" aria-pressed="false" title="Draw a foreign key constraint by dragging or clicking from a child table/column to a parent table/column (C)">Connect FK</button>
+                    </div>
+                    <button id="erd-migrations-btn" class="btn-mini" type="button" title="Inspect, audit, revert, export, or deploy Liquibase migrations for this database">Migrations</button>
                 </div>
                 <div class="erd-controls-group">
                     <input id="erd-search-input" class="erd-search-input" type="search" placeholder="Find table or column…" aria-label="Filter ERD tables or columns">
@@ -926,6 +932,10 @@
                     <button id="erd-reset-layout-btn" class="btn-mini" type="button" title="Restore automatic layered layout">Auto-Layout</button>
                     <span id="erd-stats" class="erd-stats-meta"></span>
                 </div>
+            </div>
+            <div id="erd-context-bar" class="erd-context-bar hidden" role="region" aria-label="ERD selection actions">
+                <span id="erd-context-summary" class="erd-context-summary"></span>
+                <div id="erd-context-actions" class="erd-context-actions"></div>
             </div>
             <div id="erd-canvas-host" class="erd-canvas-host">
                 <svg id="erd-svg" class="erd-svg" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Entity-Relationship Diagram"></svg>
@@ -4180,6 +4190,96 @@
         <div class="modal-footer">
             <span id="add-col-footer-hint" class="form-hint">Executes via Liquibase changelog and refreshes the grid.</span>
             <button id="add-col-submit" class="btn btn-primary">Add Column</button>
+        </div>
+    </div>
+</div>
+
+<!-- ERD Add Foreign Key Modal -->
+<div id="erd-fk-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="erd-fk-modal-title">
+    <div class="modal-card modal-card-md">
+        <div class="modal-header">
+            <h3 id="erd-fk-modal-title">Add Foreign Key Constraint</h3>
+            <button id="erd-fk-modal-close" type="button" class="btn btn-secondary">Close</button>
+        </div>
+        <div class="modal-form modal-scroll">
+            <label class="form-field">
+                <span>Child (Referencing) Table</span>
+                <select id="erd-fk-source-table" aria-label="Child table"></select>
+            </label>
+            <div class="erd-fk-mode-row">
+                <div class="mode-toggle" role="group" aria-label="Foreign key column mode">
+                    <button id="erd-fk-mode-existing-btn" class="mode-btn active" type="button" aria-pressed="true">Use Existing Column(s)</button>
+                    <button id="erd-fk-mode-new-col-btn" class="mode-btn" type="button" aria-pressed="false">Create New FK Column</button>
+                </div>
+            </div>
+            <div id="erd-fk-existing-wrap">
+                <div id="erd-fk-existing-host"></div>
+            </div>
+            <div id="erd-fk-new-col-wrap" class="hidden">
+                <div class="form-grid">
+                    <label class="form-field">
+                        <span>New FK Column Name</span>
+                        <input id="erd-fk-new-col-name" type="text" placeholder="parent_id">
+                    </label>
+                    <label class="form-field">
+                        <span>Datasheet Type</span>
+                        <select id="erd-fk-new-col-type"></select>
+                    </label>
+                </div>
+                <label class="form-check">
+                    <input id="erd-fk-new-col-nullable" type="checkbox" checked>
+                    <span>Allow NULL values (unchecking requires a default value)</span>
+                </label>
+                <label class="form-field">
+                    <span>Default Value (optional when nullable; required when NOT NULL)</span>
+                    <input id="erd-fk-new-col-default" type="text" placeholder="Optional default literal">
+                </label>
+                <div class="form-grid">
+                    <label class="form-field">
+                        <span>Referenced (Parent) Table</span>
+                        <select id="erd-fk-new-ref-table" aria-label="Referenced table"></select>
+                    </label>
+                    <label class="form-field">
+                        <span>Referenced Column</span>
+                        <select id="erd-fk-new-ref-col" aria-label="Referenced column"></select>
+                    </label>
+                </div>
+                <div class="form-grid-3">
+                    <label class="form-field">
+                        <span>On Delete</span>
+                        <select id="erd-fk-new-on-delete">
+                            <option value="NO ACTION">NO ACTION</option>
+                            <option value="CASCADE">CASCADE</option>
+                            <option value="SET NULL">SET NULL</option>
+                            <option value="RESTRICT">RESTRICT</option>
+                            <option value="SET DEFAULT">SET DEFAULT</option>
+                        </select>
+                    </label>
+                    <label class="form-field">
+                        <span>Constraint Name (optional)</span>
+                        <input id="erd-fk-new-constraint-name" type="text" placeholder="fk_table_col">
+                    </label>
+                    <label class="form-field">
+                        <span>On Update</span>
+                        <select id="erd-fk-new-on-update">
+                            <option value="NO ACTION">NO ACTION</option>
+                            <option value="CASCADE">CASCADE</option>
+                            <option value="SET NULL">SET NULL</option>
+                            <option value="RESTRICT">RESTRICT</option>
+                            <option value="SET DEFAULT">SET DEFAULT</option>
+                        </select>
+                    </label>
+                </div>
+            </div>
+            <div class="form-field">
+                <span>Liquibase Migration DDL Preview</span>
+                <pre id="erd-fk-ddl-preview" class="ddl-preview"></pre>
+            </div>
+            <div id="erd-fk-error" class="inline-status error hidden"></div>
+        </div>
+        <div class="modal-footer">
+            <span class="form-hint">Executes as a tracked Liquibase migration and updates the ERD immediately.</span>
+            <button id="erd-fk-submit-btn" type="button" class="btn btn-primary">Add Foreign Key</button>
         </div>
     </div>
 </div>

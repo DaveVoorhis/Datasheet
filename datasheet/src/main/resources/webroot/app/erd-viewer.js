@@ -1,6 +1,15 @@
 import { actions as appActions } from "./actions.js";
 import { apiJson, dsUrl } from "./api.js";
-import { closeAllWorkspacePanels, els } from "./dom.js";
+import { closeAllWorkspacePanels, els, isWorkspacePanelOpen } from "./dom.js";
+import {
+    canEditErdModel,
+    closeErdFkModal,
+    dropErdForeignKey,
+    getBaseTableEntities,
+    getEditableTableEntities,
+    openErdCreateTable,
+    openErdFkModal
+} from "./erd-editor.js";
 import { closeLookupDropdown } from "./grid-lookups.js";
 import { state } from "./state.js";
 import { readStorage, writeStorage } from "./storage.js";
@@ -108,6 +117,9 @@ export const erdState = {
     selectedRelId: null,
     hoveredEntity: null,
     hoveredRelId: null,
+    connectMode: false,
+    pendingFkSource: null, // { table: string, column: string|null }
+    hoveredFkTarget: null, // { table: string, column: string|null }
     customPositionsByDbMode: {}, // `${dbId}::${mode}` -> Record<entityName, {x, y}>
     activeBoxes: new Map(), // entityName -> { entityName, x, y, width, height, headerHeight, rowHeight }
     activeEdges: [],
@@ -219,17 +231,49 @@ function buildActiveLayoutFromModel() {
     const custom = getCustomPositions(erdState.datasourceId, erdState.mode);
 
     erdState.activeBoxes = new Map();
+    const presentNames = new Set(baseBoxes.map(b => b.entityName));
+    if (custom) {
+        for (const key of Object.keys(custom)) {
+            if (!presentNames.has(key)) {
+                delete custom[key];
+            }
+        }
+    }
+    const placedCustomBoxes = [];
+    const missingBoxes = [];
     for (const b of baseBoxes) {
         const cp = custom?.[b.entityName];
-        erdState.activeBoxes.set(b.entityName, {
+        const hasCp = Boolean(cp && Number.isFinite(cp.x) && Number.isFinite(cp.y));
+        const box = {
             entityName: b.entityName,
-            x: cp && Number.isFinite(cp.x) ? cp.x : b.x,
-            y: cp && Number.isFinite(cp.y) ? cp.y : b.y,
+            x: hasCp ? cp.x : b.x,
+            y: hasCp ? cp.y : b.y,
             width: b.width,
             height: b.height,
             headerHeight: b.headerHeight,
             rowHeight: b.rowHeight
-        });
+        };
+        erdState.activeBoxes.set(b.entityName, box);
+        if (hasCp) {
+            placedCustomBoxes.push(box);
+        } else if (custom && Object.keys(custom).length > 0) {
+            missingBoxes.push(box);
+        }
+    }
+    if (missingBoxes.length > 0) {
+        const overlapsAny = (cand, list) => list.some(o =>
+            cand.x < o.x + o.width + 24 && cand.x + cand.width + 24 > o.x
+            && cand.y < o.y + o.height + 24 && cand.y + cand.height + 24 > o.y
+        );
+        for (const box of missingBoxes) {
+            let guard = 0;
+            while (overlapsAny(box, placedCustomBoxes) && guard < 40) {
+                box.x += 48;
+                box.y += 32;
+                guard++;
+            }
+            placedCustomBoxes.push(box);
+        }
     }
 
     if (custom && Object.keys(custom).length > 0) {
@@ -799,6 +843,258 @@ function updateModeButtons() {
     }
 }
 
+function canEditErd() {
+    return canEditErdModel(erdState.model);
+}
+
+function findErdEntity(name) {
+    if (!erdState.model || !name) return null;
+    const target = String(name).toLowerCase();
+    return (erdState.model.entities || []).find(e => String(e?.name || "").toLowerCase() === target) || null;
+}
+
+function isViewEntity(entity) {
+    return String(entity?.tableType || "").toUpperCase() === "VIEW";
+}
+
+function clientToErdWorld(clientX, clientY) {
+    const host = els.erdCanvasHost;
+    if (!host) return { x: 0, y: 0 };
+    const rect = host.getBoundingClientRect();
+    return {
+        x: (clientX - rect.left - erdState.panX) / erdState.zoom,
+        y: (clientY - rect.top - erdState.panY) / erdState.zoom
+    };
+}
+
+function findErdTargetAtWorld(wx, wy) {
+    const boxes = Array.from(erdState.activeBoxes.values()).reverse();
+    for (const box of boxes) {
+        if (wx < box.x || wx > box.x + box.width || wy < box.y || wy > box.y + box.height) {
+            continue;
+        }
+        const ent = findErdEntity(box.entityName);
+        if (!ent || isViewEntity(ent)) {
+            return null;
+        }
+        let column = null;
+        if (erdState.mode === "detailed" && wy >= box.y + box.headerHeight + 5) {
+            const idx = Math.floor((wy - (box.y + box.headerHeight + 5)) / box.rowHeight);
+            const cols = ent.columns || [];
+            if (idx >= 0 && idx < cols.length) {
+                column = cols[idx].name;
+            }
+        }
+        return { table: ent.name, column };
+    }
+    return null;
+}
+
+function getEntityAnchorPoint(tableName, colName = null) {
+    const box = erdState.activeBoxes.get(tableName);
+    if (!box) return { x: 0, y: 0 };
+    if (colName && erdState.mode === "detailed") {
+        const ent = findErdEntity(tableName);
+        const idx = (ent?.columns || []).findIndex(c => String(c.name).toLowerCase() === String(colName).toLowerCase());
+        if (idx >= 0) {
+            return {
+                x: box.x + box.width / 2,
+                y: box.y + box.headerHeight + 5 + idx * box.rowHeight + box.rowHeight / 2
+            };
+        }
+    }
+    return { x: box.x + box.width / 2, y: box.y + box.headerHeight / 2 };
+}
+
+function renderConnectPreviewWire(fromPt, toPt) {
+    const layer = els.erdSvg?.querySelector("#erd-connect-layer");
+    if (!layer) return;
+    layer.innerHTML = "";
+    if (!fromPt || !toPt) return;
+    layer.appendChild(svgEl("line", {
+        x1: fromPt.x.toFixed(1),
+        y1: fromPt.y.toFixed(1),
+        x2: toPt.x.toFixed(1),
+        y2: toPt.y.toFixed(1),
+        class: "erd-connect-wire"
+    }));
+}
+
+function updateErdEditToolbarState() {
+    const editable = canEditErd();
+    const editableCount = editable ? getEditableTableEntities(erdState.model).length : 0;
+    if (els.erdEditTools) {
+        els.erdEditTools.classList.toggle("hidden", !editable);
+    }
+    if (els.erdAddFkBtn) {
+        els.erdAddFkBtn.disabled = editableCount === 0;
+    }
+    if (els.erdConnectFkBtn) {
+        els.erdConnectFkBtn.disabled = editableCount === 0;
+        els.erdConnectFkBtn.classList.toggle("active", erdState.connectMode);
+        els.erdConnectFkBtn.setAttribute("aria-pressed", String(erdState.connectMode));
+    }
+    if (els.erdCanvasHost) {
+        els.erdCanvasHost.classList.toggle("is-connect-mode", erdState.connectMode);
+    }
+}
+
+export function setErdConnectMode(enabled, { keepPending = false } = {}) {
+    const canTurnOn = canEditErd() && getEditableTableEntities(erdState.model).length > 0;
+    const next = Boolean(enabled) && canTurnOn;
+    erdState.connectMode = next;
+    if (!next || !keepPending) {
+        erdState.pendingFkSource = null;
+    }
+    erdState.hoveredFkTarget = null;
+    renderConnectPreviewWire(null, null);
+    updateErdEditToolbarState();
+    renderErdContextBar();
+    updateHighlights();
+}
+
+function createCtxBtn(id, label, className, onClick, title = "") {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    if (id) btn.id = id;
+    btn.className = className || "btn-mini";
+    btn.textContent = label;
+    if (title) btn.title = title;
+    btn.addEventListener("click", onClick);
+    return btn;
+}
+
+function renderErdContextBar() {
+    const bar = els.erdContextBar;
+    const summaryEl = els.erdContextSummary;
+    const actionsEl = els.erdContextActions;
+    if (!bar || !summaryEl || !actionsEl) return;
+
+    actionsEl.innerHTML = "";
+    bar.classList.remove("is-connect-mode");
+
+    if (!erdState.model) {
+        bar.classList.add("hidden");
+        summaryEl.textContent = "";
+        return;
+    }
+
+    const editable = canEditErd();
+    if (erdState.connectMode) {
+        bar.classList.remove("hidden");
+        bar.classList.add("is-connect-mode");
+        if (erdState.pendingFkSource) {
+            const src = erdState.pendingFkSource;
+            summaryEl.textContent = `Connect FK from ${src.table}${src.column ? "." + src.column : ""} → click target parent table/column (Esc to cancel)`;
+        } else {
+            summaryEl.textContent = "Connect FK mode: drag or click from a child table/column to a parent table/column (Esc to exit)";
+        }
+        actionsEl.appendChild(createCtxBtn(
+            "erd-ctx-cancel-connect-btn",
+            "Cancel",
+            "btn-mini",
+            () => setErdConnectMode(false),
+            "Exit Connect FK mode"
+        ));
+        return;
+    }
+
+    if (erdState.selectedRelId) {
+        const rel = (erdState.model.relationships || []).find(r => r.id === erdState.selectedRelId);
+        if (rel) {
+            bar.classList.remove("hidden");
+            summaryEl.textContent = formatRelDescription(rel);
+            actionsEl.appendChild(createCtxBtn(
+                "erd-ctx-open-child-btn",
+                `Open ${rel.fromTable}`,
+                "btn-mini",
+                () => void appActions.openSqlTable?.(erdState.datasourceId, rel.fromTable)
+            ));
+            if (rel.toTable !== rel.fromTable) {
+                actionsEl.appendChild(createCtxBtn(
+                    "erd-ctx-open-parent-btn",
+                    `Open ${rel.toTable}`,
+                    "btn-mini",
+                    () => void appActions.openSqlTable?.(erdState.datasourceId, rel.toTable)
+                ));
+            }
+            const childEnt = findErdEntity(rel.fromTable);
+            if (editable && rel.constraintName && childEnt && childEnt.canAlter !== false) {
+                actionsEl.appendChild(createCtxBtn(
+                    "erd-ctx-drop-fk-btn",
+                    "Drop FK",
+                    "btn-danger-mini",
+                    () => void dropErdForeignKey(erdState.datasourceId, rel),
+                    `Drop foreign key constraint ${rel.constraintName}`
+                ));
+            }
+            return;
+        }
+    }
+
+    if (erdState.selectedEntity) {
+        const ent = findErdEntity(erdState.selectedEntity);
+        if (ent) {
+            bar.classList.remove("hidden");
+            const colsCount = (ent.columns || []).length;
+            summaryEl.textContent = `${ent.name} (${ent.tableType || "TABLE"}) · ${colsCount} column${colsCount === 1 ? "" : "s"}`;
+            actionsEl.appendChild(createCtxBtn(
+                "erd-ctx-open-table-btn",
+                "Open Table",
+                "btn-mini",
+                () => void appActions.openSqlTable?.(erdState.datasourceId, ent.name),
+                `Open ${ent.name} in the data grid`
+            ));
+            if (editable && !isViewEntity(ent)) {
+                actionsEl.appendChild(createCtxBtn(
+                    "erd-ctx-new-child-table-btn",
+                    "+ Child Table",
+                    "btn-mini",
+                    () => openErdCreateTable(erdState.datasourceId, { parentEntity: ent }),
+                    `Create a new table referencing ${ent.name}`
+                ));
+                if (ent.canAlter !== false) {
+                    actionsEl.appendChild(createCtxBtn(
+                        "erd-ctx-add-col-btn",
+                        "+ Column",
+                        "btn-mini",
+                        () => appActions.openAddColumnModal?.({
+                            kind: "sql",
+                            id: erdState.datasourceId,
+                            table: ent.name,
+                            fromErd: true,
+                            refTables: getBaseTableEntities(erdState.model).map(e => e.name)
+                        }),
+                        `Add a column to ${ent.name}`
+                    ));
+                    actionsEl.appendChild(createCtxBtn(
+                        "erd-ctx-add-fk-btn",
+                        "+ FK",
+                        "btn-mini",
+                        () => openErdFkModal({
+                            datasourceId: erdState.datasourceId,
+                            model: erdState.model,
+                            fromTable: ent.name
+                        }),
+                        `Add a foreign key constraint on ${ent.name}`
+                    ));
+                    actionsEl.appendChild(createCtxBtn(
+                        "erd-ctx-edit-schema-btn",
+                        "Schema",
+                        "btn-mini",
+                        () => void appActions.openSchemaModalForTable?.(erdState.datasourceId, ent.name, "structure"),
+                        `Manage columns, foreign keys, lookups, and migrations for ${ent.name}`
+                    ));
+                }
+            }
+            return;
+        }
+    }
+
+    bar.classList.add("hidden");
+    summaryEl.textContent = "";
+}
+
 function updateSelectionInfo() {
     const infoEl = els.erdSelectionInfo;
     if (!infoEl) return;
@@ -868,6 +1164,11 @@ function updateHighlights() {
         }
     }
 
+    const fkSourceName = erdState.drag?.type === "fk-connect"
+        ? erdState.drag.fromTable
+        : (erdState.pendingFkSource?.table || null);
+    const fkTarget = erdState.hoveredFkTarget || null;
+
     svg.querySelectorAll("[data-erd-entity]").forEach(node => {
         const name = node.getAttribute("data-erd-entity");
         const isSelected = name === erdState.selectedEntity;
@@ -877,6 +1178,15 @@ function updateHighlights() {
         node.classList.toggle("is-connected", hasFocus && isConnected && !isSelected);
         node.classList.toggle("is-dimmed", (hasFocus && !isConnected) || (Boolean(q) && !isMatch && !hasFocus));
         node.classList.toggle("is-search-match", isMatch);
+        node.classList.toggle("is-fk-source", Boolean(fkSourceName && name === fkSourceName));
+        node.classList.toggle("is-fk-target", Boolean(fkTarget && name === fkTarget.table));
+    });
+
+    svg.querySelectorAll("[data-erd-col-row]").forEach(rect => {
+        const parentEnt = rect.closest("[data-erd-entity]")?.getAttribute("data-erd-entity") || "";
+        const colName = rect.getAttribute("data-erd-col-row") || "";
+        const isColTarget = Boolean(fkTarget && fkTarget.table === parentEnt && fkTarget.column === colName);
+        rect.classList.toggle("is-fk-col-target", isColTarget);
     });
 
     svg.querySelectorAll("[data-erd-rel]").forEach(node => {
@@ -894,6 +1204,7 @@ function updateHighlights() {
     });
 
     updateSelectionInfo();
+    renderErdContextBar();
 }
 
 function updateStatsReadout() {
@@ -968,6 +1279,7 @@ function renderEdgesIntoLayers(edgesLayer, labelsLayer) {
         });
         g.addEventListener("click", (e) => {
             e.stopPropagation();
+            if (erdState.connectMode) return;
             erdState.selectedRelId = erdState.selectedRelId === rel.id ? null : rel.id;
             erdState.selectedEntity = null;
             updateHighlights();
@@ -1000,6 +1312,7 @@ function renderEdgesIntoLayers(edgesLayer, labelsLayer) {
             lg.appendChild(lt);
             lg.addEventListener("click", (e) => {
                 e.stopPropagation();
+                if (erdState.connectMode) return;
                 erdState.selectedRelId = erdState.selectedRelId === rel.id ? null : rel.id;
                 erdState.selectedEntity = null;
                 updateHighlights();
@@ -1063,18 +1376,32 @@ export function renderCurrentErdDiagram({ preserveTransform = true } = {}) {
     const entities = model?.entities || [];
     updateStatsReadout();
     updateModeButtons();
+    updateErdEditToolbarState();
 
     if (els.erdEmptyState) {
         const isEmpty = Boolean(model) && entities.length === 0;
         els.erdEmptyState.classList.toggle("hidden", !isEmpty);
         if (isEmpty) {
-            els.erdEmptyState.textContent = `No tables or views found in '${erdState.datasourceId || ""}'. Create a table to generate an ERD.`;
+            els.erdEmptyState.innerHTML = "";
+            const msg = document.createElement("div");
+            msg.textContent = `No tables or views found in '${erdState.datasourceId || ""}'. Create a table to generate an ERD.`;
+            els.erdEmptyState.appendChild(msg);
+            if (canEditErd()) {
+                const createBtn = document.createElement("button");
+                createBtn.type = "button";
+                createBtn.id = "erd-empty-create-table-btn";
+                createBtn.className = "btn btn-primary";
+                createBtn.textContent = "+ Create Table";
+                createBtn.addEventListener("click", () => openErdCreateTable(erdState.datasourceId));
+                els.erdEmptyState.appendChild(createBtn);
+            }
         }
     }
     svg.classList.toggle("hidden", !model || entities.length === 0);
     if (!model || entities.length === 0) {
         svg.innerHTML = "";
         updateSelectionInfo();
+        renderErdContextBar();
         return;
     }
 
@@ -1106,6 +1433,7 @@ export function renderCurrentErdDiagram({ preserveTransform = true } = {}) {
     const edgesLayer = svgEl("g", { id: "erd-edges-layer", class: "erd-edges" });
     const entitiesLayer = svgEl("g", { id: "erd-entities-layer", class: "erd-entities" });
     const labelsLayer = svgEl("g", { id: "erd-labels-layer", class: "erd-labels" });
+    const connectLayer = svgEl("g", { id: "erd-connect-layer", class: "erd-connect-layer" });
 
     renderEdgesIntoLayers(edgesLayer, labelsLayer);
 
@@ -1257,6 +1585,18 @@ export function renderCurrentErdDiagram({ preserveTransform = true } = {}) {
                     nnText.textContent = "NN";
                     inner.appendChild(nnText);
                 }
+
+                if (canEditErd() && !isView) {
+                    inner.appendChild(svgEl("rect", {
+                        class: "erd-col-hit",
+                        "data-erd-col-row": col.name,
+                        x: 1,
+                        y: ry.toFixed(1),
+                        width: (box.width - 2).toFixed(1),
+                        height: box.rowHeight.toFixed(1),
+                        fill: "transparent"
+                    }));
+                }
             }
         }
         g.appendChild(inner);
@@ -1275,6 +1615,38 @@ export function renderCurrentErdDiagram({ preserveTransform = true } = {}) {
             class: "erd-entity-outline"
         }));
 
+        if (canEditErd() && !isView && entity.canAlter !== false) {
+            const handle = svgEl("g", {
+                class: "erd-fk-handle",
+                "data-erd-fk-handle": entity.name,
+                transform: `translate(${(box.width - 14).toFixed(1)},${(box.headerHeight / 2).toFixed(1)})`
+            });
+            const hTitle = svgEl("title");
+            hTitle.textContent = `Drag or click to add a foreign key from ${entity.name}`;
+            handle.appendChild(hTitle);
+            handle.appendChild(svgEl("circle", { r: 6, class: "erd-fk-handle-dot" }));
+            handle.appendChild(svgEl("path", { d: "M-2.5 0H2.5M0 -2.5V2.5" }));
+            handle.addEventListener("pointerdown", (e) => {
+                if (e.button !== 0) return;
+                e.stopPropagation();
+                const startWorld = clientToErdWorld(e.clientX, e.clientY);
+                erdState.drag = {
+                    type: "fk-connect",
+                    fromTable: entity.name,
+                    fromColumn: null,
+                    fromHandle: true,
+                    pointerId: e.pointerId,
+                    startClientX: e.clientX,
+                    startClientY: e.clientY,
+                    startWorldX: startWorld.x,
+                    startWorldY: startWorld.y,
+                    moved: false,
+                    captured: false
+                };
+            });
+            g.appendChild(handle);
+        }
+
         g.addEventListener("pointerenter", () => {
             if (!erdState.drag) {
                 erdState.hoveredEntity = entity.name;
@@ -1290,6 +1662,27 @@ export function renderCurrentErdDiagram({ preserveTransform = true } = {}) {
         g.addEventListener("pointerdown", (e) => {
             if (e.button !== 0) return;
             e.stopPropagation();
+            if (erdState.connectMode) {
+                if (isView) return;
+                if (!erdState.pendingFkSource && entity.canAlter === false) return;
+                const colTarget = e.target?.closest?.("[data-erd-col-row]");
+                const fromColumn = colTarget ? colTarget.getAttribute("data-erd-col-row") : null;
+                const startWorld = getEntityAnchorPoint(entity.name, fromColumn);
+                erdState.drag = {
+                    type: "fk-connect",
+                    fromTable: entity.name,
+                    fromColumn,
+                    fromHandle: false,
+                    pointerId: e.pointerId,
+                    startClientX: e.clientX,
+                    startClientY: e.clientY,
+                    startWorldX: startWorld.x,
+                    startWorldY: startWorld.y,
+                    moved: false,
+                    captured: false
+                };
+                return;
+            }
             erdState.selectedEntity = entity.name;
             erdState.selectedRelId = null;
             updateHighlights();
@@ -1309,6 +1702,7 @@ export function renderCurrentErdDiagram({ preserveTransform = true } = {}) {
         });
         g.addEventListener("dblclick", (e) => {
             e.stopPropagation();
+            if (erdState.connectMode) return;
             if (erdState.datasourceId && typeof appActions.openSqlTable === "function") {
                 void appActions.openSqlTable(erdState.datasourceId, entity.name);
             }
@@ -1317,7 +1711,7 @@ export function renderCurrentErdDiagram({ preserveTransform = true } = {}) {
         entitiesLayer.appendChild(g);
     }
 
-    vp.append(edgesLayer, entitiesLayer, labelsLayer);
+    vp.append(edgesLayer, entitiesLayer, labelsLayer, connectLayer);
     svg.appendChild(vp);
 
     if (preserveTransform) {
@@ -1358,9 +1752,13 @@ export function syncErdDbSelectFromCellInfo() {
     }
 }
 
-export async function refreshActiveErdView({ preserveView = true } = {}) {
+/**
+ * @param {{preserveView?: boolean, selectEntity?: string|null, selectRelMatch?: {fromTable?: string, toTable?: string, fromColumns?: string[]}|null}} [options]
+ */
+export async function refreshActiveErdView({ preserveView = true, selectEntity = null, selectRelMatch = null } = {}) {
     const dbId = state.activeView?.kind === "erd" ? state.activeView.id : erdState.datasourceId;
     if (!dbId) return false;
+    const prevEntityCount = erdState.model?.entities?.length || 0;
     const seq = ++erdState.fetchSeq;
     erdState.loading = true;
     if (els.erdStats) {
@@ -1368,7 +1766,7 @@ export async function refreshActiveErdView({ preserveView = true } = {}) {
     }
     const res = await apiJson(`/api/v1/datasources/${encodeURIComponent(dbId)}/erd`, {
         actionLabel: `Load ERD for ${dbId}`,
-        retryFn: () => refreshActiveErdView({ preserveView }),
+        retryFn: () => refreshActiveErdView({ preserveView, selectEntity, selectRelMatch }),
         isMutation: false
     });
     if (seq !== erdState.fetchSeq) return false;
@@ -1382,15 +1780,44 @@ export async function refreshActiveErdView({ preserveView = true } = {}) {
     }
     erdState.datasourceId = dbId;
     erdState.model = res.data;
+    if (!canEditErd() || getEditableTableEntities(res.data).length === 0) {
+        erdState.connectMode = false;
+        erdState.pendingFkSource = null;
+        erdState.hoveredFkTarget = null;
+    }
+    if (selectEntity) {
+        const matchedEnt = (res.data.entities || []).find(
+            e => String(e.name).toLowerCase() === String(selectEntity).toLowerCase()
+        );
+        if (matchedEnt) {
+            erdState.selectedEntity = matchedEnt.name;
+            erdState.selectedRelId = null;
+        }
+    } else if (selectRelMatch) {
+        const fromLower = String(selectRelMatch.fromTable || "").toLowerCase();
+        const toLower = String(selectRelMatch.toTable || "").toLowerCase();
+        const wantCols = (selectRelMatch.fromColumns || []).map(c => String(c).toLowerCase()).join(",");
+        const matchedRel = (res.data.relationships || []).find(r =>
+            String(r.fromTable || "").toLowerCase() === fromLower
+            && String(r.toTable || "").toLowerCase() === toLower
+            && (!wantCols || (r.fromColumns || []).map(c => String(c).toLowerCase()).join(",") === wantCols)
+        );
+        if (matchedRel) {
+            erdState.selectedRelId = matchedRel.id;
+            erdState.selectedEntity = null;
+        }
+    }
     if (erdState.selectedEntity && !(res.data.entities || []).some(e => e.name === erdState.selectedEntity)) {
         erdState.selectedEntity = null;
     }
     if (erdState.selectedRelId && !(res.data.relationships || []).some(r => r.id === erdState.selectedRelId)) {
         erdState.selectedRelId = null;
     }
+    const shouldFit = !preserveView || (prevEntityCount === 0 && (res.data.entities || []).length > 0);
     buildActiveLayoutFromModel();
-    renderCurrentErdDiagram({ preserveTransform: preserveView });
-    if (!preserveView) {
+    updateErdEditToolbarState();
+    renderCurrentErdDiagram({ preserveTransform: !shouldFit });
+    if (shouldFit) {
         window.requestAnimationFrame(() => fitErdToViewport());
     }
     return true;
@@ -1414,6 +1841,10 @@ export async function openErdView(datasourceId, options = {}) {
     erdState.selectedRelId = null;
     erdState.hoveredEntity = null;
     erdState.hoveredRelId = null;
+    erdState.connectMode = false;
+    erdState.pendingFkSource = null;
+    erdState.hoveredFkTarget = null;
+    closeErdFkModal();
     state.activeView = {
         kind: "erd",
         id: canonicalId,
@@ -1438,6 +1869,8 @@ export async function openErdView(datasourceId, options = {}) {
     }
     syncErdDbSelectFromCellInfo();
     updateModeButtons();
+    updateErdEditToolbarState();
+    renderErdContextBar();
     updateActiveSubtitle();
 
     return refreshActiveErdView({ preserveView: false });
@@ -1542,6 +1975,24 @@ export function wireErdViewerEvents() {
 
     els.erdModeDetailedBtn?.addEventListener("click", () => setErdMode("detailed"));
     els.erdModeOverviewBtn?.addEventListener("click", () => setErdMode("overview"));
+    els.erdNewTableBtn?.addEventListener("click", () => {
+        if (canEditErd()) openErdCreateTable(erdState.datasourceId);
+    });
+    els.erdAddFkBtn?.addEventListener("click", () => {
+        if (canEditErd()) {
+            openErdFkModal({
+                datasourceId: erdState.datasourceId,
+                model: erdState.model,
+                fromTable: erdState.selectedEntity
+            });
+        }
+    });
+    els.erdConnectFkBtn?.addEventListener("click", () => setErdConnectMode(!erdState.connectMode));
+    els.erdMigrationsBtn?.addEventListener("click", () => {
+        if (erdState.datasourceId) {
+            appActions.openMigrationsModalForDatasource?.(erdState.datasourceId, { readOnly: !canEditErd() });
+        }
+    });
 
     els.erdZoomInBtn?.addEventListener("click", () => setErdZoom(erdState.zoom * ZOOM_STEP));
     els.erdZoomOutBtn?.addEventListener("click", () => setErdZoom(erdState.zoom / ZOOM_STEP));
@@ -1601,6 +2052,14 @@ export function wireErdViewerEvents() {
 
         host.addEventListener("pointerdown", (e) => {
             if (e.button !== 0 || state.activeView?.kind !== "erd") return;
+            if (e.target?.closest?.("button, a, input, select, textarea, [data-erd-rel], [data-erd-label]")) return;
+            if (erdState.pendingFkSource) {
+                erdState.pendingFkSource = null;
+                erdState.hoveredFkTarget = null;
+                renderConnectPreviewWire(null, null);
+                updateHighlights();
+                return;
+            }
             erdState.selectedEntity = null;
             erdState.selectedRelId = null;
             updateHighlights();
@@ -1618,9 +2077,36 @@ export function wireErdViewerEvents() {
 
         host.addEventListener("pointermove", (e) => {
             const drag = erdState.drag;
-            if (!drag) return;
+            if (!drag) {
+                if (erdState.connectMode && erdState.pendingFkSource && state.activeView?.kind === "erd") {
+                    const worldPt = clientToErdWorld(e.clientX, e.clientY);
+                    erdState.hoveredFkTarget = findErdTargetAtWorld(worldPt.x, worldPt.y);
+                    renderConnectPreviewWire(
+                        getEntityAnchorPoint(erdState.pendingFkSource.table, erdState.pendingFkSource.column),
+                        worldPt
+                    );
+                    updateHighlights();
+                }
+                return;
+            }
             const dx = e.clientX - drag.startClientX;
             const dy = e.clientY - drag.startClientY;
+            if (drag.type === "fk-connect") {
+                if (Math.hypot(dx, dy) > 4) {
+                    drag.moved = true;
+                    if (!drag.captured) {
+                        drag.captured = true;
+                        host.setPointerCapture?.(drag.pointerId);
+                    }
+                }
+                const worldPt = clientToErdWorld(e.clientX, e.clientY);
+                if (drag.moved) {
+                    erdState.hoveredFkTarget = findErdTargetAtWorld(worldPt.x, worldPt.y);
+                    renderConnectPreviewWire({ x: drag.startWorldX, y: drag.startWorldY }, worldPt);
+                    updateHighlights();
+                }
+                return;
+            }
             if (drag.type === "pan") {
                 erdState.panX = drag.startPanX + dx;
                 erdState.panY = drag.startPanY + dy;
@@ -1654,10 +2140,56 @@ export function wireErdViewerEvents() {
             }
         });
 
-        const endDrag = () => {
-            if (!erdState.drag) return;
+        const endDrag = (e) => {
+            const drag = erdState.drag;
+            if (!drag) return;
             erdState.drag = null;
             host.classList.remove("is-panning");
+            if (drag.type === "fk-connect") {
+                const worldPt = e && Number.isFinite(e.clientX)
+                    ? clientToErdWorld(e.clientX, e.clientY)
+                    : null;
+                const target = (drag.moved && worldPt) ? findErdTargetAtWorld(worldPt.x, worldPt.y) : null;
+                erdState.hoveredFkTarget = null;
+                renderConnectPreviewWire(null, null);
+                if (e?.type === "pointercancel") {
+                    updateHighlights();
+                    return;
+                }
+                if (drag.moved) {
+                    if (target) {
+                        openErdFkModal({
+                            datasourceId: erdState.datasourceId,
+                            model: erdState.model,
+                            fromTable: drag.fromTable,
+                            fromColumn: drag.fromColumn,
+                            toTable: target.table,
+                            toColumn: target.column
+                        });
+                    }
+                } else if (drag.fromHandle) {
+                    erdState.pendingFkSource = { table: drag.fromTable, column: null };
+                    setErdConnectMode(true, { keepPending: true });
+                    return;
+                } else if (erdState.pendingFkSource) {
+                    const src = erdState.pendingFkSource;
+                    erdState.pendingFkSource = null;
+                    openErdFkModal({
+                        datasourceId: erdState.datasourceId,
+                        model: erdState.model,
+                        fromTable: src.table,
+                        fromColumn: src.column,
+                        toTable: drag.fromTable,
+                        toColumn: drag.fromColumn
+                    });
+                } else {
+                    const ent = findErdEntity(drag.fromTable);
+                    if (ent && ent.canAlter !== false) {
+                        erdState.pendingFkSource = { table: drag.fromTable, column: drag.fromColumn };
+                    }
+                }
+                updateHighlights();
+            }
         };
         host.addEventListener("pointerup", endDrag);
         host.addEventListener("pointercancel", endDrag);
@@ -1665,11 +2197,38 @@ export function wireErdViewerEvents() {
 
     document.addEventListener("keydown", (e) => {
         if (state.activeView?.kind !== "erd" || !erdState.model) return;
+        if (isWorkspacePanelOpen()) return;
+        const anyOverlayOpen = [
+            els.erdFkModal, els.addColModal, els.authModal, els.connectionModal,
+            els.textCellModal, els.viewParamsModal, els.fileBrowserModal
+        ].some(m => m && !m.classList.contains("hidden"));
+        if (anyOverlayOpen) return;
         const target = e.target;
         const tag = target && target.tagName ? target.tagName.toUpperCase() : "";
         if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable) return;
         if (e.metaKey || e.ctrlKey || e.altKey) return;
-        if (e.key === "+" || e.key === "=") {
+        if (e.key === "Escape") {
+            if (erdState.pendingFkSource) {
+                e.preventDefault();
+                erdState.pendingFkSource = null;
+                erdState.hoveredFkTarget = null;
+                renderConnectPreviewWire(null, null);
+                updateHighlights();
+            } else if (erdState.connectMode) {
+                e.preventDefault();
+                setErdConnectMode(false);
+            } else if (erdState.selectedEntity || erdState.selectedRelId) {
+                e.preventDefault();
+                erdState.selectedEntity = null;
+                erdState.selectedRelId = null;
+                updateHighlights();
+            }
+        } else if (e.key.toLowerCase() === "c") {
+            if (canEditErd() && getEditableTableEntities(erdState.model).length > 0) {
+                e.preventDefault();
+                setErdConnectMode(!erdState.connectMode);
+            }
+        } else if (e.key === "+" || e.key === "=") {
             e.preventDefault();
             setErdZoom(erdState.zoom * ZOOM_STEP);
         } else if (e.key === "-") {

@@ -6,6 +6,7 @@ import org.reldb.datasheet.api.HttpEtagSupport;
 import org.reldb.datasheet.catalog.DatasourceCatalog;
 import org.reldb.datasheet.catalog.DatasourceConfig;
 import org.reldb.datasheet.catalog.SchemaIntrospector;
+import org.reldb.datasheet.iam.IamAction;
 import org.reldb.datasheet.iam.IamPrincipal;
 import org.reldb.datasheet.iam.IamService;
 import org.reldb.datasheet.type.DatasheetTypeService;
@@ -57,6 +58,7 @@ public class ErdService {
     public ErdModel buildErd(String datasourceId) throws SQLException {
         DatasourceConfig cfg = catalog.getConfig(datasourceId);
         String databaseProduct = catalog.getDatabaseProduct(datasourceId);
+        boolean canEdit = !cfg.readOnly() && canAlterDatasource(datasourceId);
         List<String> allTables = introspector.listTables(datasourceId);
         List<String> readableTables = filterReadableTables(datasourceId, allTables);
         if (!allTables.isEmpty() && readableTables.isEmpty()) {
@@ -157,7 +159,8 @@ public class ErdService {
                     meta.tableName(),
                     meta.tableType() == null ? "TABLE" : meta.tableType(),
                     meta.primaryKeyColumns(),
-                    erdColumns));
+                    erdColumns,
+                    canEdit && meta.canAddColumns()));
 
             for (ForeignKeyMetadata fk : keptFksByTable.getOrDefault(lowerTable, List.of())) {
                 TableMetadata targetMeta = metaByLower.get(fk.referencedTable().toLowerCase(Locale.ROOT));
@@ -203,6 +206,7 @@ public class ErdService {
                 datasourceId,
                 databaseProduct,
                 cfg.readOnly(),
+                canEdit,
                 "",
                 entities,
                 relationships,
@@ -220,12 +224,21 @@ public class ErdService {
                 datasourceId,
                 databaseProduct,
                 cfg.readOnly(),
+                canEdit,
                 generatedAt,
                 entities,
                 relationships,
                 detailedLayout,
                 overviewLayout,
                 stats);
+    }
+
+    private boolean canAlterDatasource(String datasourceId) {
+        if (iamService == null || !iamService.isAuthEnabled()) {
+            return true;
+        }
+        return iamService.hasDatasourcePermission(
+                iamService.currentPrincipalOrDefault(), datasourceId, IamAction.ALTER);
     }
 
     public ErdModel.ErdLayout computeCustomLayout(

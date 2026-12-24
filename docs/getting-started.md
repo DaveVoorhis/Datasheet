@@ -74,7 +74,7 @@ cd Datasheet
 mvn -pl datasheet -am package -DskipTests
 ```
 
-Start your local Cell (replace `<version>` with the version built in `datasheet/target/`, for example `0.1.0-SNAPSHOT`):
+Start your local Cell (replace `<version>` with the version built in `datasheet/target/`, for example `0.4.0`):
 
 ```bash
 java -jar datasheet/target/datasheet-<version>-all.jar
@@ -112,17 +112,17 @@ Once the browser finishes loading, the workbench is organized into three main ar
 - **Brand Header:** Shows the running Engine version badge (hover for SDK compatibility details), connection status badge, and the **IAM** button.
 - **Datasheet Panel:** Switch which Datasheet is open in your browser tab using the dropdown (a Cell can host multiple active Datasheets at once), create a blank or cloned Datasheet with **+ New**, or back up, migrate, mount, rename, or delete Datasheets with **Manage**.
 - **Sidebar Search:** Filter any table, View, Form, Report, Application, endpoint, or code file instantly (`Esc` clears).
-- **Datasources:**
-  - **SQL Databases** (`+ Connect`)
+- **Datasources:** *(click **Migrate** in the header to copy/migrate tables, Views, or databases across sources and targets)*
+  - **SQL Databases** (`+ Connect`, plus **`+ View`** and **`+ Proc`** on writable SQL databases)
   - **REST Datasources** (`+ Link`)
   - **Linked `ds://`** (`+ Link`)
   - **Programmatic** (`+ Mount`)
   - **Files** (`+ File`)
   - **Git-as-a-Database**
-  - **Views** (`+ View`)
-  - **Updates** (`+ Update`)
+  - **Views** (`+ View`, organized into collapsible hierarchical groups)
+  - **Updates** (`+ Update`, organized into collapsible hierarchical groups)
   - **System** (`cell:system` internal registry tables, collapsed by default)
-- **Forms** (`+ Form`), **Reports** (`+ Report`), and **Applications** (`Deploy`, `+ App`).
+- **Forms** (`+ Form`), **Reports** (`+ Report`), and **Applications** (`Deploy`, `+ App`) — all supporting collapsible hierarchical groups.
 - **APIs & Sharing:** **Shared via `ds://`** (`+ Share`) and **Hosted REST Endpoints**.
 - **Code:** Live status indicator, **Edit** (opens the inline Code Workbench), **Debug** (live debugger panel), **IDE** (opens the `code/` folder in your local IDE or file manager), **Components** (`+`), **Hooks** (`+ Hook`), **Types**, and **Runtimes**.
 
@@ -142,7 +142,7 @@ When viewing a table or View, the toolbar adapts to the active resource (showing
 - Global search across all columns (`/` focuses the search box)
 - **Filters** toggle for per-column filter expressions
 - **Arrange sorted** (groups multi-column sorted columns side-by-side on the left) and **Reset columns**
-- Quick actions (**Create Form**, **Create Report**, **Migrate Table**)
+- Quick actions (**Create Form**, **Create Report**, **Migrate Table** on SQL tables/views or **Migrate / Derive** on non-SQL sources, plus **Edit SQL View** / **To Datasheet View** / **Drop View** on SQL views and **To SQL View** on Datasheet Views)
 - Live WebSocket/SSE sync pill (`Live`), running `Sum`/`Avg` selection stats, and **Pages** vs. **Infinite** scroll toggle
 
 ---
@@ -165,13 +165,17 @@ On first launch, The Datasheet creates the `default` workspace populated with re
 5. Click **Discard**, or change the price by **10% or less**, and click **Commit Changes** to save cleanly.
 6. Try clicking **+ Add Row** to stage a new row inline right inside the grid.
 
-### 2. Inspect the Schema, ERD and Interactive SQL Session
+### 2. Inspect and Edit the Schema, ERD, SQL Views, Stored Routines and SQL Session
 
 1. While viewing `inventory`, click **ERD** in the toolbar.
    - Explore the entity-relationship diagram for `Inventory`, `Locations`, `Suppliers`, `StockLevels`, `Orders`, and `OrderItems`.
-   - Switch between **Detailed** and **Overview** modes, drag tables to arrange them, and try exporting to **HTML**, **PDF**, **DOCX**, or **DOC**.
-2. Click **SQL Session** in the toolbar to open a dedicated transactional SQL worksheet.
-3. Run a query using `Cmd/Ctrl+Enter`:
+   - Switch between **Detailed** and **Overview** modes, drag tables to arrange them, and try exporting to **HTML**, **PDF**, **DOCX**, **DOC**, or **SVG**.
+   - On writable databases, try the **Editable ERD** tools right from the toolbar or by selecting a table: **`+ Table`**, **`+ Child Table`**, **`+ Column`**, **`+ FK`**, or **`Connect FK`** (press **`C`** to drag or click foreign keys between tables — including self-referential FKs), and click **`Migrations`** to inspect or revert Liquibase changeSets.
+2. Expand **`fulfillment`** (a managed embedded H2 database built with Liquibase history) to explore:
+   - **`Carriers`** (self-referential FK `parent_carrier_id`, `EMAIL` and `CURRENCY` custom type bindings, and `STATIC` `service_tier` lookup) and **`Shipments`** (auto-generated **UUID** primary key and `STATIC` `status` lookup).
+   - Native **SQL Views**: **`ActiveShipments`** and **`CarrierCostSummary`** — open them as grids or click **Edit SQL View** to edit them in the SQL/Graph/QBE View Designer.
+   - **Stored Routines**: **`CalculateFreightQuote`** (`FUNC`) and **`GetShipmentsByRegion`** (`PROC`) — click either routine to inspect DDL, enter parameters, and click **Execute** to inspect the return value or result set.
+3. Click **SQL Session** in the toolbar of `inventory` or `fulfillment` to open a dedicated transactional SQL worksheet and run queries using `Cmd/Ctrl+Enter`:
 
 ```sql
 SELECT sku, name, category, price, stock
@@ -185,23 +189,30 @@ You can sort, filter, reorder columns, inspect multiple statement result tabs, e
 
 *The `inventory` database ERD displaying all six seeded tables and their foreign-key relationships.*
 
-### 3. Explore Views and Updates
+### 3. Explore File Datasources, Views and Updates
 
-Under **Datasources → Views**, open each seeded example to see how Views work:
+First, expand **Datasources → Files** to explore all three supported file formats:
+
+- **`regional-sales`** (`.csv`) — quarterly regional unit sales and revenue, editable inline.
+- **`dispatch-checklist`** (`.txt`) — toggle between 1:1 row view and the full **Text Editor** (regex Find/Replace, Go to Line, line transforms).
+- **`supplier-catalog`** (`.xlsx`) — multi-sheet workbook with live evaluated Excel formulas (`volume_discount_price`) and a per-tab header offset on `PriceList`.
+
+Next, under **Datasources → Views** (organized into collapsible hierarchical groups such as `Inventory/*`, `Procurement/*`, `Finance/*`, and `Fulfillment/*`), open each seeded example:
 
 - **`low-stock-alerts`** — authored in SQL across `Inventory`, `StockLevels`, and `Locations`.
 - **`orders-pipeline`** — authored in the visual **Relational Graph** editor.
 - **`budget-utilization-qbe`** — authored with **Query by Example (QBE)** against the `finance` database.
 - **`inventory-eur-rates`** — a cross-source View joining SQL `inventory.Inventory` with programmatic `prog:fx-rates`.
 - **`inventory-stock-search`** — a parameterized live View accepting `:min_stock` (enter a value in the inline parameter bar or navigate to `ds://local-cell/datasheets/default/views/inventory-stock-search?min_stock=50`).
+- **`regional-sales-performance`** — a cross-source View joining CSV `file:regional-sales` with SQL `inventory.Inventory`.
 
-Click **Edit View** on any View to switch between **SQL**, **Graph**, and **QBE** modes (The Datasheet warns before any lossy conversion).
+Click **Edit View** on any View to switch between **SQL**, **Graph**, and **QBE** modes (The Datasheet warns before any lossy conversion), or click **To SQL View** to convert a compatible View into a native database view via Liquibase.
 
 ![Visual Relational Graph View editor for orders-pipeline](assets/screenshots/view-graph-editor.png)
 
 *The `orders-pipeline` View open in the visual Relational Graph editor, showing the operator palette, connected nodes, right-hand inspector, and generated Tutorial D expression.*
 
-Next, expand **Datasources → Updates** to inspect reusable write operations such as **`log-low-stock-work-notes`** and **`delete-orders-from-pipeline`**. Click **Dry-Run Preview** to see what rows an Update would affect without changing any data.
+Next, expand **Datasources → Updates** to inspect reusable write operations such as **`log-low-stock-work-notes`**, **`sync-inventory-from-search`**, **`delete-orders-from-pipeline`**, and **`log-delayed-shipments-work-notes`** (reading directly from the `fulfillment.ActiveShipments` SQL view). Click **Dry-Run Preview** to see what rows an Update would affect without changing any data.
 
 ![Parameterized View inventory-stock-search with Min Stock set to 50](assets/screenshots/parameterized-view.png)
 
@@ -209,12 +220,13 @@ Next, expand **Datasources → Updates** to inspect reusable write operations su
 
 ### 4. Try Forms, Summary Reports and Applications
 
-1. Under **Forms**, open:
+1. Under **Forms** (grouped under `Procurement/Orders`, `Finance/Budgets`, `Inventory/Catalog`, `Fulfillment/Dispatch`, `Tools`, and `Subforms`), open:
    - **`order-entry-master-detail`** — a master-detail form linking `Orders` to its reusable `orderitems-subform`.
    - **`inventory-manager-cb`** — a form wired to Java code-behind (`InventoryFormCodeBehindPlugin`), including low-stock highlighting and discount/restock buttons.
    - **`quick-quote-calculator`** — a calculator form that calls the hosted `/datasheets/default/endpoints/quotes/:sku` REST endpoint directly.
-2. Under **Reports**, open **`inventory-executive-summary`** and **`stock-3d-analytics`** to preview multi-band analytical reports with KPI bars, breakpoints, 2D/3D charts, and interactive Plotly visuals. Use **PDF**, **DOCX**, **DOC**, or **HTML** in the toolbar to export them.
-3. Under **Applications**, select **`operations-portal`** and click **Launch App**.
+   - **`shipment-dispatch-form`** — an H2-backed dispatch form showcasing auto-UUID, datetime, rating, divider, text area, FK + static lookups, `CURRENCY`, and the hosted `PROCEDURE` freight-quote endpoint.
+2. Under **Reports**, open **`inventory-executive-summary`**, **`stock-3d-analytics`**, and **`fulfillment-dispatch-sheet`** (a **banded Grid** report enriched by **`FulfillmentReportCodeBehindPlugin`** with computed `AT_RISK` / `ON_TRACK` SLA flags) to preview multi-band analytical reports with KPI bars, breakpoints, 2D/3D charts, and interactive Plotly visuals. Use **PDF**, **DOCX**, **DOC**, or **HTML** in the toolbar to export them.
+3. Under **Applications**, select **`operations-portal`** or **`fulfillment-hub`** and click **Launch App**.
    - It opens in a new tab at `/datasheets/default/apps/operations-portal` inside the focused **Application Player** — hiding workbench chrome and SQL editors so end users see only the application's navigation bar, forms, and reports.
 
 ![3D Inventory Multivariate Analytics report preview](assets/screenshots/report-3d-analytics.png)
@@ -223,23 +235,25 @@ Next, expand **Datasources → Updates** to inspect reusable write operations su
 
 ### 5. Browse Live Code and Call a Hosted REST Endpoint
 
-1. In the **Code** section of the sidebar, click **Edit** to open the inline **Code Workbench**.
+1. In the **Code** section of the sidebar, click **Edit** to open the inline **Code Workbench** (or click **Debug** to launch the live polyglot **Code Debugger** and step through Java, Python, or Node.js hooks with breakpoints and watches).
 2. Inspect the workspace's canonical `code/` Git repository (`git:code`):
    - `java/src/main/java/org/reldb/datasheet/workspace/hooks/PriceGuardPlugin.java` — the price guard you triggered in step 1.
    - `java/src/main/java/org/reldb/datasheet/workspace/endpoints/InventoryQuotePlugin.java` — the quote/price endpoint handler.
-   - `python/hooks/promo_guard.py` and `js/hooks/sku-badge.js` — sample Python and Node.js hooks.
-   - `endpoints.json` — the manifest mapping URLs under `/datasheets/:dsId/endpoints/*` to custom plugins, SQL queries, or table CRUD endpoints.
+   - `java/src/main/java/org/reldb/datasheet/workspace/reports/logistics/fulfillment/FulfillmentReportCodeBehindPlugin.java` — report code-behind computing SLA flags for `fulfillment-dispatch-sheet`.
+   - `python/hooks/promo_guard.py` and `js/hooks/sku-badge.js` — realistic Python discount/stock validation and Node.js SKU normalization hooks ready to test in the debugger.
+   - `endpoints.json` — the manifest mapping URLs under `/datasheets/:dsId/endpoints/*` to custom plugins, SQL queries, stored procedures (`PROCEDURE`), or table CRUD endpoints.
 
 ![Inline Code Workbench editing PriceGuardPlugin.java](assets/screenshots/code-workbench.png)
 
 *The inline Code Workbench showing `PriceGuardPlugin.java` alongside the workspace's Java, Python, and Node.js components, runtime status pills, and Git/build toolbar.*
 
-3. Call the live hosted endpoint and its generated OpenAPI 3.1 document from your terminal:
+3. Call the live hosted endpoints (including the H2 stored function `PROCEDURE` route) and generated OpenAPI 3.1 document from your terminal:
 
 ```bash
 curl "http://localhost:8080/datasheets/default/endpoints/quotes/SKU-1001?qty=4&discount=0.10"
 curl "http://localhost:8080/datasheets/default/endpoints/inventory/low-stock?threshold=50"
-curl "http://localhost:8080/datasheets/default/api/v1/endpoints/openapi.json"
+curl "http://localhost:8080/datasheets/default/endpoints/fulfillment/freight-quote?P1=EXPRESS&P2=12.5&P3=true"
+curl http://localhost:8080/datasheets/default/api/v1/endpoints/openapi.json
 ```
 
 ---

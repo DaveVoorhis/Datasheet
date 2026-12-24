@@ -65,7 +65,7 @@ Open the **Manage** button in the sidebar's **Datasheet** section to:
 - **Mount an external directory** so a workspace lives directly inside your project's Git repository or synced folder.
 - **Rename** or **delete** workspaces.
 - **Export / Import JSON** for lightweight manifest-only sharing (secrets redacted as `***`).
-- **Backup & Restore (`.dsbackup.zip`)** for complete, checksum-verified archives including live SQLite snapshots, external database snapshots, file datasources, materialized Views, migrations, and the `code/` Git repository.
+- **Backup & Restore (`.dsbackup.zip`)** for complete, checksum-verified archives including live SQLite (`VACUUM INTO`) and managed H2 (`BACKUP TO`) snapshots, external database snapshots, file datasources, materialized Views, Updates, migrations, and the `code/` Git repository.
 - **Cell Migration / Copy** to push or pull whole Datasheets directly between Cells (`COPY` or `MIGRATE`, with automatic `ds://` self-cell URI rewriting).
 - **Automated scripts:** Ready-to-schedule `scripts/datasheet-backup.{sh,ps1}`, `scripts/datasheet-restore.{sh,ps1}`, and `scripts/datasheet-migrate.{sh,ps1}` support both online (Cell API) and `--offline` CLI operation. See `scripts/README.md` for scheduling examples.
 
@@ -75,7 +75,7 @@ Open the **Manage** button in the sidebar's **Datasheet** section to:
 
 ### SQL Databases
 
-SQLite is bundled out of the box and works with zero setup. To connect **PostgreSQL**, **MySQL**, **MariaDB**, **SQL Server**, **Oracle**, or **Sybase**, make the vendor JDBC driver JAR available on the classpath:
+SQLite and H2 are bundled out of the box and work with zero setup. To connect **PostgreSQL**, **MySQL**, **MariaDB**, **SQL Server**, **Oracle**, or **Sybase**, make the vendor JDBC driver JAR available on the classpath:
 
 - **Packaged desktop app or `StandAloneServer` archive:** Drop the JDBC driver JAR into the `lib/` directory. It is picked up automatically on startup.
 - **Shaded fat JAR:** Launch with `-cp` instead of `-jar` so the extra driver JARs are loaded alongside the engine:
@@ -122,23 +122,28 @@ Click **+ Link** under **REST Datasources** to connect JSON REST APIs either man
 
 ---
 
+### Editable ERD, SQL Views, Stored Routines and Datastore Migration
+
+- **Editable ERD:** Open **ERD** on any writable SQL database to create tables, child tables, columns, and single/composite/self-referential foreign keys directly on the diagram (`+ Table`, `+ Child Table`, `+ Column`, `+ FK`, or `Connect FK` with **`C`**) — every change runs through Liquibase with revertible migration history.
+- **SQL Views & Stored Procedures / Functions:** Use **`+ View`** on any writable SQL database to design native SQL views using the SQL/Graph/QBE View Designer with preview. On H2, PostgreSQL, MySQL/MariaDB, SQL Server, Oracle, and Sybase, use **`+ Proc`** to author, edit, drop, and execute stored procedures and functions (or expose them as hosted **`PROCEDURE`** REST endpoints).
+- **Migrate / Derive:** Click **Migrate** in the sidebar or **Migrate / Derive** on any grid bar to plan and execute Liquibase-tracked `COPY` or `MIGRATE` operations between SQL tables/views, Datasheet Views, CSV/TXT/Excel files, REST APIs, `ds://` feeds, programmatic sources, Git repos, and `cell:system` — targeting `SQL_TABLE`, `NEW_SQL_DATABASE`, `FILE_DATASOURCE`, `SQL_VIEW`, or `DATASHEET_VIEW`.
+
 ## Local Polyglot Runtimes (Java, Python, Node.js)
 
 You do not need Docker for local plugin development:
 
 - **Java** plugins run in-process (`jvm-inprocess`) by default, compiled directly from the workspace `code/` directory.
 - **Python 3** and **Node.js** workers spawn automatically on loopback when `python3` / `node` are available on your `PATH` and `DATASHEET_LOCAL_WORKERS=true` (the default).
+- **Live Debugging:** Click **Debug** in the sidebar's **Code** section to debug Java (JDK JDI), Node.js (V8 Inspector CDP), and Python (`sys.settrace`) plugins on loopback with conditional breakpoints, logpoints, watches, and an in-workbench plugin runner.
 
 Click **Runtimes** in the sidebar's **Code** section to inspect active workers, check loaded plugins, and build or reload commit-pinned artifacts.
-
----
 
 ## Connecting AI Assistants via MCP
 
 Every Cell Engine includes a built-in **Model Context Protocol (MCP)** server with:
 
-- **50 MCP Tools** spanning workspaces, datasources, Views, schemas/migrations/lookups/types, hook-guarded CRUD and SQL queries, `ds://` sharing and endpoints, code workspace/Git/workers/2PC, Forms, Applications, and Summary Reports.
-- **`ds://` MCP Resources & Templates** (`info`, `datasheets/{datasheetId}`, `datasheets/{datasheetId}/endpoints/openapi.json`, table/View schemas and rows, reports, and Git files; fixed-datasheet MCP endpoints are served at `/datasheets/:dsId/mcp`).
+- **61 MCP Tools** spanning workspaces/backup/transfer, datasources, Views, Updates, schemas/migrations/lookups/types, datastore/view migrations (`migrate_database_or_table`), SQL views & stored procedures (`manage_sql_views`, `manage_stored_procedures`), hook-guarded CRUD and SQL queries, `ds://` sharing and endpoints (including `PROCEDURE`), code workspace/Git/workers/2PC, Forms, Applications, and Summary Reports.
+- **`ds://` MCP Resources & Templates** (`info`, `datasheets/{datasheetId}`, `datasheets/{datasheetId}/endpoints/openapi.json`, table/View schemas and rows, `updates/{updateId}`, reports, and Git files; fixed-datasheet MCP endpoints are served at `/datasheets/:dsId/mcp`).
 - **3 Workflow Prompts:** `design-datasheet`, `analyze-datasheet`, and `expose-datasheet-api`.
 
 All MCP writes pass through the same validation hooks and IAM access policies as the web UI and REST API.

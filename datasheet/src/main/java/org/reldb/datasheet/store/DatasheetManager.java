@@ -1077,6 +1077,25 @@ public class DatasheetManager {
                     }
                 }
             });
+            DatasourceCatalog.resolveH2FilePath(sql.jdbcUrl(), sourceDir).ifPresent(srcDb -> {
+                if (srcDb.startsWith(sourceDir) && Files.isRegularFile(srcDb)) {
+                    Path rel = sourceDir.relativize(srcDb);
+                    Path destDb = targetDir.resolve(rel);
+                    try {
+                        if (destDb.getParent() != null) {
+                            Files.createDirectories(destDb.getParent());
+                        }
+                        if (sourceCatalog != null && sourceCatalog.exists(sql.id())) {
+                            sourceCatalog.backupH2IfOpen(sql.id(), destDb);
+                        } else {
+                            Files.copy(srcDb, destDb, StandardCopyOption.REPLACE_EXISTING);
+                        }
+                    } catch (IOException e) {
+                        throw new IllegalStateException(
+                                "Failed cloning H2 database '" + sql.id() + "' to " + destDb + ": " + e.getMessage(), e);
+                    }
+                }
+            });
         }
 
         for (DatasheetManifest.GitRepoSpec repo : sourceManifest.gitRepos()) {

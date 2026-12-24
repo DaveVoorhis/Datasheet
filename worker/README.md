@@ -6,10 +6,10 @@ See the [root README](../README.md) and [Module Boundaries & Polyglot Runtime Ar
 
 ## Key Components
 
-- `CellWorkerMain` — Serves the uniform HTTP worker contract and binds a thread-local `RestCellContext` proxy pointing back to the host Cell Engine API:
-  - `GET /health`
+- `CellWorkerMain` — Serves the uniform HTTP worker contract and binds a thread-local `RestCellContext` proxy pointing back to the host Cell Engine API (using the datasheet-scoped `X-Cell-Api-Url` header sent per request, or `DATASHEET_CELL_API_URL` as fallback):
+  - `GET /health` (includes `plugins`, `restEndpoints`, `datasources`, `typePlugins`, `formPlugins`, and `reportPlugins`)
   - `POST /artifacts/load` (base64 `.jar` bundles keyed by `<repo>@<commitHash>`)
-  - `POST /invoke/{plugin}`, `/endpoint/{plugin}`, `/datasource/{plugin}`, `/type/{plugin}`, `/form/{plugin}`
+  - `POST /invoke/{plugin}`, `/endpoint/{plugin}`, `/datasource/{plugin}`, `/type/{plugin}`, `/form/{plugin}`, `/report/{plugin}`
 - `PluginJarLoader` — Discovers and loads `CellPlugin` implementations from plugin JARs using commit-scoped `URLClassLoader` isolation.
 - `Dockerfile` — Packages the shaded JAR on an Eclipse Temurin Alpine JRE base image exposing port `9090` with a `/plugins` volume and healthcheck.
 
@@ -21,9 +21,10 @@ See the [root README](../README.md) and [Module Boundaries & Polyglot Runtime Ar
 | `DATASHEET_WORKER_PORT` | `9090` | HTTP listen port. |
 | `DATASHEET_PLUGIN_DIR` | `/plugins` | Directory scanned for default JARs and extracted commit artifacts. |
 | `DATASHEET_CELL_ID` | `local-cell` | Cell identifier passed to `RestCellContext`. |
-| `DATASHEET_CELL_API_URL` | `http://host.docker.internal:8080` | Fallback Cell API URL when `X-Cell-Api-Url` is omitted. |
+| `DATASHEET_CELL_API_URL` | `http://host.docker.internal:8080` | Fallback Cell API URL when `X-Cell-Api-Url` is omitted (include `/datasheets/<dsId>` when calling datasheet-scoped routes directly). |
 | `DATASHEET_WORKER_SECRET` | *(empty)* | Optional shared secret required in `X-Worker-Secret`. |
 | `DATASHEET_AUTH_TOKEN` | *(empty)* | Optional fallback Bearer token for callbacks to the configured Cell API origin. |
+| `DATASHEET_WORKER_PLATFORM_THREADS` | `false` | Use cached platform threads instead of virtual threads (enabled automatically by `LocalWorkerManager` for Java JDI live debugging). |
 
 ## Build & Run
 

@@ -1107,9 +1107,9 @@ class FormsIntegrationAndPlaywrightTest {
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
 
             JsonNode formsList = getJson(http, baseUrl + "/datasheets/default/api/v1/forms").path("forms");
-            assertEquals(12, formsList.size());
+            assertEquals(13, formsList.size());
             JsonNode info = getJson(http, baseUrl + "/datasheets/default/api/v1/info");
-            assertEquals(5, info.path("derivedDatasources").size());
+            assertEquals(6, info.path("derivedDatasources").size());
 
             Page page = context.newPage();
             List<String> pageErrors = new ArrayList<>();

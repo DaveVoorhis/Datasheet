@@ -23,7 +23,7 @@ Behind the scenes, The Datasheet creates `<dataDir>/datasheets/equipment-lab/` w
 ## Step 2 - Create Your Database and Tables
 
 1. Under **Datasources → SQL Databases**, click **+ Connect**.
-2. Create a local SQLite database with datasource ID **`lending`** (SQLite is bundled out of the box, so no external server or driver is needed).
+2. Create a local SQLite or H2 database with datasource ID **`lending`** (both SQLite and H2 are bundled out of the box, so no external server or driver is needed).
 3. Create the **`Equipment`** table:
    - `id` — `INTEGER` (primary key)
    - `asset_tag` — `STRING` (e.g., `EQ-101`)
@@ -41,7 +41,11 @@ Behind the scenes, The Datasheet creates `<dataDir>/datasheets/equipment-lab/` w
    - `due_on` — `DATE`
    - `returned` — `BOOLEAN` (or `INTEGER` `1`/`0`)
 
-Whenever you add columns (**+ Add Column**) or modify tables (**Schema**), The Datasheet records the change as a versioned **Liquibase** migration and archives affected data before destructive changes. Click **ERD** on `lending` to verify the foreign-key link visually.
+Whenever you add columns (**+ Add Column**) or modify tables (**Schema**), The Datasheet records the change as a versioned **Liquibase** migration and archives affected data before destructive changes.
+
+You can also design and evolve schemas directly inside the **Editable ERD**: click **ERD** on `lending`, then use **`+ Table`**, **`+ Child Table`**, **`+ Column`**, **`+ FK`** (supporting single, composite, and self-referential foreign keys with live Liquibase DDL preview), or toggle **`Connect FK`** (**`C`**) to wire relationships by dragging or clicking between tables. Click **`Migrations`** on the ERD toolbar to inspect or revert Liquibase changeSets.
+
+If you need to seed tables from existing CSV/Excel spreadsheets, REST APIs, or Views (or export tables out to a new file or database), click **Migrate** in the sidebar or **Migrate / Derive** in any grid bar to plan and run Liquibase-tracked migrations (`SQL_TABLE`, `NEW_SQL_DATABASE`, `FILE_DATASOURCE`, `SQL_VIEW`, or `DATASHEET_VIEW`). On H2 and external SQL databases, you can also create native **SQL Views** (`+ View`) and **Stored Procedures / Functions** (`+ Proc`).
 
 Enter a few sample rows inline in `Equipment` and `Loans` using **+ Add Row** and click **Commit Changes**.
 
@@ -78,13 +82,13 @@ WHERE l.returned = 0
 ORDER BY l.due_on ASC
 ```
 
-If you want users to filter dynamically at runtime, add a typed `:category` parameter (for example `AND e.category = :category`). You can then open the View via `ds://local-cell/datasheets/equipment-lab/views/checked-out-equipment?category=Audio` or bind a Form directly to the parameterized View.
+If you want users to filter dynamically at runtime, add a typed `:category` parameter (for example `AND e.category = :category`). You can then open the View via `ds://local-cell/datasheets/equipment-lab/views/checked-out-equipment?category=Audio` or bind a Form directly to the parameterized View. Assign slash-separated **Groups** (such as `Operations/Equipment`) to Views, Updates, Forms, Reports, and Applications to keep large workspaces organized into collapsible sidebar trees.
 
 ![Visual Relational Graph View editor for orders-pipeline](assets/screenshots/view-graph-editor.png)
 
 *Example visual Relational Graph View (`orders-pipeline` from the demo workspace) showing how Joins, Projections, and Ordering compose without hand-writing SQL.*
 
-> **Tip — Reusable Updates:** When you need batch writes between datasources (for example, marking overdue items or syncing staged imports), click **+ Update** under **Datasources → Updates** to build a parameterized `INSERT`, `MERGE`, or `DELETE` operation. Always run **Dry-Run Preview** first to inspect proposed row changes before clicking **Run Update**.
+> **Tip — Reusable Updates & Visual Expression Builders:** When you need batch writes between datasources (for example, marking overdue items or syncing staged imports), click **+ Update** under **Datasources → Updates** to build a parameterized `INSERT`, `MERGE`, or `DELETE` operation. Always run **Dry-Run Preview** first to inspect proposed row changes before clicking **Run Update**. Filter and predicate fields across Views, Forms, and Reports include a dual-mode visual/text **Expression Builder** (`predicate`, `form`, and `sql` dialects).
 
 ---
 
@@ -132,11 +136,12 @@ equipment_id == $parent.id && returned == false
 
 1. Open `checked-out-equipment` (or `Equipment`) and click **Create Report** in the grid bar (or **+ Report** in the sidebar).
 2. Save the report as **`lending-summary`**.
-3. Open the 6-tab Report Designer (**Edit Report**) to configure:
+3. Open the Report Designer (**Edit Report**) in either **`STRUCTURED`** mode or the visual banded **`GRID`** designer (`reportHeader`, `pageHeader`, `breakSections`, `body`, `pageFooter`, `reportFooter` — convertible bidirectionally) to configure:
    - Tokenized headers and footers
    - Computed columns and multi-level breakpoints with subtotals
    - KPI summary bars and Markdown narrative sections
    - Charts from **22 built-in 2D and 3D chart types** (interactive in browser previews and HTML exports, and rendered cleanly for PDF and Word)
+   - Optional polyglot **`ReportCodeBehindPlugin`** hooks (`BEFORE_EXECUTE`, `TRANSFORM_ROWS`, `AFTER_EVALUATE`, `CUSTOM`) to transform rows or compute extra metrics before rendering
 4. Preview live with runtime filters (expression or visual builder mode) and export to **PDF**, **DOCX**, **DOC**, standalone interactive **HTML**, or **JSON**.
 
 ![Inventory Executive Summary report with KPI bar, narrative, and grouped table](assets/screenshots/summary-report.png)
@@ -230,7 +235,7 @@ When launched in standalone `--app` mode, the Application Player is served direc
 
 ## Learning from the Built-In Demo Applications
 
-Switch back to the `default` workspace at any time to study the five seeded demo applications:
+Switch back to the `default` workspace at any time to study the six seeded demo applications:
 
 | Application ID | What It Demonstrates |
 | --- | --- |
@@ -239,6 +244,7 @@ Switch back to the `default` workspace at any time to study the five seeded demo
 | `warehouse-kiosk` | Read-only floor kiosk displaying stock lookup, hub cards, and heatmap/distribution reports. |
 | `quote-calculator` | Focused single-form tool (navigation hidden) calling a hosted REST endpoint (`/datasheets/default/endpoints/quotes/:sku`). |
 | `work-notes-desk` | Application backed by a read-write programmatic datasource (`prog:work-notes`) linked alongside an orders form. |
+| `fulfillment-hub` | H2-backed dispatch console pairing `shipment-dispatch-form` (auto-UUID, `STATIC`/FK lookups, `PROCEDURE` endpoint quote) with the banded grid report `fulfillment-dispatch-sheet` (`FulfillmentReportCodeBehindPlugin`). |
 
 ---
 

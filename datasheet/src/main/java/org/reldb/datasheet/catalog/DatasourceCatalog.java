@@ -7,9 +7,14 @@ import org.reldb.datasheet.config.EnvPlaceholderResolver;
 
 import javax.sql.XAConnection;
 import javax.sql.XADataSource;
+import java.io.IOException;
+import java.io.InputStream;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.DriverManager;
@@ -152,6 +157,68 @@ public class DatasourceCatalog implements AutoCloseable {
         }
     }
 
+    public void checkpointH2IfOpen(String datasourceId) {
+        Entry entry = entries.get(datasourceId);
+        if (entry == null) {
+            return;
+        }
+        String url = EnvPlaceholderResolver.resolveForDatasource(datasourceId, entry.config().jdbcUrl());
+        if (!isH2FileUrl(url)) {
+            return;
+        }
+        try (Connection conn = entry.openConnection();
+             Statement st = conn.createStatement()) {
+            st.execute("CHECKPOINT SYNC");
+        } catch (SQLException e) {
+            log.debug("H2 checkpoint skipped for '{}': {}", datasourceId, e.getMessage());
+        }
+    }
+
+    public void backupH2IfOpen(String datasourceId, Path destMvDbFile) throws IOException {
+        Entry entry = entries.get(datasourceId);
+        if (entry == null) {
+            throw new IllegalArgumentException("H2 datasource is not open: " + datasourceId);
+        }
+        String url = EnvPlaceholderResolver.resolveForDatasource(datasourceId, entry.config().jdbcUrl());
+        if (!isH2FileUrl(url)) {
+            throw new IllegalArgumentException("Datasource is not a file-backed H2 database: " + datasourceId);
+        }
+        if (destMvDbFile.getParent() != null) {
+            Files.createDirectories(destMvDbFile.getParent());
+        }
+        Path tempZip = Files.createTempFile("ds-h2-backup-", ".zip");
+        try {
+            try (Connection conn = entry.openConnection();
+                 Statement st = conn.createStatement()) {
+                String escaped = tempZip.toAbsolutePath().normalize().toString().replace("'", "''");
+                st.execute("BACKUP TO '" + escaped + "'");
+            }
+            try (ZipFile zf = new ZipFile(tempZip.toFile())) {
+                ZipEntry mvEntry = zf.stream()
+                        .filter(e -> !e.isDirectory() && e.getName().toLowerCase(Locale.ROOT).endsWith(".mv.db"))
+                        .findFirst()
+                        .orElseThrow(() -> new IOException("H2 BACKUP TO archive contained no .mv.db entry for '" + datasourceId + "'"));
+                try (InputStream in = zf.getInputStream(mvEntry)) {
+                    Files.copy(in, destMvDbFile, StandardCopyOption.REPLACE_EXISTING);
+                }
+            }
+        } catch (SQLException e) {
+            checkpointH2IfOpen(datasourceId);
+            Optional<Path> srcOpt = resolveH2FilePath(url, this.sqliteBaseDir);
+            if (srcOpt.isPresent() && Files.isRegularFile(srcOpt.get())) {
+                log.debug("H2 BACKUP TO failed for '{}' ({}); using checkpoint+copy fallback", datasourceId, e.getMessage());
+                Files.copy(srcOpt.get(), destMvDbFile, StandardCopyOption.REPLACE_EXISTING);
+                return;
+            }
+            throw new IOException("Failed backing up H2 datasource '" + datasourceId + "': " + e.getMessage(), e);
+        } finally {
+            try {
+                Files.deleteIfExists(tempZip);
+            } catch (IOException ignored) {
+            }
+        }
+    }
+
     public static boolean isUserSchema(String schemaName) {
         if (schemaName == null || schemaName.isBlank()) {
             return true;
@@ -278,11 +345,87 @@ public class DatasourceCatalog implements AutoCloseable {
         return lower.contains(":memory:") || lower.contains("mode=memory");
     }
 
+    public static boolean isH2FileUrl(String url) {
+        if (url == null) {
+            return false;
+        }
+        String trimmed = url.trim();
+        return trimmed.length() > "jdbc:h2:file:".length()
+                && trimmed.substring(0, "jdbc:h2:file:".length()).equalsIgnoreCase("jdbc:h2:file:");
+    }
+
+    public static Optional<Path> resolveH2FilePath(String jdbcUrl, Path baseDir) {
+        if (jdbcUrl == null) {
+            return Optional.empty();
+        }
+        String resolvedUrl = EnvPlaceholderResolver.resolve(jdbcUrl).trim();
+        if (!isH2FileUrl(resolvedUrl)) {
+            return Optional.empty();
+        }
+        String rawSuffix = resolvedUrl.substring("jdbc:h2:file:".length()).trim();
+        int semiIdx = rawSuffix.indexOf(';');
+        String rawPath = (semiIdx >= 0 ? rawSuffix.substring(0, semiIdx) : rawSuffix).trim();
+        if (rawPath.isEmpty()) {
+            return Optional.empty();
+        }
+        Path candidate;
+        if (rawPath.startsWith("~/") || rawPath.startsWith("~\\")) {
+            String home = System.getProperty("user.home", ".");
+            candidate = Path.of(home, rawPath.substring(2)).normalize();
+        } else {
+            Path p = Path.of(rawPath);
+            if (p.isAbsolute()) {
+                candidate = p.normalize();
+            } else if (baseDir != null && !rawPath.startsWith("./") && !rawPath.startsWith(".\\")) {
+                candidate = baseDir.toAbsolutePath().normalize().resolve(p).normalize();
+            } else {
+                candidate = p.toAbsolutePath().normalize();
+            }
+        }
+        String fileName = candidate.getFileName() == null ? "" : candidate.getFileName().toString();
+        if (!fileName.toLowerCase(Locale.ROOT).endsWith(".mv.db")) {
+            candidate = candidate.resolveSibling(fileName + ".mv.db");
+        }
+        return Optional.of(candidate.toAbsolutePath().normalize());
+    }
+
+    private String resolveH2JdbcUrl(String resolvedUrl) {
+        if (!isH2FileUrl(resolvedUrl)) {
+            return resolvedUrl;
+        }
+        String rawSuffix = resolvedUrl.substring("jdbc:h2:file:".length()).trim();
+        int semiIdx = rawSuffix.indexOf(';');
+        String rawPath = (semiIdx >= 0 ? rawSuffix.substring(0, semiIdx) : rawSuffix).trim();
+        String paramsPart = semiIdx >= 0 ? rawSuffix.substring(semiIdx) : "";
+        if (rawPath.isEmpty() || rawPath.startsWith("~")) {
+            return resolvedUrl;
+        }
+        Path candidate = Path.of(rawPath);
+        Path base = this.sqliteBaseDir;
+        if (!candidate.isAbsolute() && !rawPath.startsWith("./") && !rawPath.startsWith(".\\") && base != null) {
+            Path target = base.resolve(candidate).normalize();
+            try {
+                if (target.getParent() != null) {
+                    Files.createDirectories(target.getParent());
+                }
+            } catch (Exception e) {
+                log.warn("Could not create parent directory for H2 database {}: {}", target, e.getMessage());
+            }
+            return "jdbc:h2:file:" + target.toAbsolutePath() + paramsPart;
+        }
+        return resolvedUrl;
+    }
+
+    private String resolveEmbeddedJdbcUrl(String datasourceId, String rawUrl) {
+        String envResolved = EnvPlaceholderResolver.resolveForDatasource(datasourceId, rawUrl);
+        return resolveH2JdbcUrl(resolveSqliteJdbcUrl(envResolved));
+    }
+
     private HikariDataSource createPool(DatasourceConfig config, String poolName, boolean probeOnly) {
         if (config.jdbcUrl() == null || config.jdbcUrl().isBlank()) {
             throw new IllegalArgumentException("Datasource jdbcUrl must not be blank");
         }
-        String resolvedUrl = resolveSqliteJdbcUrl(EnvPlaceholderResolver.resolveForDatasource(config.id(), config.jdbcUrl()));
+        String resolvedUrl = resolveEmbeddedJdbcUrl(config.id(), config.jdbcUrl());
         String resolvedUser = EnvPlaceholderResolver.resolveForDatasource(config.id(), config.username());
         String resolvedPassword = EnvPlaceholderResolver.resolveForDatasource(config.id(), config.password());
 
@@ -427,8 +570,7 @@ public class DatasourceCatalog implements AutoCloseable {
     public Connection openDirectConnection(String datasourceId) throws SQLException {
         Entry entry = requireEntry(datasourceId);
         DatasourceConfig config = entry.config();
-        String resolvedUrl = resolveSqliteJdbcUrl(
-                EnvPlaceholderResolver.resolveForDatasource(config.id(), config.jdbcUrl()));
+        String resolvedUrl = resolveEmbeddedJdbcUrl(config.id(), config.jdbcUrl());
         boolean isSqlite = resolvedUrl.startsWith("jdbc:sqlite:");
         if (isSqlite && isMemorySqliteUrl(resolvedUrl)) {
             return entry.openConnection();

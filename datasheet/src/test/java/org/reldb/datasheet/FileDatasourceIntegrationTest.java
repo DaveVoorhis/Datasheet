@@ -591,7 +591,7 @@ class FileDatasourceIntegrationTest {
             assertTrue(sysDsBody.contains("file:sheet-prices"));
             assertTrue(sysDsBody.contains("\"kind\":\"FILE\""));
             String sysSheetsBody = sendGet(http, baseA + "/datasheets/default/api/v1/system/tables/Datasheets/rows").body();
-            assertTrue(sysSheetsBody.contains("\"fileCount\":2"), sysSheetsBody);
+            assertTrue(sysSheetsBody.contains("\"fileCount\":5"), sysSheetsBody);
 
             // Rename file:sheet-prices -> file:workbook-prices, verify reference updates & 410 Gone
             HttpResponse<String> renRes = sendJson(http, "POST",

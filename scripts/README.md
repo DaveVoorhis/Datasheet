@@ -1,6 +1,10 @@
 # Datasheet Backup, Restore & Migration Scripts
 
-These scripts automate full **Datasheet** backups (including SQLite databases via online `VACUUM INTO`, external JDBC database snapshots, local and external file datasources, Views, Forms, Reports, Applications, and the `code/` Git repository), integrity-checked restores, and Cell-to-Cell copy or migration.
+These scripts automate full **Datasheet** backups (including SQLite databases via online `VACUUM INTO`, managed embedded H2 `.mv.db` snapshots via `BACKUP TO`, external JDBC database snapshots, local and external file datasources, Views, Updates, Forms, Reports, Applications, Lookups, Custom Types, Endpoints, Hooks, Exposed Resources, Peers, migrations, and the `code/` Git repository), integrity-checked restores, and Cell-to-Cell copy or migration.
+
+> **Scope note:** `.dsbackup.zip` archives are **per-datasheet**. Cell-level IAM storage (`iam.db` or your external IAM database) is **not** included — back up and migrate IAM separately using `/api/v1/iam/export`, `/api/v1/iam/import`, or `--migrate-iam-db`.
+
+> **Environment knobs:** Set `DATASHEET_MAX_BACKUP_BYTES` on the server (default `2147483648` / 2 GiB) to adjust upload and uncompressed archive limits. For `--offline` runs from a source checkout or custom install, set `DATASHEET_JAR` to point at `datasheet-<version>-all.jar`.
 
 | Script | Purpose |
 | --- | --- |

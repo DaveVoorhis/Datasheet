@@ -25,7 +25,26 @@ You can work in three seamless ways:
 - **Your Own IDE:** Click **IDE** to open `code/` directly on loopback in IntelliJ IDEA, VS Code, or your file manager (disable on hosted servers with `DATASHEET_DISABLE_IDE_LAUNCH=true`).
 - **Live Hot-Reload & Commit Pinning:** File changes hot-reload automatically during development. When ready to lock a release, commit your changes to Git and pin execution to that exact commit (`code@<commitHash>`).
 
-Use the **Debug** button for the Code Workbench debugging panel and **Runtimes** to inspect workers and loaded artifacts.
+Use the **Debug** button for the live polyglot Code Debugger panel and **Runtimes** to inspect workers and loaded artifacts.
+
+---
+
+## Live Polyglot Code Debugger
+
+Click **Debug** in the sidebar's **Code** section (admin + loopback only unless `DATASHEET_ALLOW_REMOTE_DEBUG=true`; disabled in standalone app and strict container modes) to debug plugins in all three languages directly inside the Code Workbench:
+
+- **Java (`jdk.jdi`):** Launches a dedicated loopback debug JVM worker with `DATASHEET_WORKER_PLATFORM_THREADS=true` and attaches over JDI.
+- **Node.js (`node:inspector`):** Connects over V8 Inspector CDP WebSocket when `worker-js` runs with `DATASHEET_WORKER_DEBUG_ALLOWED=true`.
+- **Python (`sys.settrace`):** Communicates with the `WorkerDebugger` inside `worker-python` via `/_debug/*` when `DATASHEET_WORKER_DEBUG_ALLOWED=true`.
+
+Supported capabilities:
+
+- Line breakpoints, **conditional breakpoints**, **logpoints**, **mute breakpoints**, and **break on uncaught exceptions**
+- **Start / Stop / Restart** session, stepping (`Continue`, `Step Over`, `Step Into`, `Step Out`, `Pause`, and `Run to Cursor`)
+- Live **Call Stack**, expandable **Variables** tree, persisted **Watch** expressions, and interactive **Debug Console** evaluation
+- **In-Workbench Plugin Runner** to invoke any `HOOK`, `ENDPOINT`, `DATASOURCE`, `TYPE`, `FORM`, `REPORT`, or `LOOKUP` plugin (or replay the last live payload)
+
+Try setting breakpoints in `PriceGuardPlugin.java`, `python/hooks/promo_guard.py`, or `js/hooks/sku-badge.js` in the demo workspace to step through real validation and normalization branches.
 
 ![Inline Code Workbench editing PriceGuardPlugin.java](assets/screenshots/code-workbench.png)
 
@@ -155,11 +174,12 @@ Attach hooks from the **Hooks** section (**+ Hook**) or inspect all active hooks
 
 ## Exposing Hosted REST Endpoints (`endpoints.json`)
 
-The `endpoints.json` manifest in `code/` publishes routes under **`/datasheets/:dsId/endpoints/*`** and hot-reloads whenever you save it. Three handler kinds are supported:
+The `endpoints.json` manifest in `code/` publishes routes under **`/datasheets/:dsId/endpoints/*`** and hot-reloads whenever you save it. Four handler kinds are supported:
 
 1. **`PLUGIN`** — routes HTTP requests (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`) to a `RestEndpointPlugin` (Java, Python, or Node.js).
 2. **`SQL`** — runs a parameterized SQL query template directly against a datasource.
 3. **`TABLE_RESOURCE`** — exposes a table as a hook-guarded REST CRUD resource.
+4. **`PROCEDURE`** — invokes a SQL stored procedure or user-defined function (`tableName` identifies the routine), returning `returnValue`, `outParameters`, `resultSets`, `updateCounts`, and `executionTimeMs`.
 
 Here is a compact example based on the seeded demo workspace:
 
@@ -194,6 +214,16 @@ Here is a compact example based on the seeded demo workspace:
       "datasourceId": "inventory",
       "tableName": "Inventory",
       "description": "List Inventory rows as a REST collection"
+    },
+    {
+      "endpointId": "ep-quote-freight",
+      "method": "GET",
+      "pathTemplate": "/fulfillment/freight-quote",
+      "handlerKind": "PROCEDURE",
+      "datasourceId": "fulfillment",
+      "tableName": "CalculateFreightQuote",
+      "defaultParams": { "P1": "EXPRESS", "P2": 12.5, "P3": true },
+      "description": "Calculate a freight quote using the H2 CalculateFreightQuote stored function"
     }
   ]
 }
@@ -202,10 +232,11 @@ Here is a compact example based on the seeded demo workspace:
 ### Calling, Testing and Binary Formats
 
 ```bash
-# Call PLUGIN, SQL, and TABLE_RESOURCE endpoints
+# Call PLUGIN, SQL, TABLE_RESOURCE, and PROCEDURE endpoints
 curl "http://localhost:8080/datasheets/default/endpoints/quotes/SKU-1001?qty=4&discount=0.10"
 curl "http://localhost:8080/datasheets/default/endpoints/inventory/low-stock?threshold=50"
 curl http://localhost:8080/datasheets/default/endpoints/inventory/items
+curl "http://localhost:8080/datasheets/default/endpoints/fulfillment/freight-quote?P1=EXPRESS&P2=12.5&P3=true"
 
 # Fetch live OpenAPI 3.1 specification
 curl http://localhost:8080/datasheets/default/api/v1/endpoints/openapi.json
@@ -232,7 +263,7 @@ All plugin SPIs live in `org.reldb.datasheet.sdk` (with matching dictionary/obje
 | **`CellPlugin`** | Row/column validation hooks and dynamic `CODE` lookups | `handleTrigger`, `provideLookupOptions` |
 | **`RestEndpointPlugin`** | Hosted `/datasheets/:dsId/endpoints/*` `PLUGIN` handlers | `handleRequest` |
 | **`FormCodeBehindPlugin`** | Form lifecycle, field validation, and button actions | `onOpen`, `onCurrent`, `<field>_Change`, `<widget>_Click`, `onBeforeSave` |
-| **`ReportCodeBehindPlugin`** | Report query, row transformation, and post-evaluation hooks | `BEFORE_EXECUTE`, `TRANSFORM_ROWS`, `AFTER_EVALUATE`, `CUSTOM` |
+| **`ReportCodeBehindPlugin`** | Report query, row transformation, and post-evaluation hooks (e.g., demo `FulfillmentReportCodeBehindPlugin`) | `BEFORE_EXECUTE`, `TRANSFORM_ROWS`, `AFTER_EVALUATE`, `CUSTOM` |
 | **`DatasourcePlugin`** | Programmatic virtual datasources (`prog:<id>`, RO or RW, optional `QUERY`) | `LIST_TABLES`, `INSPECT_TABLE`, `LIST_ROWS`, `GET_ROW`, CRUD |
 | **`DatasheetTypePlugin`** | Custom validated/formatted column types (shareable via `ds://<cell-id>/datasheets/<dsId>/types/<name>`) | `DESCRIBE`, `VALIDATE`, `PARSE`, `FORMAT` |
 

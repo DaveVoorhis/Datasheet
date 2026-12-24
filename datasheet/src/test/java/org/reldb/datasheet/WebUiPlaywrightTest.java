@@ -397,9 +397,9 @@ class WebUiPlaywrightTest {
         // 1. Open Hosted Endpoints and invoke GET /quotes/:sku via Try Endpoint
         page.locator("#endpoints-nav .nav-item").click();
         assertThat(page.locator("#grid-title")).hasText("cell:system / Endpoints");
-        assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(8);
+        assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(9);
 
-        page.locator("#grid-body tr").nth(0).locator("button", new Locator.LocatorOptions().setHasText("Try")).click();
+        page.locator("#grid-body tr[data-pk-key=\"ep-get-quote\"]").locator("button", new Locator.LocatorOptions().setHasText("Try")).click();
         assertThat(page.locator("#try-endpoint")).isVisible();
         assertInlineWorkspacePanel("#try-endpoint");
         page.locator("#try-send-btn").click();

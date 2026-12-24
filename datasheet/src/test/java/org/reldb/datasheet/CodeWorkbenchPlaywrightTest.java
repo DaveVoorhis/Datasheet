@@ -113,6 +113,7 @@ class CodeWorkbenchPlaywrightTest {
 
         assertThat(page.locator("#code-nav")).containsText("CurrencyTypePlugin");
         assertThat(page.locator("#code-nav")).containsText("EmailTypePlugin");
+        assertThat(page.locator("#code-nav")).containsText("FulfillmentReportCodeBehindPlugin");
         assertThat(page.locator("#code-nav")).containsText("FxRatesDatasourcePlugin");
         assertThat(page.locator("#code-nav")).containsText("InventoryFormCodeBehindPlugin");
         assertThat(page.locator("#code-nav")).containsText("InventoryQuotePlugin");
@@ -122,7 +123,7 @@ class CodeWorkbenchPlaywrightTest {
         assertThat(page.locator("#code-nav")).containsText("WorkNotesDatasourcePlugin");
         Locator sidebarCodeBtns = page.locator("#code-nav .nav-item");
         int sidebarCount = sidebarCodeBtns.count();
-        assertEquals(9, sidebarCount, "Expected all 9 demo code/ components in Sidebar -> Code -> Components");
+        assertEquals(10, sidebarCount, "Expected all 10 demo code/ components in Sidebar -> Code -> Components");
         for (int i = 0; i < sidebarCount; i++) {
             Locator btn = sidebarCodeBtns.nth(i);
             assertTrue(btn.isEnabled(), "Sidebar code item should be enabled: " + btn.innerText());
@@ -147,7 +148,7 @@ class CodeWorkbenchPlaywrightTest {
         assertThat(page.locator("#code-wb-list")).containsText("Hook Plugins");
         Locator wbCompBtns = page.locator("#code-wb-list .code-wb-item");
         int wbCompCount = wbCompBtns.count();
-        assertEquals(9, wbCompCount, "Expected all 9 demo code/ components in Code Workbench -> Components");
+        assertEquals(10, wbCompCount, "Expected all 10 demo code/ components in Code Workbench -> Components");
         for (int i = 0; i < wbCompCount; i++) {
             Locator btn = wbCompBtns.nth(i);
             assertTrue(btn.isEnabled(), "Workbench component item should be enabled: " + btn.innerText());
@@ -191,7 +192,7 @@ class CodeWorkbenchPlaywrightTest {
         Locator cmContent = page.locator("#code-wb-editor-host .cm-content");
         cmContent.click();
         page.keyboard().press("ControlOrMeta+a");
-        page.keyboard().insertText("package org.reldb.datasheet.workspace.forms;\npublic class InventoryFormCodeBehindPlugin { BROKEN SYNTAX\n");
+        page.keyboard().insertText("package org.reldb.datasheet.workspace.forms.inventory.catalog;\npublic class InventoryFormCodeBehindPlugin { BROKEN SYNTAX\n");
         page.locator("#code-wb-save-btn").click();
 
         assertThat(page.locator("#code-status-pill")).containsText("error");
@@ -200,7 +201,7 @@ class CodeWorkbenchPlaywrightTest {
 
         // Restore valid code via API snapshot text read from original? Just use Undo (ControlOrMeta+z) or write valid Java class
         String validRestore = """
-                package org.reldb.datasheet.workspace.forms;
+                package org.reldb.datasheet.workspace.forms.inventory.catalog;
 
                 import org.reldb.datasheet.sdk.CellContext;
                 import org.reldb.datasheet.sdk.FormCodeBehindPlugin;

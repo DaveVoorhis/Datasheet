@@ -17,8 +17,8 @@ See the [root README](../README.md) and [Module Boundaries & Polyglot Runtime Ar
 
 ## Core Membrane, Models & Versioning
 
-- **Cell Context Membrane:** `CellContext` provides location-transparent query, schema, guarded CRUD, remote Cell, endpoint, and transaction calls. `org.reldb.datasheet.sdk.http.RestCellContext` implements `CellContext` over HTTP for containerized/remote workers.
-- **Addressing & Schema Models:** `CellUri`, `DatasheetType`, `CellValue`, `QueryResult`, `TableMetadata`, `ColumnMetadata`, `ForeignKeyMetadata`, `ColumnLookupMetadata`, `LookupOption`, and `PluginMetadata`.
+- **Cell Context Membrane:** `CellContext` provides location-transparent query, schema, guarded CRUD, remote Cell, endpoint, and transaction calls. `org.reldb.datasheet.sdk.http.RestCellContext` implements `CellContext` over HTTP for containerized/remote workers (note: pass `<baseUrl>/datasheets/<dsId>` as `cellApiBaseUrl` when targeting a datasheet-scoped API directly; the host engine supplies this automatically via `X-Cell-Api-Url`).
+- **Addressing & Schema Models:** `CellUri` (enforcing canonical datasheet-scoped URIs of the form `ds://<cellId>/datasheets/<dsId>/...` for datasheet resources, including `views`, `updates`, `forms`, `applications`, `reports`, `resources`, `endpoints`, and `types`), `DatasheetType`, `CellValue`, `QueryResult`, `TableMetadata`, `ColumnMetadata`, `ForeignKeyMetadata`, `ColumnLookupMetadata`, `LookupOption`, and `PluginMetadata`.
 - **Request/Response DTOs:** `TriggerEvent`, `ActionResponse`, `CellResponse`, `EndpointRequest`/`EndpointResponse`, `DatasourceRequest`/`DatasourceResponse`, `DatasheetTypeDefinition`/`Request`/`Response`, `FormEventRequest`/`FormEventResponse`, and `ReportEventRequest`/`ReportEventResponse`.
 - **Semantic Versioning:** `SemanticVersion`, `VersionInfo`, and `SdkVersion` (backed by filtered `META-INF/datasheet-sdk-version.properties`).
 

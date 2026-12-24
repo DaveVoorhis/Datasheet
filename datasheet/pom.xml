@@ -41,7 +41,7 @@
             <artifactId>jackson-dataformat-cbor</artifactId>
         </dependency>
 
-        <!-- JDBC / Connection Pooling / Migrations / Default local SQLite driver -->
+        <!-- JDBC / Connection Pooling / Migrations / Default local SQLite & H2 drivers -->
         <dependency>
             <groupId>com.zaxxer</groupId>
             <artifactId>HikariCP</artifactId>
@@ -53,6 +53,10 @@
         <dependency>
             <groupId>org.xerial</groupId>
             <artifactId>sqlite-jdbc</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
         </dependency>
 
         <!-- Git-as-a-Database -->
@@ -133,11 +137,6 @@
         <dependency>
             <groupId>com.microsoft.playwright</groupId>
             <artifactId>playwright</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>com.h2database</groupId>
-            <artifactId>h2</artifactId>
             <scope>test</scope>
         </dependency>
     </dependencies>

@@ -87,7 +87,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
 
             // 1. Seeded demo apps exist + info & cell:system/Datasources list them
             JsonNode info = getJson(http, baseUrl + "/datasheets/default/api/v1/info");
-            assertTrue(info.path("applications").size() >= 5);
+            assertTrue(info.path("applications").size() >= 6);
             Map<String, JsonNode> seededById = new java.util.HashMap<>();
             info.path("applications").forEach(a -> seededById.put(a.path("id").asText(), a));
             assertTrue(seededById.containsKey("operations-portal"));
@@ -95,6 +95,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
             assertTrue(seededById.containsKey("warehouse-kiosk"));
             assertTrue(seededById.containsKey("quote-calculator"));
             assertTrue(seededById.containsKey("work-notes-desk"));
+            assertTrue(seededById.containsKey("fulfillment-hub"));
             assertTrue(seededById.get("warehouse-kiosk").path("readOnly").asBoolean());
             assertFalse(seededById.get("quote-calculator").path("showNavigation").asBoolean());
             assertEquals("minor", seededById.get("work-notes-desk").path("versionBumpMode").asText());
@@ -738,7 +739,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
             upgraded.start();
             String baseUrl = "http://127.0.0.1:" + upgraded.getActualPort();
             JsonNode appsJson = getJson(http, baseUrl + "/datasheets/default/api/v1/applications");
-            assertEquals(5, appsJson.path("applications").size(), appsJson.toString());
+            assertEquals(6, appsJson.path("applications").size(), appsJson.toString());
         }
     }
 
@@ -852,7 +853,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
             page.locator("#ds-location-go-btn").click();
             assertThat(page.locator("#grid-title")).hasText("applications / Applications");
             assertThat(page.locator("#data-grid")).isVisible();
-            assertThat(page.locator("#grid-body tr:not(.new-row):not(.grid-empty-row) [data-col-name=\"id\"]")).hasCount(6);
+            assertThat(page.locator("#grid-body tr:not(.new-row):not(.grid-empty-row) [data-col-name=\"id\"]")).hasCount(7);
             List<String> appIdsInGrid = page.locator("#grid-body tr:not(.new-row):not(.grid-empty-row) [data-col-name=\"id\"]")
                     .all().stream().map(Locator::inputValue).toList();
             assertTrue(appIdsInGrid.contains("qa-portal"), "Expected qa-portal in " + appIdsInGrid);

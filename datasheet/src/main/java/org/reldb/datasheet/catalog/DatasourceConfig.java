@@ -92,6 +92,25 @@ public record DatasourceConfig(
         return new DatasourceConfig(id, "jdbc:sqlite:" + filePath, null, null, "org.sqlite.JDBC", false, 5, null, null, Boolean.TRUE, List.of());
     }
 
+    public static DatasourceConfig h2File(String id, String relativePath) {
+        String clean = relativePath == null ? "" : relativePath.trim();
+        if (clean.endsWith(".mv.db")) {
+            clean = clean.substring(0, clean.length() - ".mv.db".length());
+        }
+        return new DatasourceConfig(
+                id,
+                "jdbc:h2:file:" + clean + ";AUTO_SERVER=FALSE",
+                "sa",
+                "",
+                "org.h2.Driver",
+                false,
+                5,
+                null,
+                null,
+                Boolean.TRUE,
+                List.of());
+    }
+
     /**
      * Public summary omitting sensitive credentials and raw connection strings.
      */

@@ -6,7 +6,7 @@ See the [root README](../README.md) and [Module Boundaries & Polyglot Runtime Ar
 
 ## Key Files
 
-- `worker.py` — `ThreadingHTTPServer` exposing `GET /health`, `POST /artifacts/load`, `/invoke/{plugin}`, `/endpoint/{plugin}`, `/datasource/{plugin}`, `/type/{plugin}`, and `/form/{plugin}`. Uses `importlib` namespace isolation for commit-pinned artifacts and `contextvars` for request-scoped `RestCellContext` proxies.
+- `worker.py` — `ThreadingHTTPServer` exposing `GET /health` (including `reportPlugins`), `POST /artifacts/load`, `/invoke/{plugin}`, `/endpoint/{plugin}`, `/datasource/{plugin}`, `/type/{plugin}`, `/form/{plugin}`, and `/report/{plugin}`. Uses `importlib` namespace isolation for commit-pinned artifacts, prunes superseded `workspace:<dsId>:python:r*` revisions on load, and uses `contextvars` for request-scoped `RestCellContext` proxies (honoring datasheet-scoped `X-Cell-Api-Url`). When `DATASHEET_WORKER_DEBUG_ALLOWED=true`, also exposes the `sys.settrace` debugger endpoints `GET /_debug/events` and `POST /_debug/{enable,disable,breakpoints,options,command,variables,evaluate}`.
 - `cell_context.py` — HTTP-backed `RestCellContext` client for querying datasources, reading schemas, running guarded CRUD, calling peer Cells/endpoints, and propagating transaction IDs and Bearer JWTs.
 - `plugins/sample_python_plugins.py` — Built-in sample plugins covering every SPI:
   - `PythonStockGuardPlugin` (hook)
@@ -27,9 +27,10 @@ See the [root README](../README.md) and [Module Boundaries & Polyglot Runtime Ar
 | `DATASHEET_BUILTIN_PLUGIN_DIR` | `./plugins` (`/app/builtin-plugins` in Docker) | Directory scanned for built-in plugins on startup. |
 | `DATASHEET_SDK_PYTHON_DIR` | *(empty)* | Optional path providing Python SDK modules for workspace plugins. |
 | `DATASHEET_CELL_ID` | `local-cell` | Cell identifier passed to `RestCellContext`. |
-| `DATASHEET_CELL_API_URL` | `http://host.docker.internal:8080` | Fallback Cell API URL when `X-Cell-Api-Url` is omitted. |
+| `DATASHEET_CELL_API_URL` | `http://host.docker.internal:8080` | Fallback Cell API URL when `X-Cell-Api-Url` is omitted (include `/datasheets/<dsId>` when calling datasheet-scoped routes directly). |
 | `DATASHEET_WORKER_SECRET` | *(empty)* | Optional shared secret required in `X-Worker-Secret`. |
 | `DATASHEET_AUTH_TOKEN` | *(empty)* | Optional fallback Bearer token for callbacks to the configured Cell API origin. |
+| `DATASHEET_WORKER_DEBUG_ALLOWED` | *(empty / `false`)* | Set to `true` to enable `/_debug/*` `sys.settrace` debugger control endpoints (set automatically by `LocalWorkerManager`). |
 
 ## Run
 

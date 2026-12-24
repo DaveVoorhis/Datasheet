@@ -206,7 +206,7 @@ curl -X POST "https://datasheet.example.com/datasheets/default/api/v1/iam/roles/
 
 By default, IAM users, roles, providers, permissions, sessions, API tokens, and audit events live in an embedded SQLite database at `<dataDir>/iam.db`.
 
-For multi-node or enterprise deployments, point IAM at PostgreSQL, MySQL/MariaDB, SQL Server, or Oracle using `--iam-db-url`, `--iam-db-user`, `--iam-db-password`, and optionally `--iam-db-driver` (or the `DATASHEET_IAM_DB_*` environment variables).
+For multi-node or enterprise deployments, point IAM at H2, PostgreSQL, MySQL/MariaDB, SQL Server, or Oracle using `--iam-db-url`, `--iam-db-user`, `--iam-db-password`, and optionally `--iam-db-driver` (or the `DATASHEET_IAM_DB_*` environment variables).
 
 You can migrate an existing SQLite IAM database directly into the target DBMS before switching over:
 
@@ -274,7 +274,7 @@ Every call between the engine and worker verifies `X-Worker-Secret`, and worker 
 
 ### Standalone Form-Only Application Mode
 
-To dedicate a hosted Cell to a single end-user application (blocking workbench, design, and MCP endpoints with HTTP **`403 STANDALONE_APP_MODE`**), pass `--app <appId>` and optionally `--deploy-app <bundle.dsapp.zip>`:
+To dedicate a hosted Cell to a single end-user application (blocking workbench, design, and MCP endpoints with HTTP **`403 STANDALONE_APP_MODE`**), pass `--app <appId>` (and optionally `--datasheet <dsId>` / `DATASHEET_STANDALONE_DATASHEET` to target a non-default datasheet) plus `--deploy-app <bundle.dsapp.zip>`:
 
 ```bash
 java -cp "/opt/datasheet/datasheet-<version>-all.jar:/opt/datasheet/lib/*" \
@@ -307,7 +307,7 @@ For coordinated multi-branch writes across local XA/JDBC databases and remote pe
 
 ## Step 8 - Backups, Restore, and Cell-to-Cell Migration
 
-Every Datasheet can be exported as a single checksum-verified **`.dsbackup.zip`** archive containing its manifest, live SQLite snapshots, portable snapshots of external SQL databases, local and external files, materialized Views, Liquibase migrations, and the `code/` Git repository (with per-entry SHA-256 verification in `backup.json`).
+Every Datasheet can be exported as a single checksum-verified **`.dsbackup.zip`** archive containing its manifest, live SQLite (`VACUUM INTO`) and managed H2 (`BACKUP TO`) snapshots, portable snapshots of external SQL databases, local and external files, materialized Views, Updates, Liquibase migrations, and the `code/` Git repository (with per-entry SHA-256 verification in `backup.json`). Cell-level IAM storage (`iam.db` or your external IAM database) is **not** inside `.dsbackup.zip` — back up and migrate IAM separately via `/api/v1/iam/export`, `/api/v1/iam/import`, or `--migrate-iam-db`.
 
 - **From the UI:** Open **Manage** in the sidebar's **Datasheet** section and use the **Backup & Restore** or **Cell Migration / Copy** tabs.
 - **Automated / Scheduled Backups:** Use `scripts/datasheet-backup.sh` (Linux/macOS) or `scripts/datasheet-backup.ps1` (Windows) — included in `StandAloneServer` archives under `scripts/` — with `--all`, `--verify`, and `--retain <N>`. See `scripts/README.md` for `cron`, `systemd timer`, `launchd`, and Task Scheduler templates.
@@ -323,9 +323,10 @@ Every Datasheet can be exported as a single checksum-verified **`.dsbackup.zip`*
 3. **`DATASHEET_PUBLIC_BASE_URL`** set to the exact external HTTPS URL for OAuth/OIDC callbacks.
 4. **`DATASHEET_IAM_SESSION_SECRET`** set to a strong, stable random value across restarts.
 5. **`DATASHEET_WORKER_SECRET`** set whenever connecting external or Dockerized workers.
-6. **`DATASHEET_DISABLE_IDE_LAUNCH=true`** set on hosted servers so **Open in IDE** is disabled.
-7. **`${ENV_VAR}` placeholders** used for all JDBC passwords and external REST tokens instead of plaintext values.
-8. **Backups** scheduled for `<dataDir>` (including `datasheets/`, `tx-wal/`, and `iam.db` or your external IAM database).
+6. **`DATASHEET_DISABLE_IDE_LAUNCH=true`** set on hosted servers so **Open in IDE** is disabled (and keep **`DATASHEET_ALLOW_REMOTE_DEBUG=false`** so live debugging remains restricted to loopback/disabled).
+7. **`DATASHEET_BLOCK_PRIVATE_NETWORKS=true`** when external REST/peer integrations should not reach private or loopback network targets.
+8. **`${ENV_VAR}` placeholders** used for all JDBC passwords and external REST tokens instead of plaintext values.
+9. **Backups** scheduled for `<dataDir>` (including `datasheets/`, `tx-wal/`, and `iam.db` or your external IAM database).
 
 ---
 

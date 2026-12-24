@@ -25,15 +25,58 @@ The Datasheet -- Distributed, database-agnostic, editable grid and polyglot logi
 
 3. Command-line flags supported by the launcher and server scripts:
 
-   --data-dir <path>    Use a specific workspace data directory
-   --seed-dir <path>    Seed initial datasheet data on first launch
-   --host <addr>        HTTP bind address (default: 127.0.0.1; use 0.0.0.0 for remote access)
-   --port <port>        HTTP listen port (default: 8080)
-   --cell-id <id>       Cell identifier (default: local-cell)
-   --noopen             Start headless without opening a browser
-   --daemon             Keep the backend running after the frontend closes
-   --mcp-stdio          Run as a local MCP JSON-RPC 2.0 server over stdio
-   --help               Display CLI options
+   Core & Standalone:
+   --data-dir <path>                 Use a specific workspace data directory
+   --seed-dir <path>                 Seed initial datasheet/app data on first launch
+   --app, --standalone-app <id>      Run in form-only standalone app mode at /
+   --datasheet, --standalone-datasheet <id>
+                                     Target datasheet for standalone app or --deploy-app
+   --deploy-app <path>               Deploy a .dsapp.zip bundle on startup
+   --host <addr>                     HTTP bind address (default: 127.0.0.1; use 0.0.0.0 for remote access)
+   --port <port>                     HTTP listen port (default: 8080)
+   --cell-id <id>                    Cell identifier (default: local-cell)
+   --cors-origins <list>             Comma-separated allowed CORS and MCP HTTP origins
+   --bootstrap / --no-bootstrap      Enable or disable seeding the demo workspace when empty
+   --noopen / --open                 Disable or force opening the default web browser
+   --no-splash                       Disable native splash screen and early startup page
+   --daemon / --no-daemon            Keep backend running after frontend closes
+   --mcp-stdio                       Run as a local MCP JSON-RPC 2.0 server over stdio
+   --version, -V                     Print Engine and SDK versions and exit
+   --help, -h                        Display full CLI options
+
+   IAM Storage & Migration:
+   --iam-db-url <jdbcUrl>            External IAM database JDBC URL (default: <dataDir>/iam.db)
+   --iam-db-user <user>              IAM database username
+   --iam-db-password <pass>          IAM database password
+   --iam-db-driver <class>           IAM database JDBC driver class
+   --bootstrap-admin <id>            Bootstrap cell-admin email or provider:sub
+   --public-base-url <url>           External base URL for OAuth/OIDC callbacks
+   --migrate-iam-db                  Migrate current IAM DB into --iam-target-url and exit
+   --iam-target-url <url>            Target JDBC URL for --migrate-iam-db
+   --iam-target-user <user>          Target JDBC username for --migrate-iam-db
+   --iam-target-password <pass>      Target JDBC password for --migrate-iam-db
+   --iam-target-driver <class>       Target JDBC driver class for --migrate-iam-db
+   --iam-include-sessions            Copy active iam_sessions rows during --migrate-iam-db
+   --iam-replace                     Overwrite a non-empty target IAM DB during --migrate-iam-db
+
+   Offline Backup, Inspect & Restore:
+   --backup-datasheet <id>           Create a .dsbackup.zip for <id> (or 'active') and exit
+   --backup-all-datasheets           Back up all datasheets into --backup-output dir
+   --backup-output <path>            Output file or directory for offline backups
+   --backup-include-secrets          Include unredacted credentials in backup
+   --backup-no-databases             Exclude SQL databases from backup
+   --backup-no-external-dbs          Exclude external non-SQLite/managed-H2 JDBC snapshots
+   --backup-no-external-files        Exclude external file datasources from backup
+   --backup-include-ui-state         Include per-user ui-state.json in backup
+   --backup-no-timestamp             Omit UTC timestamp from generated backup filename(s)
+   --inspect-backup <zip>            Inspect and verify SHA-256 checksums of a .dsbackup.zip
+   --restore-datasheet <zip>         Restore a .dsbackup.zip offline into --data-dir
+   --target-datasheet-id <id>        Override destination datasheet ID on restore
+   --external-db-strategy <s>        CONVERT_TO_SQLITE (default), RESTORE_TO_TARGET, or SKIP_DATA
+   --restore-overwrite               Overwrite existing datasheet ID on restore
+   --restore-activate                Mark restored datasheet as default in default.txt
+   --restore-no-databases            Skip database restoration on restore
+   --restore-no-verify               Skip SHA-256 checks on inspect/restore
 
 *** USING THE STAND-ALONE DATASHEET SERVER ***
 
@@ -43,6 +86,9 @@ the StandAloneServer archive:
    Datasheet.sh / Datasheet.cmd             Launch engine + open browser
    DatasheetServer.sh / DatasheetServer.cmd Headless daemon server (--noopen --daemon)
    DatasheetMcp.sh / DatasheetMcp.cmd       MCP stdio server (--mcp-stdio)
+   scripts/datasheet-backup.{sh,ps1}        Online/offline backup & retention scripts
+   scripts/datasheet-restore.{sh,ps1}       Checksum inspection & restore scripts
+   scripts/datasheet-migrate.{sh,ps1}       Cell-to-Cell copy & migration scripts
 
 Drop additional JDBC driver JARs into the lib/ directory to make them
 available on the Cell Engine classpath automatically.

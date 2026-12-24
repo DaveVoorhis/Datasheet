@@ -1,4 +1,4 @@
-package org.reldb.datasheet.workspace.forms;
+package org.reldb.datasheet.workspace.forms.inventory.catalog;
 
 import org.reldb.datasheet.sdk.ActionResponse;
 import org.reldb.datasheet.sdk.CellContext;

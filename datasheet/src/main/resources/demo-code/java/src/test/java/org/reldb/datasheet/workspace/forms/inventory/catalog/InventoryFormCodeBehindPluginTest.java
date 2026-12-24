@@ -1,4 +1,4 @@
-package org.reldb.datasheet.workspace.forms;
+package org.reldb.datasheet.workspace.forms.inventory.catalog;
 
 import org.junit.jupiter.api.Test;
 import org.reldb.datasheet.sdk.FormEventRequest;

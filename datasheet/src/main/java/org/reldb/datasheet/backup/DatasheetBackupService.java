@@ -890,6 +890,40 @@ public class DatasheetBackupService {
             return;
         }
 
+        // Managed embedded H2 database inside dsDir (preserve .mv.db directly including views, aliases, and Liquibase history)
+        if (DatasourceCatalog.isH2FileUrl(resolvedUrl)) {
+            Optional<Path> h2FileOpt = DatasourceCatalog.resolveH2FilePath(resolvedUrl, dsDir);
+            Path normDsDir = dsDir.toAbsolutePath().normalize();
+            if (h2FileOpt.isPresent()) {
+                Path srcH2 = h2FileOpt.get().toAbsolutePath().normalize();
+                if (srcH2.startsWith(normDsDir)) {
+                    if (!Files.isRegularFile(srcH2)) {
+                        String msg = "H2 file for '" + dsId + "' not found: " + srcH2;
+                        if (options.failOnDatabaseError()) {
+                            throw new IllegalStateException(msg);
+                        }
+                        warnings.add(msg);
+                        dbEntries.add(new BackupManifest.DatabaseEntry(dsId, "MANAGED_H2", "H2", null, 0, 0L, "SKIPPED", msg));
+                        return;
+                    }
+                    alreadySnapshottedFiles.add(srcH2);
+                    String archivePath = "datasheet/" + normDsDir.relativize(srcH2).toString().replace('\\', '/');
+                    Path snap = tempSnapDir.resolve("h2-" + ExternalDatabaseSnapshot.sanitizeSlug(dsId) + "-" + UUID.randomUUID() + ".mv.db");
+                    boolean isOpen = activeCatalog != null && activeCatalog.exists(dsId);
+                    if (isOpen) {
+                        activeCatalog.backupH2IfOpen(dsId, snap);
+                    } else {
+                        Files.copy(srcH2, snap, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    }
+                    zw.writeFile(archivePath, snap);
+                    long[] stats = countH2TablesAndRows(sql, dsId, srcH2, activeCatalog);
+                    dbEntries.add(new BackupManifest.DatabaseEntry(
+                            dsId, "MANAGED_H2", "H2", archivePath, (int) stats[0], stats[1], "CAPTURED", null));
+                    return;
+                }
+            }
+        }
+
         // External non-SQLite JDBC database
         if (!options.includeExternalDatabases()) {
             dbEntries.add(new BackupManifest.DatabaseEntry(
@@ -1855,6 +1889,51 @@ public class DatasheetBackupService {
         return false;
     }
 
+    private static long[] countH2TablesAndRows(
+            DatasourceConfig sql,
+            String dsId,
+            Path h2MvDbFile,
+            DatasourceCatalog activeCatalog) {
+        long tables = 0L;
+        long rows = 0L;
+        boolean useOpen = activeCatalog != null && activeCatalog.exists(dsId);
+        try (Connection conn = useOpen ? activeCatalog.getConnection(dsId) : openH2ReadOnly(sql, h2MvDbFile);
+             Statement st = conn.createStatement()) {
+            List<String> names = new ArrayList<>();
+            try (ResultSet rs = st.executeQuery(
+                    "SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES "
+                            + "WHERE TABLE_SCHEMA = CURRENT_SCHEMA() AND TABLE_TYPE = 'BASE TABLE'")) {
+                while (rs.next()) {
+                    String n = rs.getString(1);
+                    if (DatasourceCatalog.isUserTable(n)) {
+                        names.add(n);
+                    }
+                }
+            }
+            tables = names.size();
+            for (String tbl : names) {
+                String quoted = "\"" + tbl.replace("\"", "\"\"") + "\"";
+                try (ResultSet crs = st.executeQuery("SELECT COUNT(*) FROM " + quoted)) {
+                    if (crs.next()) {
+                        rows += crs.getLong(1);
+                    }
+                }
+            }
+        } catch (SQLException ignored) {
+        }
+        return new long[]{tables, rows};
+    }
+
+    private static Connection openH2ReadOnly(DatasourceConfig sql, Path h2MvDbFile) throws SQLException {
+        String p = h2MvDbFile.toAbsolutePath().normalize().toString();
+        if (p.endsWith(".mv.db")) {
+            p = p.substring(0, p.length() - ".mv.db".length());
+        }
+        String user = sql.username() == null || sql.username().isBlank() ? "sa" : sql.username();
+        String pw = sql.password() == null ? "" : sql.password();
+        return DriverManager.getConnection("jdbc:h2:file:" + p + ";ACCESS_MODE_DATA=r;AUTO_SERVER=FALSE", user, pw);
+    }
+
     private static boolean shouldSkipVolatileFile(String fileName) {
         if (fileName == null) {
             return false;
@@ -1863,6 +1942,7 @@ public class DatasheetBackupService {
         return ".ds_store".equals(lower)
                 || lower.endsWith(".lock")
                 || lower.endsWith(".lck")
+                || lower.endsWith(".trace.db")
                 || lower.endsWith("-wal")
                 || lower.endsWith("-shm")
                 || lower.endsWith("-journal");
@@ -1873,6 +1953,9 @@ public class DatasheetBackupService {
             return false;
         }
         String lower = fileName.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".mv.db") || lower.endsWith(".trace.db")) {
+            return false;
+        }
         return lower.endsWith(".db") || lower.endsWith(".sqlite") || lower.endsWith(".sqlite3");
     }
 

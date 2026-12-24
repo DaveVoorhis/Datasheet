@@ -11,10 +11,10 @@ standalone applications built as datasheets.
   via `MakeJRE` (`jlink`), compiles/bundles native launchers, and packages per-target
   `<os>-<arch>` distributions:
   - Launchable desktop applications:
-    - macOS: `<AppName>-<version>-macos-{aarch64,x64}.dmg` (or `.tar.gz` with `--no-dmg`)
+    - macOS: `<AppName>-<version>-macos-{aarch64,x64}.dmg` (built via `diskutil image` with automatic `hdiutil` fallback; or `.tar.gz` with `--no-dmg`)
     - Linux: `<AppName>-<version>-linux-{x64,aarch64}.tar.gz` (and optional `linux-musl-{x64,aarch64}`)
     - Windows: `<AppName>-<version>-windows-{x64,aarch64}.zip`
-  - Standalone server/CLI/MCP archives in `product/StandAloneServer/`:
+  - Standalone server/CLI/MCP archives in `product/StandAloneServer/` (includes `scripts/datasheet-{backup,restore,migrate}.{sh,ps1}` and `scripts/README.md`):
     - Unix: `<AppName>-<version>-<target>-server.tar.gz`
     - Windows: `<AppName>-<version>-<target>-server.zip`
 - `clearProduct.sh`: Deletes previously generated packages in `product/`.
@@ -85,7 +85,9 @@ On first launch, the packaged application copies the bundled `lib/seed-data` int
 writable user workspace (`~/.datasheet-apps/<AppName>` unless `--data-dir` or
 `DATASHEET_DATA_DIR` is specified), disables demo bootstrapping, and opens the Web UI
 in the user's default web browser (or opens directly at `/` into the form-only player
-when `--app-id` / `--app-bundle` is configured).
+when `--app-id` / `--app-bundle` is configured; pass `--datasheet <id>` or
+`DATASHEET_STANDALONE_DATASHEET=<id>` when targeting a non-default datasheet inside a
+multi-datasheet seed directory).
 
 ## Publishing a Release to GitHub
 
@@ -93,7 +95,7 @@ Prerequisite: install the [GitHub CLI](https://cli.github.com/) (`gh`) and sign 
 
 ```bash
 cd deploy
-./updateVersion.sh 0.1.0        # bump pom.xml version across all modules (avoid -SNAPSHOT)
+./updateVersion.sh 0.4.0        # bump pom.xml version across all modules (avoid -SNAPSHOT)
 ./buildProduct.sh               # build desktop + StandAloneServer archives into deploy/product/
 ./uploadRelease.sh --dry-run    # generate SHA256SUMS.txt and preview notes + gh commands
 ./uploadRelease.sh --draft      # upload all matching archives + SHA256SUMS.txt as a draft release

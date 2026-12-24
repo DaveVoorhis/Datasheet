@@ -145,6 +145,7 @@ class CodeWorkspaceIntegrationTest {
         Set<String> expectedDemoComponents = Set.of(
                 "CurrencyTypePlugin",
                 "EmailTypePlugin",
+                "FulfillmentReportCodeBehindPlugin",
                 "FxRatesDatasourcePlugin",
                 "InventoryFormCodeBehindPlugin",
                 "InventoryQuotePlugin",

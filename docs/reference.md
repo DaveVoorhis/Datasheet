@@ -15,6 +15,7 @@ All options accepted by `Datasheet` (and the `StandAloneServer` launcher scripts
 | `--data-dir <path>` | Root Datasheet data directory (`DATASHEET_DATA_DIR`). |
 | `--seed-dir <path>` | Seed datasheet/app directory or `.dsapp.zip` copied when `--data-dir` is empty (`DATASHEET_SEED_DIR`). |
 | `--app, --standalone-app <id>` | Lock the server into form-only standalone application mode at `/` (`DATASHEET_STANDALONE_APP`). |
+| `--datasheet, --standalone-datasheet <id>` | Target datasheet for standalone app mode or `--deploy-app` (`DATASHEET_STANDALONE_DATASHEET`). |
 | `--deploy-app <path>` | Deploy a `.dsapp.zip` bundle on startup (`DATASHEET_DEPLOY_APP`). |
 | `--host <addr>` | HTTP bind address (default: `127.0.0.1`; `DATASHEET_HOST`). |
 | `--port <port>` | HTTP listen port (default: `8080`; `DATASHEET_PORT`). |
@@ -53,7 +54,7 @@ All options accepted by `Datasheet` (and the `StandAloneServer` launcher scripts
 | `--target-datasheet-id <id>` | Override destination datasheet ID on offline restore. |
 | `--external-db-strategy <s>` | `CONVERT_TO_SQLITE` (default), `RESTORE_TO_TARGET`, or `SKIP_DATA`. |
 | `--restore-overwrite` | Overwrite an existing datasheet ID during offline restore. |
-| `--restore-activate` | Mark the restored datasheet active in `active.txt`. |
+| `--restore-activate` | Mark the restored datasheet as default in `default.txt`. |
 | `--restore-no-databases` | Skip database restoration during offline restore. |
 | `--restore-no-verify` | Skip SHA-256 checksum checks during inspect/restore. |
 | `--version, -V` | Print Engine and SDK semantic versions and exit. |
@@ -74,6 +75,7 @@ All options accepted by `Datasheet` (and the `StandAloneServer` launcher scripts
 | `DATASHEET_BOOTSTRAP_DEMO` | `true` | Seed the demo workspace when empty. |
 | `DATASHEET_SEED_DIR` | *(empty)* | Seed directory or `.dsapp.zip` copied when `--data-dir` is empty. |
 | `DATASHEET_STANDALONE_APP` | *(empty)* | Form-only standalone application ID served at `/`. |
+| `DATASHEET_STANDALONE_DATASHEET` | *(empty)* | Target datasheet for standalone app mode or `--deploy-app`. |
 | `DATASHEET_DEPLOY_APP` | *(empty)* | `.dsapp.zip` bundle or directory deployed on startup. |
 | `DATASHEET_SPLASH` | `true` | Enable native splash screen and early startup progress page. |
 | `DATASHEET_OPEN_BROWSER` | `true` | Open the UI URL in the default browser on startup. |
@@ -81,6 +83,8 @@ All options accepted by `Datasheet` (and the `StandAloneServer` launcher scripts
 | `DATASHEET_MCP_STDIO` | `false` | Run MCP JSON-RPC 2.0 over `stdin`/`stdout`. |
 | `DATASHEET_CORS_ORIGINS` | *(empty — same-origin)* | Comma-separated allowed CORS and MCP HTTP `Origin` values. |
 | `DATASHEET_DISABLE_IDE_LAUNCH` | `false` | Disable loopback **Open in IDE** launching from the Code Workbench. |
+| `DATASHEET_ALLOW_REMOTE_DEBUG` | `false` | Permit Code Workbench live debugging from non-loopback connections. |
+| `DATASHEET_BLOCK_PRIVATE_NETWORKS` | `false` | Block outbound Cell requests to private/loopback network targets when `true`. |
 | `DATASHEET_LOCAL_WORKERS` | `true` | Auto-spawn loopback Python and Node.js workers when available. |
 | `DATASHEET_MAX_BACKUP_BYTES` | `2147483648` (2 GiB) | Maximum upload and uncompressed size for `.dsbackup.zip` inspect/restore operations. |
 
@@ -117,6 +121,8 @@ All options accepted by `Datasheet` (and the `StandAloneServer` launcher scripts
 | `DATASHEET_PYTHON_WORKER_URL` | Engine | *(empty)* | Comma-separated `ds-runtime-python` worker base URL(s). |
 | `DATASHEET_JS_WORKER_URL` | Engine | *(empty)* | Comma-separated `ds-runtime-js` worker base URL(s). |
 | `DATASHEET_WORKER_SECRET` | Both | *(empty)* | Optional shared secret sent/verified via `X-Worker-Secret`. |
+| `DATASHEET_WORKER_DEBUG_ALLOWED` | Python / JS | *(empty / `false`)* | Enable loopback `/_debug/*` live debugger control endpoints (auto-set by `LocalWorkerManager`). |
+| `DATASHEET_WORKER_PLATFORM_THREADS` | JVM Worker | `false` | Use cached platform threads instead of virtual threads for Java JDI debugging. |
 | `DATASHEET_WORKER_HOST` | Worker | `127.0.0.1` (`0.0.0.0` in Docker) | Worker HTTP bind address. |
 | `DATASHEET_WORKER_PORT` | Worker | `9090` / `9091` / `9092` | Worker HTTP listen port (JVM / Python / Node.js). |
 | `DATASHEET_PLUGIN_DIR` | Worker | `./plugins` (`/plugins` in Docker) | Directory for plugin artifacts and modules. |
@@ -135,12 +141,14 @@ Paste any `ds://` URI directly into the workbench location bar (or pass it to `C
 | --- | --- |
 | Datasheet workspace | `ds://local-cell/datasheets/default` |
 | SQL table grid | `ds://local-cell/datasheets/default/inventory/Inventory` |
+| SQL view grid | `ds://local-cell/datasheets/default/fulfillment/ActiveShipments` |
+| SQL stored procedure / function | `ds://local-cell/datasheets/default/fulfillment/procedures/CalculateFreightQuote` |
 | Interactive SQL session | `ds://local-cell/datasheets/default/inventory/sql` |
-| Database ERD | `ds://local-cell/datasheets/default/inventory/erd` |
+| Database ERD (editable when writable) | `ds://local-cell/datasheets/default/inventory/erd` |
 | External REST table | `ds://local-cell/datasheets/default/rest:inventory-api/Items` |
 | Linked `ds://` feed | `ds://local-cell/datasheets/default/ds:shared-finance/Budgets` |
 | Programmatic datasource | `ds://local-cell/datasheets/default/prog:fx-rates/ExchangeRates` |
-| File datasource | `ds://local-cell/datasheets/default/file:sales/sales` |
+| File datasource | `ds://local-cell/datasheets/default/file:regional-sales/regional-sales` |
 | Git repository | `ds://local-cell/datasheets/default/git:code/Source_Files` |
 | View (and parameterized View) | `ds://local-cell/datasheets/default/views/low-stock-alerts` · `ds://local-cell/datasheets/default/views/inventory-stock-search?min_stock=50` |
 | Update definition | `ds://local-cell/datasheets/default/updates/log-low-stock-work-notes` |
@@ -180,7 +188,8 @@ Paste any `ds://` URI directly into the workbench location bar (or pass it to `C
 | Find across Code Workbench files | `Cmd/Ctrl+Shift+F` |
 | Execute query / script in SQL Session | `Cmd/Ctrl+Enter` |
 | Navigate location history | `Alt+Left` / `Alt+Right` |
-| Clear sidebar search | `Esc` |
+| Toggle **Connect FK** mode in Editable ERD | `C` |
+| Clear sidebar search / cancel **Connect FK** mode | `Esc` |
 
 ---
 

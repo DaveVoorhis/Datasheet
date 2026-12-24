@@ -49,7 +49,8 @@ Examples of `ds://` URIs:
 - `ds://local-cell/datasheets/default`
 - `ds://local-cell/datasheets/default/inventory/Inventory` and `ds://local-cell/datasheets/default/inventory/sql`
 - `ds://local-cell/datasheets/default/inventory/erd`
-- `ds://local-cell/datasheets/default/prog:fx-rates/ExchangeRates` and `ds://local-cell/datasheets/default/file:sales/sales`
+- `ds://local-cell/datasheets/default/prog:fx-rates/ExchangeRates` and `ds://local-cell/datasheets/default/file:regional-sales/regional-sales`
+- `ds://local-cell/datasheets/default/fulfillment/procedures/CalculateFreightQuote`
 - `ds://local-cell/datasheets/default/views/low-stock-alerts` and `ds://local-cell/datasheets/default/rest:inventory-api/Items`
 - `ds://local-cell/datasheets/default/forms/order-entry-master-detail`, `ds://local-cell/datasheets/default/apps/operations-portal`, `ds://local-cell/datasheets/default/reports/inventory-executive-summary`
 - `ds://local-cell/datasheets/default/applications/Applications`, `ds://local-cell/datasheets/default/app:operations-portal/Forms`, `ds://local-cell/datasheets/default/report:inventory-executive-summary/Charts`
@@ -134,14 +135,16 @@ For building standalone distributable archives and packaged applications (custom
 
 | Area | Seeded Examples |
 | --- | --- |
-| **SQL Databases** | `inventory` (`Inventory`, `Locations`, `Suppliers`, `StockLevels`, `Orders`, `OrderItems`) and `finance` (`CostCenters`, `Budgets`, `Invoices`). |
+| **SQL Databases (3)** | `inventory` (`Inventory`, `Locations`, `Suppliers`, `StockLevels`, `Orders`, `OrderItems`), `finance` (`CostCenters`, `Budgets`, `Invoices`), and managed embedded H2 `fulfillment` (`Carriers` with self-referential FK, `Shipments` with auto-UUID PK, SQL views `ActiveShipments` & `CarrierCostSummary`, and H2 stored routines `CalculateFreightQuote` & `GetShipmentsByRegion`). |
+| **File Datasources (3)** | `file:regional-sales` (CSV, RW), `file:dispatch-checklist` (TXT line mode), and `file:supplier-catalog` (XLSX with formulas and per-tab `SheetOffset`). |
 | **REST & `ds://` Sharing** | `rest:inventory-api`, `rest:cell-directory`, two exposed `ds://` feeds, and linked `ds:shared-finance` and `ds:shared-notes`. |
-| **Programmatic & Types** | `prog:fx-rates` (RO USD), `prog:fx-rates-eur` (RO EUR), `prog:work-notes` (RW), and shareable custom types `EMAIL` and `CURRENCY`. |
-| **Derived Views (5)** | `low-stock-alerts` (SQL), `orders-pipeline` (Graph), `budget-utilization-qbe` (QBE), `inventory-eur-rates` (cross-source SQL + Programmatic), and `inventory-stock-search` (parametric live SQL). |
-| **Forms (11)** | `order-entry-master-detail`, `order-predicate-review`, `cost-center-budgets`, `inventory-manager-cb`, `stock-search-view-form`, `work-notes-form`, `quick-quote-calculator`, plus reusable subforms (`orderitems-subform`, `location-detail-subform`, `invoices-subform`, `budget-lines-subform`). |
-| **Applications (5)** | `operations-portal`, `finance-console`, read-only `warehouse-kiosk`, hidden-nav `quote-calculator`, and programmatic `work-notes-desk`. |
-| **Summary Reports (8)** | `inventory-executive-summary`, `finance-budget-analysis`, `stock-3d-analytics`, `warehouse-stock-heatmap`, `orders-fulfillment-trends`, `fx-currency-exposure`, `pricing-distribution-stats`, and `system-governance-catalog` (covering all 22 2D/3D chart types). |
-| **Code, Hooks & APIs** | `git:code` (demo Java/Python/JS plugins, tests, and `endpoints.json`), `git:ops-policies`, `PriceGuardPlugin` on `Inventory.price`, and 8 hosted REST endpoints. |
+| **Programmatic & Types** | `prog:fx-rates` (RO USD), `prog:fx-rates-eur` (RO EUR), `prog:work-notes` (RW), shareable custom types `EMAIL` and `CURRENCY`, and static/table lookups. |
+| **Derived Views (6)** | `low-stock-alerts` (SQL), `orders-pipeline` (Graph), `budget-utilization-qbe` (QBE), `inventory-eur-rates` (cross-source SQL + Programmatic), `inventory-stock-search` (parametric live SQL), and `regional-sales-performance` (cross-source CSV + SQL, live), organized in hierarchical groups. |
+| **Updates (4)** | `log-low-stock-work-notes` (INSERT), `sync-inventory-from-search` (MERGE), `delete-orders-from-pipeline` (DELETE), and `log-delayed-shipments-work-notes` (INSERT from SQL view `ActiveShipments`). |
+| **Forms (13)** | `order-entry-master-detail`, `order-predicate-review`, `cost-center-budgets`, `inventory-manager-cb`, `stock-search-view-form`, `work-notes-form`, `quick-quote-calculator`, `stock-update-console`, `shipment-dispatch-form`, plus reusable subforms (`orderitems-subform`, `location-detail-subform`, `invoices-subform`, `budget-lines-subform`), organized in hierarchical groups. |
+| **Applications (6)** | `operations-portal`, `finance-console`, read-only `warehouse-kiosk`, hidden-nav `quote-calculator`, programmatic `work-notes-desk`, and H2-backed `fulfillment-hub`. |
+| **Summary Reports (9)** | `inventory-executive-summary`, `finance-budget-analysis`, `stock-3d-analytics`, `warehouse-stock-heatmap`, `orders-fulfillment-trends`, `fx-currency-exposure`, `pricing-distribution-stats`, `system-governance-catalog`, and banded `GRID`-mode `fulfillment-dispatch-sheet` (`FulfillmentReportCodeBehindPlugin` + chart), covering all 22 2D/3D chart types. |
+| **Code, Hooks & APIs** | `git:code` (10 Java/Python/JS plugins including `PriceGuardPlugin`, `FulfillmentReportCodeBehindPlugin`, `promo_guard.py`, `sku-badge.js`, unit tests, and `endpoints.json`), `git:ops-policies`, and 9 hosted REST endpoints (including `PROCEDURE` route `GET /fulfillment/freight-quote`). |
 
 ## Key Capabilities
 
@@ -149,25 +152,28 @@ For building standalone distributable archives and packaged applications (custom
 
 - **Modular ES Frontend & Themes:** Native browser ES modules under `webroot/app/*`, `webroot/forms/*`, and `webroot/shared/*` with **Auto / Light / Dark** switching (`localStorage["datasheet.theme"]`, OS preference tracking, cross-tab sync, and automatic Plotly chart re-theming).
 - **`ds://` Location Bar & Sidebar:** Navigate directly to any `ds://` resource with autocomplete, **Back** / **Forward** / **Home** history buttons, and **Copy**. Collapsible, drag/keyboard-resizable sidebar sections organize **Datasources**, **Forms**, **Reports**, **Applications**, **APIs & Sharing**, and **Logic**.
-- **Inline Workspace Panels & Confirmations:** Definition editors, SQL sessions, the Code Workbench, ERD Viewer, Visual Form Designer, 6-tab Report Designer, and Application panels render inline inside the workspace rather than blocking modals. Permanent/destructive actions always ask for confirmation.
+- **Inline Workspace Panels & Confirmations:** Definition editors, SQL sessions, the Code Workbench, Live Code Debugger, Editable ERD, Visual Form Designer, 6-tab Report Designer, and Application panels render inline inside the workspace rather than blocking modals. Permanent/destructive actions always ask for confirmation.
+- **Hierarchical Groups:** Organize Views, Updates, Forms, Summary Reports, and Applications into nested folder groups (e.g., `Procurement/Orders`, `Logistics/Fulfillment`). Moving a live Form or Report into a group automatically repackages its `code/` plugin file, tests, and imports.
 - **Spreadsheet Editing & Navigation:** Inline editing, inline **+ Add Row** (with one-click UUID v4 **Gen** buttons), foreign-key/lookup dropdowns, popup text editor (`F2` / `Alt+Enter` on string cells), multi-column sorting (`Shift+Click` + **Arrange sorted**), drag-and-drop column reordering (including SQL session result grids), global `/` search, per-column filter expressions (`!exclude`, `=null`/`!null`, comparisons, `min..max`), sticky gutter/headers, column resizing, live `Sum`/`Avg` stats, and cursor **Pages** vs. **Infinite** scroll.
 - **Engine & SDK SemVer Badge:** The sidebar header shows the running Engine version (with SDK compatibility tooltip) from `/api/v1/cell/info` or public `GET /api/v1/version`.
 
 ### Datasources & Views
 
-- **Datasheet Workspaces:** Switch, create (blank or cloned), rename, mount external directories, export (secret-redacted), import, delete, create/verify/restore full **`.dsbackup.zip`** backups (including SQLite `VACUUM INTO`, external JDBC snapshots, files, and `code/` Git history), or **copy/migrate** whole datasheets between Cells (Push/Pull, `COPY`/`MIGRATE`). Automated Bash/PowerShell scripts live in [`scripts/`](scripts/README.md).
+- **Datasheet Workspaces:** Switch, create (blank or cloned), rename, mount external directories, export (secret-redacted), import, delete, create/verify/restore full **`.dsbackup.zip`** backups (including SQLite `VACUUM INTO`, managed embedded H2 `BACKUP TO`, external JDBC snapshots, files, and `code/` Git history), or **copy/migrate** whole datasheets between Cells (Push/Pull, `COPY`/`MIGRATE`). Automated Bash/PowerShell scripts live in [`scripts/`](scripts/README.md).
+- **Datastore, Table & View Migration (`DatabaseMigratorService`):** Plan and execute migrations across five target kinds (`SQL_TABLE`, `NEW_SQL_DATABASE`, `FILE_DATASOURCE`, `SQL_VIEW`, `DATASHEET_VIEW`), including bidirectional Datasheet View ↔ SQL View conversion (`/views/:id/migrate-to-sql-view`, `/datasources/:id/views/:view/migrate-to-datasheet-view`).
 - **External REST Datasources (`rest:<id>`):** Mount JSON REST APIs manually or by importing OpenAPI JSON/YAML specs, with parameterized query filters, JSON cell editing, RPC actions, and hook guards.
 - **Programmatic Datasources (`prog:<id>`):** Bind JVM (built-in or Git commit-pinned), Python, or Node.js `DatasourcePlugin` implementations in read-only or update-able mode, with optional `QUERY` execution, Views, and `ds://` sharing.
 - **File Datasources (`file:<id>`):** Browse, upload, or create `.csv` (custom delimiter/charset/BOM/type inference), `.txt` (1:1 line rows plus full **Text Editor** with regex Find/Replace, Go to Line, and line transforms), and `.xls`/`.xlsx` files (formula evaluation, style preservation, `WORKBOOK`/`SINGLE`/`SPLIT` modes, and global or per-tab `startRow`/`startColumn`/`hasHeader` offsets).
-- **Views (`ds://<cell-id>/views/<name>`):** Single-source or cross-source SQLite Views authored interchangeably in **SQL**, visual **Relational Graph** (with Tutorial D readout and node previews), or **QBE**, warning before lossy mode switches. Supports typed `:paramName` parameters (`#view-params-modal`, inline parameter bar, `ds://...?param=value`, `POST /api/v1/views/:id/invoke`), live evaluation, and editable materializations.
-- **Share & Link `ds://` Resources:** Expose any local datasource as `ds://<cell-id>/resources/<name>` and link local or remote feeds as `ds:<id>`.
+- **Views (`ds://<cell-id>/datasheets/<dsId>/views/<name>`):** Single-source or cross-source SQLite Views authored interchangeably in **SQL**, visual **Relational Graph** (with Tutorial D readout and node previews), or **QBE**, warning before lossy mode switches. Supports typed `:paramName` parameters (`#view-params-modal`, inline parameter bar, `ds://...?param=value`, `POST /datasheets/:dsId/api/v1/views/:id/invoke`), live evaluation, and editable materializations.
+- **Updates (`ds://<cell-id>/datasheets/<dsId>/updates/<id>`):** Declarative `INSERT`, `UPDATE`, `MERGE`, and `DELETE` data pipelines from any table or View into a writable target with dry-run diff previews and execution (`/datasheets/:dsId/api/v1/updates/*`).
+- **Share & Link `ds://` Resources:** Expose any local datasource as `ds://<cell-id>/datasheets/<dsId>/resources/<name>` and link local or remote feeds as `ds:<id>`.
 - **Datasource Renaming & `410 Gone` Advisories:** Rename `SQL`, `REST`, `DS`, `PROGRAMMATIC`, `FILE`, `VIEW`, or `GIT` datasources atomically across Views, Forms, Reports, shared resources, hooks, lookups, endpoints, and migration folders. Stale references to old IDs return HTTP `410 Gone` (`DATASOURCE_RENAMED`) naming the replacement.
 
 ### Schemas, Types, ERDs & Interactive SQL
 
-- **SQL Databases & Liquibase Migrations:** Connect SQLite, PostgreSQL, MySQL, MariaDB, Oracle, Sybase, or SQL Server (including read-only mode and `${DB_URL}`/`${DB_USERNAME}`/`${DB_PASSWORD}`/`${<DATASOURCE_ID>_*}` env placeholders). Automatic or selective table inclusion, dropdown-based single/composite FK builders, Liquibase `DATABASECHANGELOG` history, pre-drop data archival on revert, reversion pruning, changelog export, and deployment.
-- **Column Lookups & Custom Types:** Attach `STATIC`, `TABLE`, or `CODE` lookups (taking precedence over automatic `FOREIGN_KEY` lookups). Built-in `UUID` validates case-insensitively, normalizes to lowercase, and supports auto-generated UUID v4 primary keys; register declarative or programmatic `DatasheetTypePlugin` types (JVM, Python, Node.js, or Git commits) and share/link them via `ds://<cell-id>/types/<name>`.
-- **Entity-Relationship Diagrams (`ds://<cell-id>/datasheets/<dsId>/<db>/erd`):** Inspect per-database schema diagrams inline with **Detailed** and **Overview** modes, draggable table layout, Light/Dark themes, and export to **HTML**, **PDF**, **DOCX**, **DOC**, or **SVG** via `/datasheets/:dsId/api/v1/datasources/:id/erd/export`.
+- **SQL Databases, Views, Procedures & Liquibase Migrations:** Connect SQLite, H2 (embedded managed or external), PostgreSQL, MySQL, MariaDB, Oracle, Sybase, or SQL Server (including read-only mode and `${DB_URL}`/`${DB_USERNAME}`/`${DB_PASSWORD}`/`${<DATASOURCE_ID>_*}` env placeholders). Automatic or selective table inclusion, dropdown-based single/composite/self-referential FK builders, Liquibase `DATABASECHANGELOG` history, pre-drop data archival on revert, reversion pruning, changelog export, and deployment. Create, replace, and drop physical **SQL Views** and **Stored Procedures / Functions** via Liquibase (`SqlObjectService`, excluding stored procedures on SQLite) and execute routines directly over REST, MCP, or hosted `PROCEDURE` endpoints.
+- **Column Lookups & Custom Types:** Attach `STATIC`, `TABLE`, or `CODE` lookups (taking precedence over automatic `FOREIGN_KEY` lookups). Built-in `UUID` validates case-insensitively, normalizes to lowercase, and supports auto-generated UUID v4 primary keys; register declarative or programmatic `DatasheetTypePlugin` types (JVM, Python, Node.js, or Git commits) and share/link them via `ds://<cell-id>/datasheets/<dsId>/types/<name>`.
+- **Editable Entity-Relationship Diagrams (`ds://<cell-id>/datasheets/<dsId>/<db>/erd`):** Inspect and edit per-database schemas inline with **Detailed** and **Overview** modes, draggable table layout, Light/Dark themes, and export to **HTML**, **PDF**, **DOCX**, **DOC**, or **SVG** via `/datasheets/:dsId/api/v1/datasources/:id/erd/export`. When `!readOnly` and IAM grants `ALTER`, supports **+ Table**, **+ Child Table**, **+ Column**, **+ FK** (existing/composite or new column with DDL preview), **Connect FK** (`C` shortcut or hover `+` handle), **Drop FK**, and a migrations-only drawer.
 - **Interactive SQL Sessions (`ds://<cell-id>/datasheets/<dsId>/<db>/sql`):** Open stateful non-pooled JDBC sessions to run ad-hoc queries, DDL/DML, or multi-statement scripts (`Cmd/Ctrl+Enter`) with statement result tabs, sortable/filterable/reorderable grids, CSV export, history, temp tables, and explicit `Commit`/`Rollback`.
 
 ### Forms, Applications & Summary Reports
@@ -179,19 +185,19 @@ For building standalone distributable archives and packaged applications (custom
   - *Field-Level Lookups:* Inherit datasource/FK lookups or override per field (`AUTO`, `NONE`, `STATIC`, `TABLE`, `CODE`).
   - *Endpoint-Calling Forms:* Generate callable forms from hosted `/datasheets/:dsId/endpoints/*` routes or external REST operations (`POST /datasheets/:dsId/api/v1/forms/generate-endpoint`, MCP `manage_form` `generate_from_endpoint`) wired to `CALL_ENDPOINT` actions.
 - **Standalone & Deployable Applications (`ds://<cell-id>/datasheets/<dsId>/apps/<app-id>`):** Package `homeFormId`, navigable `formIds`/`reportIds`, SemVer releases, and uploaded or auto-generated SVG/PNG/ICO icons. Served by the stripped **Application Player** (`app.html` + `app-runner.js`) at `/datasheets/:dsId/apps/<appId>` or `/` in `--app` standalone mode (with HTTP `403 STANDALONE_APP_MODE` blocking workbench/design/MCP routes), installable as **Progressive Web Apps** (manifests, rasterized `any`/`maskable` PNG icons, and scoped Service Workers), and exportable as `.dsapp.zip` bundles, runnable standalone ZIPs, remote pushes, or native installers (`deploy/buildProduct.sh --app-bundle`). Exposed as `applications` and `app:<id>` system datasources.
-- **Summary Reports (`ds://<cell-id>/datasheets/<dsId>/reports/<id>`):** Build multi-band reports with token headers/footers, computed columns, multi-level breakpoints and subtotals, KPI summary bars, Markdown narratives, secondary dataset tables, and **22 chart types** (16 2D via JFreeChart + 6 3D via perspective Java2D, plus interactive offline Plotly.js in previews/HTML). Export to **PDF**, **DOCX**, **DOC**, interactive/standalone **HTML**, or **JSON**, and query/edit definitions via `reports` and `report:<id>` system datasources.
+- **Summary Reports (`ds://<cell-id>/datasheets/<dsId>/reports/<id>`):** Build classic multi-band or **banded `GRID`-mode** reports (`ReportDefinitionMode.GRID`) with token headers/footers, computed columns, interactive expression builders, multi-level breakpoints and subtotals, KPI summary bars, Markdown narratives, secondary dataset tables, polyglot **`ReportCodeBehindPlugin`** hooks, and **22 chart types** (16 2D via JFreeChart + 6 3D via perspective Java2D, plus interactive offline Plotly.js in previews/HTML). Export to **PDF**, **DOCX**, **DOC**, interactive/standalone **HTML**, or **JSON**, and query/edit definitions via `reports` and `report:<id>` system datasources.
 
 ### Code Workspace, Logic & Hosted APIs
 
-- **Unified `code/` Workspace & CodeMirror Workbench:** All executable datasheet logic (`java/`, `python/`, `js/`, tests, and `endpoints.json`) lives in one canonical IDE-buildable `code/` Git repository (`git:code`) with offline-materialized `.sdk/` assets, `LIVE` file watching and hot-reload, conflict-safe CRUD, two-gear Java builds (fast SDK-only `javac` + Maven/IDE deps), scaffolding, deliberate Git commits, and loopback-only **Open in IDE**.
+- **Unified `code/` Workspace, Workbench & Live Polyglot Debugger:** All executable datasheet logic (`java/`, `python/`, `js/`, tests, and `endpoints.json`) lives in one canonical IDE-buildable `code/` Git repository (`git:code`) with offline-materialized `.sdk/` assets, `LIVE` file watching and hot-reload, conflict-safe CRUD, two-gear Java builds (fast SDK-only `javac` + Maven/IDE deps), scaffolding, deliberate Git commits, loopback-only **Open in IDE**, and a built-in **Live Polyglot Code Debugger** supporting breakpoints, stepping, watches, and expression evaluation across **Java (JDWP)**, **Python (`sys.settrace`)**, and **Node.js (`node:inspector`)**.
 - **Polyglot Runtimes & Local Workers:** Run Java (`jvm-inprocess` or `jvm-container`), Python, and Node.js plugins pinned to Git commits (`<repo>@<commitHash>`). Local Python and Node.js workers launch automatically on loopback when installed (`DATASHEET_LOCAL_WORKERS=true`) and no external worker pool is configured.
-- **Hosted REST Endpoints & Try Endpoint:** Manage `PLUGIN`, `SQL`, and `TABLE_RESOURCE` routes under `/datasheets/:dsId/endpoints/*` (hot-reloaded from `endpoints.json`), generate live **OpenAPI** specs at `/datasheets/:dsId/api/v1/endpoints/openapi.json`, test endpoints or generate callable forms from **Try Endpoint**, and inspect internal registries via `cell:system` (`Endpoints`, `Hooks`, `Plugins`, `Types`, `Datasources`, `Datasheets`, `Rest_Operations`, `Exposed_Resources`, `Peers`, `Transactions`).
+- **Hosted REST Endpoints & Try Endpoint:** Manage `PLUGIN`, `SQL`, `TABLE_RESOURCE`, and `PROCEDURE` routes under `/datasheets/:dsId/endpoints/*` (hot-reloaded from `endpoints.json`), generate live **OpenAPI** specs at `/datasheets/:dsId/api/v1/endpoints/openapi.json`, test endpoints or generate callable forms from **Try Endpoint**, and inspect internal registries via `cell:system` (`Endpoints`, `Hooks`, `Plugins`, `Types`, `Datasources`, `Datasheets`, `Rest_Operations`, `Exposed_Resources`, `Peers`, `Transactions`).
 
 ### Realtime Sync, Security & Transactions
 
 - **Live Streaming & Heartbeat:** Changes push per-datasheet over WebSocket `/datasheets/:dsId/ws/grid` (with SSE `/datasheets/:dsId/stream/events` fallback) alongside a lightweight `ping`/`PONG` and `204` `GET /api/v1/heartbeat` monitor that preserves unsaved edits during disconnects.
 - **Binary Wire Protocols:** Data, query, and endpoint routes negotiate JSON, **CBOR** (`application/cbor`), and **MessagePack** (`application/msgpack`) via `Content-Type`, `Accept`, or `?format=cbor|msgpack`.
-- **Offline IAM / JWT & RBAC:** When `DATASHEET_AUTH_ENABLED=true`, requests require verified Bearer JWTs (`HS*`, `RS*`, `ES*` via shared secret, PEM, or offline JWKS) evaluated against `<dataDir>/iam-policies.json` across REST, `/datasheets/:dsId/endpoints/*`, `ds://`, WS/SSE, worker callbacks, and MCP.
+- **Portable IAM, OIDC / OAuth 2.0, JWT & Granular RBAC:** When `DATASHEET_AUTH_ENABLED=true`, requests are authenticated via Cell sessions (local users or OIDC/OAuth 2.0 providers) or verified Bearer JWTs (`HS*`, `RS*`, `ES*` via shared secret, PEM, or offline JWKS) and evaluated against granular RBAC policies stored in portable Cell-level `iam.db` (or an external IAM database). Export/import IAM separately from `.dsbackup.zip` via `/api/v1/iam/export`, `/api/v1/iam/import`, and `--migrate-iam-db`.
 - **Distributed 2PC / XA:** Coordinate multi-branch transactions (`X-Datasheet-Tx`) across local `XADataSource` / JDBC connections and remote peer Cells with automatic Phase 1 abort rollback, a durable CRC32-verified Write-Ahead Recovery Log (`<dataDir>/tx-wal/2pc-wal.log`), automatic startup and periodic in-doubt recovery (`XAResource.recover()` replay and presumed abort across coordinator and participant crashes), and WAL inspection/recovery/compaction endpoints (`/api/v1/transactions/wal`, `/api/v1/transactions/recover`, `/api/v1/transactions/wal/compact`).
 
 ## Example `curl` Commands
@@ -286,40 +292,52 @@ curl -X POST http://localhost:8080/datasheets/default/api/v1/views/stock-by-cate
   -H "Content-Type: application/json" \
   -d '{"paramValues": {"category": "Hardware", "max_stock": 50}}'
 
+# SQL views, stored procedures, hosted PROCEDURE endpoint, Updates preview, and migration planning
+curl http://localhost:8080/datasheets/default/api/v1/datasources/fulfillment/tables/ActiveShipments/rows
+curl -X POST http://localhost:8080/datasheets/default/api/v1/datasources/fulfillment/procedures/CalculateFreightQuote/execute \
+  -H "Content-Type: application/json" \
+  -d '{"positionalParams": ["EXPRESS", 12.5, true]}'
+curl "http://localhost:8080/datasheets/default/endpoints/fulfillment/freight-quote?P1=EXPRESS&P2=12.5&P3=true"
+curl -X POST http://localhost:8080/datasheets/default/api/v1/updates/log-delayed-shipments-work-notes/preview \
+  -H "Content-Type: application/json" -d '{}'
+curl -X POST http://localhost:8080/datasheets/default/api/v1/migrator/plan \
+  -H "Content-Type: application/json" \
+  -d '{"targetKind":"SQL_VIEW","sourceDatasourceId":"views","sourceTableName":"low-stock-alerts","targetDatasourceId":"inventory","targetName":"LowStockAlertsView"}'
+
 # Forms: View-backed, endpoint-calling, code-behind events, and subform queries
-curl -X POST http://localhost:8080/api/v1/forms/generate \
+curl -X POST http://localhost:8080/datasheets/default/api/v1/forms/generate \
   -H "Content-Type: application/json" \
   -d '{"id": "stock-form", "datasourceId": "views", "tableName": "stock-by-category", "save": true}'
-curl -X POST http://localhost:8080/api/v1/forms/generate-endpoint \
+curl -X POST http://localhost:8080/datasheets/default/api/v1/forms/generate-endpoint \
   -H "Content-Type: application/json" \
   -d '{"id": "quote-caller", "endpointId": "ep-get-quote", "save": true}'
-curl -X POST http://localhost:8080/api/v1/forms/stock-form/events \
+curl -X POST http://localhost:8080/datasheets/default/api/v1/forms/stock-form/events \
   -H "Content-Type: application/json" \
   -d '{"eventType": "WIDGET_CLICK", "widgetId": "btnApplyDiscount", "values": {"price": 100.0}}'
-curl -X POST http://localhost:8080/api/v1/forms/subforms/query \
+curl -X POST http://localhost:8080/datasheets/default/api/v1/forms/subforms/query \
   -H "Content-Type: application/json" \
   -d '{"parentDatasourceId":"inventory-db","parentTableName":"Orders","subform":{"formId":"orderitems-subform","linkMode":"PREDICATE","predicate":"order_id == $parent.id && quantity >= 25"},"parentValues":{"id":1}}'
 
 # Applications: create, icon generation, release, bundle export, and deploy
-curl -X POST http://localhost:8080/api/v1/applications \
+curl -X POST http://localhost:8080/datasheets/default/api/v1/applications \
   -H "Content-Type: application/json" \
   -d '{"id":"floor-kiosk","name":"Floor Kiosk","homeFormId":"inventory-manager-cb","formIds":["inventory-manager-cb","quick-quote-calculator"],"versionBumpMode":"patch","showNavigation":true,"readOnly":false}'
-curl -X POST http://localhost:8080/api/v1/applications/floor-kiosk/icon/generate \
+curl -X POST http://localhost:8080/datasheets/default/api/v1/applications/floor-kiosk/icon/generate \
   -H "Content-Type: application/json" \
   -d '{"style": "badge", "symbol": "boxes", "shape": "rounded"}'
-curl -X POST http://localhost:8080/api/v1/applications/floor-kiosk/release \
+curl -X POST http://localhost:8080/datasheets/default/api/v1/applications/floor-kiosk/release \
   -H "Content-Type: application/json" \
   -d '{"bump": "auto", "notes": "Initial kiosk release"}'
-curl -s "http://localhost:8080/api/v1/applications/operations-portal/package/bundle?bump=none" --output operations-portal.dsapp.zip
-curl -X POST "http://localhost:8080/api/v1/applications/deploy?mode=MERGE_ACTIVE" \
+curl -s "http://localhost:8080/datasheets/default/api/v1/applications/operations-portal/package/bundle?bump=none" --output operations-portal.dsapp.zip
+curl -X POST "http://localhost:8080/datasheets/default/api/v1/applications/deploy?mode=MERGE_ACTIVE" \
   -H "Content-Type: application/zip" --data-binary @operations-portal.dsapp.zip
 
 # Summary Reports: export PDF, DOCX, DOC, HTML, PNG chart, or query virtual tables
-curl -s "http://localhost:8080/api/v1/reports/inventory-executive-summary/render?format=pdf" --output inventory-summary.pdf
-curl -s "http://localhost:8080/api/v1/reports/finance-budget-analysis/render?format=docx" --output finance-budget.docx
-curl -s "http://localhost:8080/api/v1/reports/stock-3d-analytics/render?format=html&embedPlotlyScript=true" --output stock-3d.html
-curl -s "http://localhost:8080/api/v1/reports/stock-3d-analytics/charts/stock-scatter3d.png?dark=true" --output scatter3d.png
-curl http://localhost:8080/api/v1/reports/tables/Reports/rows
+curl -s "http://localhost:8080/datasheets/default/api/v1/reports/inventory-executive-summary/render?format=pdf" --output inventory-summary.pdf
+curl -s "http://localhost:8080/datasheets/default/api/v1/reports/finance-budget-analysis/render?format=docx" --output finance-budget.docx
+curl -s "http://localhost:8080/datasheets/default/api/v1/reports/stock-3d-analytics/render?format=html&embedPlotlyScript=true" --output stock-3d.html
+curl -s "http://localhost:8080/datasheets/default/api/v1/reports/stock-3d-analytics/charts/stock-scatter3d.png?dark=true" --output scatter3d.png
+curl http://localhost:8080/datasheets/default/api/v1/reports/tables/Reports/rows
 ```
 
 ## MCP Server (AI Integration)
@@ -372,17 +390,18 @@ java -jar datasheet/target/datasheet-<version>-all.jar --mcp-stdio
 
 ### Exposed Capabilities
 
-- **50 MCP Tools:**
-  - *Datasheet Workspaces & Cell Info (6):* `list_datasheets`, `create_datasheet`, `mount_datasheet`, `switch_datasheet`, `get_cell_info`, `list_datasources`
+- **61 MCP Tools (across 10 tool modules):**
+  - *Datasheet Workspaces, Backups & Cell Info (9):* `list_datasheets`, `create_datasheet`, `mount_datasheet`, `switch_datasheet`, `get_cell_info`, `list_datasources`, `backup_datasheet`, `restore_datasheet`, `transfer_datasheet`
   - *Datasource Administration (9):* `create_sqlite_datasource`, `register_sql_datasource`, `register_rest_datasource`, `register_programmatic_datasource`, `register_file_datasource`, `import_openapi_datasource`, `edit_datasource`, `rename_datasource`, `unregister_datasource`
   - *Derived Views (5):* `create_derived_datasource`, `update_derived_datasource`, `translate_derived_definition`, `refresh_derived_datasource`, `delete_derived_datasource`
-  - *Schema, Types, Migrations & Lookups (8):* `list_tables`, `get_table_schema`, `create_table`, `add_column`, `manage_table_schema`, `manage_schema_migrations`, `manage_column_lookup`, `manage_datasheet_types`
+  - *Updates (5):* `list_updates`, `create_update`, `update_update`, `execute_update`, `delete_update`
+  - *Schema, SQL Views, Stored Procedures, Migrations & Lookups (11):* `list_tables`, `get_table_schema`, `create_table`, `add_column`, `manage_table_schema`, `manage_schema_migrations`, `manage_column_lookup`, `manage_datasheet_types`, `migrate_database_or_table`, `manage_sql_views`, `manage_stored_procedures`
   - *Hook-Guarded Data & Queries (7):* `list_rows`, `get_row`, `insert_row`, `update_row`, `delete_row`, `query_sql`, `invoke_rest_action`
   - *Sharing & Hosted Endpoints (6):* `expose_resource`, `discover_peer_resources`, `link_ds_resource`, `list_endpoints`, `manage_endpoint`, `invoke_endpoint`
   - *Code Workspace, Logic, Git & 2PC (6):* `manage_code_workspace`, `manage_plugin_hook`, `git_file`, `build_git_artifact`, `manage_workers`, `manage_transactions`
   - *Forms (1):* `manage_form` (`list`, `get`, `create`, `update`, `rename`, `duplicate`, `delete`, `generate_from_table`, `generate_from_endpoint`, `related_tables`, `query_subform`, `suggest_write_targets`, `list_code_behind_plugins`, `invoke_event`, `scaffold_code_behind`, `save_record`, `delete_record`)
   - *Applications & Summary Reports (2):* `manage_application` (`list`, `get`, `create`, `update`, `rename`, `duplicate`, `delete`, `release`, `list_releases`, `set_icon`, `generate_icon`, `clear_icon`, `export_bundle`, `export_standalone`, `deploy`, `deploy_remote`) and `manage_report` (`list`, `get`, `create`, `update`, `rename`, `duplicate`, `delete`, `generate_from_table`, `preview`, `render`)
-- **MCP Resources & Templates (`ds://`):** `ds://<cellId>/info`, `ds://<cellId>/datasheets/{datasheetId}`, `ds://<cellId>/datasheets/{datasheetId}/endpoints/openapi.json`, `ds://<cellId>/datasheets/{datasheetId}/{datasourceId}/{tableName}/(schema|rows)`, `ds://<cellId>/datasheets/{datasheetId}/views/{viewName}/(schema|rows)`, `ds://<cellId>/datasheets/{datasheetId}/reports/{reportId}`, and `ds://<cellId>/datasheets/{datasheetId}/git:{repo}/files/{+path}`. (Fixed-datasheet MCP endpoints are served at `/datasheets/:dsId/mcp`, `/datasheets/:dsId/mcp/sse`, and `/datasheets/:dsId/mcp/messages`.)
+- **MCP Resources & Templates (`ds://`):** `ds://<cellId>/info`, `ds://<cellId>/datasheets/{datasheetId}`, `ds://<cellId>/datasheets/{datasheetId}/endpoints/openapi.json`, `ds://<cellId>/datasheets/{datasheetId}/{datasourceId}/{tableName}/(schema|rows)`, `ds://<cellId>/datasheets/{datasheetId}/views/{viewName}/(schema|rows)`, `ds://<cellId>/datasheets/{datasheetId}/updates/{updateId}`, `ds://<cellId>/datasheets/{datasheetId}/reports/{reportId}`, and `ds://<cellId>/datasheets/{datasheetId}/git:{repo}/files/{+path}`. (Fixed-datasheet MCP endpoints are served at `/datasheets/:dsId/mcp`, `/datasheets/:dsId/mcp/sse`, and `/datasheets/:dsId/mcp/messages`.)
 - **MCP Prompts:** `design-datasheet`, `analyze-datasheet`, and `expose-datasheet-api`.
 
 ## Running Cell Logic in Polyglot Containers
@@ -419,18 +438,25 @@ DATASHEET_JS_WORKER_URL=http://localhost:9092 \
 | `DATASHEET_HOST` | `127.0.0.1` | HTTP bind address (set `0.0.0.0` explicitly for remote access). |
 | `DATASHEET_PORT` | `8080` | HTTP listen port (`0` ephemeral in `--mcp-stdio` mode when unset). |
 | `DATASHEET_DATA_DIR` | `.datasheet-data` | Root data directory storing `datasheets/<id>/`, `datasheets/registry.json`, `iam-policies.json`, `tx-wal/`, and artifact caches. |
-| `DATASHEET_BOOTSTRAP_DEMO` | `true` | Seed the demo workspace (`inventory`, `finance`, REST/`ds://`/`prog:*`, 5 Views, 11 Forms, 5 Applications, 8 Reports, `git:code`, `git:ops-policies`, and 8 endpoints) when empty. |
+| `DATASHEET_BOOTSTRAP_DEMO` | `true` | Seed the demo workspace (`inventory`, `finance`, managed H2 `fulfillment`, 3 file datasources, REST/`ds://`/`prog:*`, 6 Views, 4 Updates, 13 Forms, 6 Applications, 9 Reports, `git:code`, `git:ops-policies`, and 9 endpoints) when empty. |
 | `DATASHEET_SEED_DIR` | *(empty)* | Bundled seed directory, extracted app bundle, or `.dsapp.zip` copied when `--data-dir` is empty (`--seed-dir`). |
 | `DATASHEET_STANDALONE_APP` | *(empty)* | Lock the engine into form-only standalone mode for `<appId>` at `/` (`--app` / `--standalone-app`). |
+| `DATASHEET_STANDALONE_DATASHEET` | *(default datasheet)* | Datasheet ID hosting the standalone `--app` bundle when serving multiple datasheets. |
 | `DATASHEET_DEPLOY_APP` | *(empty)* | Auto-deploy a `.dsapp.zip` bundle or directory on startup (`--deploy-app`). |
+| `DATASHEET_MAX_BACKUP_BYTES` | *(default limit)* | Maximum allowed size in bytes for `.dsbackup.zip` backup/restore archives. |
 | `DATASHEET_SPLASH` | `true` | Show the native JVM splash screen and early startup progress page (`--no-splash` disables). |
 | `DATASHEET_LOCAL_WORKERS` | `true` | Auto-spawn loopback Python/Node.js workers when no external worker pool is configured. |
+| `DATASHEET_ALLOW_REMOTE_DEBUG` | `false` | Allow remote (non-loopback) live code debugger attachments when explicitly enabled. |
+| `DATASHEET_BLOCK_PRIVATE_NETWORKS` | `false` | Block outbound REST/link requests targeting private or link-local IP ranges. |
 | `DATASHEET_DISABLE_IDE_LAUNCH` | `false` | Disable loopback **Open in IDE** launching from the Code Workbench. |
 | `DATASHEET_WORKER_URL` | *(empty — in-process)* | Comma-separated base URL(s) of `ds-runtime-jvm` worker(s). |
 | `DATASHEET_PYTHON_WORKER_URL` | *(empty)* | Comma-separated base URL(s) of `ds-runtime-python` worker(s). |
 | `DATASHEET_JS_WORKER_URL` | *(empty)* | Comma-separated base URL(s) of `ds-runtime-js` worker(s). |
 | `DATASHEET_WORKER_SECRET` | *(empty)* | Optional shared secret sent/verified via `X-Worker-Secret` between engine and workers. |
-| `DATASHEET_AUTH_ENABLED` | `false` | Require verified Bearer JWT tokens (`HS*`, `RS*`, `ES*`) and enforce RBAC policies. |
+| `DATASHEET_WORKER_DEBUG_ALLOWED` | `false` | Permit worker debug endpoints (`/_debug/*` on Python/Node.js workers and JDWP on JVM workers). |
+| `DATASHEET_WORKER_PLATFORM_THREADS` | `false` | Use platform threads instead of virtual threads in `ds-runtime-jvm`. |
+| `DATASHEET_AUTH_ENABLED` | `false` | Require authentication (sessions, OIDC/OAuth 2.0, or verified Bearer JWTs) and enforce granular RBAC policies. |
+| `DATASHEET_IAM_ENCRYPTION_KEY` | *(empty)* | Encryption key protecting stored IdP/OAuth client secrets in `iam.db` (or an external IAM DB; see [docs/reference.md](docs/reference.md) for all external IAM DB, session, and OIDC vars). |
 | `DATASHEET_JWT_SECRET` | *(empty)* | Shared HMAC secret for `HS256`/`HS384`/`HS512` offline verification. |
 | `DATASHEET_JWT_PUBLIC_KEY` / `_FILE` | *(empty)* | PEM public key (inline or file path) for `RS*` / `ES*` offline verification. |
 | `DATASHEET_JWKS_JSON` / `_FILE` | *(empty)* | Offline JWKS JSON (inline or path; also auto-loads `<dataDir>/jwks.json`). |
@@ -451,8 +477,8 @@ JDBC URLs/credentials (`${DB_URL}`, `${DB_USERNAME}`, `${DB_PASSWORD}`, and data
 ```text
 +--------------------------------------------------------------+   +------------------------------------------------+
 |       Dynamic Grid UI (webroot/*) & Application Player       |   |          AI Assistants / MCP Clients           |
-|   ds:// Bar | SQL | REST | Prog | Files | Views | Updates    |   |     50 Tools | ds:// Resources | 3 Prompts     |
-|    Forms | Apps | Reports | ERD | Code Workbench | Themes    |   |  Streamable HTTP (/mcp), Legacy SSE, & Stdio   |
+|   ds:// Bar | SQL | REST | Prog | Files | Views | Updates    |   |     61 Tools | ds:// Resources | 3 Prompts     |
+|  Forms | Apps | Reports | Editable ERD | Code & Debug | Themes  |   |  Streamable HTTP (/mcp), Legacy SSE, & Stdio   |
 +------------------------------+-------------------------------+   +-----------------------+------------------------+
                                | HTTP(S) / WS / SSE (JSON, CBOR, MsgPack)                  | HTTP / SSE / Stdio + JWT
                                v                                                           v
@@ -471,10 +497,10 @@ JDBC URLs/credentials (`${DB_URL}`, `${DB_USERNAME}`, `${DB_PASSWORD}`, and data
 |                    |                     | - JSON / CBOR / MessagePack  |   | - CodeWorkspaceManager           |  |
 |                    v                     +------------------------------+   |   & GitArtifactService           |  |
 |  +-----------------------------------+                                      +----------------+-----------------+  |
-|  | EndpointDispatcher & ErdService   |   +------------------------------+                    | HTTP + Headers     |
-|  | - PLUGIN / SQL / TABLE_RESOURCE   |   | TransactionCoordinator       |                    | (Artifact / Auth)  |
+|  | EndpointDispatcher, Erd, Migrator |   +------------------------------+                    | HTTP + Headers     |
+|  | - PLUGIN / SQL / TABLE / PROC     |   | TransactionCoordinator       |                    | (Artifact / Auth)  |
 |  | - Live OpenAPI 3.1 generation     |   | & TxBranchManager            |                    v                    |
-|  | - ERD layout & doc/SVG export     |   | - 2PC + XAResource + Peers   |   +----------------------------------+  |
+|  | - Editable ERD, Backup & Migrate  |   | - 2PC + XAResource + Peers   |   +----------------------------------+  |
 |  +-----------------+-----------------+   | - CRC32 Write-Ahead Log      |   | Polyglot Worker Pools            |  |
 |                    |                     +--------------+---------------+   | (WorkerPoolRegistry +            |  |
 |                    |                                    |                   |  LocalWorkerManager)             |  |
@@ -523,11 +549,12 @@ worker-js      (standalone Node.js HTTP worker + RestCellContext)
 
 All executable datasheet code (hooks, `endpoints.json`, endpoint handlers, programmatic datasources, custom types, form code-behind, lookup plugins, and tests) lives in the datasheet's canonical `code/` repository (`code/.git`, projected as `git:code`). There are no hidden runtime classpath plugins.
 
-- **`sdk` (`datasheet-sdk`):** Minimal contract library with Jackson as its only runtime dependency—containing SPI interfaces (`CellPlugin`, `DatasheetTypePlugin`, `DatasourcePlugin`, `RestEndpointPlugin`, `FormCodeBehindPlugin`), `FormCodeBehindHandlerCache`, DTOs, SemVer utilities (`SemanticVersion`, `VersionInfo`, `SdkVersion`), `CellUri`, and `RestCellContext`. Plugins cannot couple to Vert.x, HikariCP, JDBC drivers, or JGit, and compiled JARs run identically against `LocalCellContext` (in-process) or `RestCellContext` (HTTP with Bearer JWT and `X-Datasheet-Tx`).
+- **`sdk` (`datasheet-sdk`):** Minimal contract library with Jackson as its only runtime dependency—containing SPI interfaces (`CellPlugin`, `DatasheetTypePlugin`, `DatasourcePlugin`, `RestEndpointPlugin`, `FormCodeBehindPlugin`, `ReportCodeBehindPlugin`), `FormCodeBehindHandlerCache`, `ReportCodeBehindHandlerCache`, DTOs, SemVer utilities (`SemanticVersion`, `VersionInfo`, `SdkVersion`), `CellUri`, and `RestCellContext`. Plugins cannot couple to Vert.x, HikariCP, JDBC drivers, or JGit, and compiled JARs run identically against `LocalCellContext` (in-process) or `RestCellContext` (HTTP with Bearer JWT and `X-Datasheet-Tx`).
 - **Uniform Worker HTTP Contract (`ds-runtime-jvm`, `ds-runtime-python`, `ds-runtime-js`):**
-  - `GET /health` — runtime type, `sdkVersion` (JVM), capability-grouped plugin lists (`plugins`, `restEndpoints`, `datasources`, `typePlugins`, `formPlugins`), and loaded artifact keys.
+  - `GET /health` — runtime type, `sdkVersion` (JVM), capability-grouped plugin lists (`plugins`, `restEndpoints`, `datasources`, `typePlugins`, `formPlugins`, `reportPlugins`), and loaded artifact keys.
   - `POST /artifacts/load` — base64-encoded `.jar`, `.py`, or `.js` bundles keyed by `<repo>@<commitHash>` into isolated loaders/namespaces.
-  - `POST /invoke/{plugin}`, `/endpoint/{plugin}`, `/datasource/{plugin}`, `/type/{plugin}`, `/form/{plugin}` — honors `X-Plugin-Artifact`, resolves `X-Cell-Api-Url` callbacks, checks optional `X-Worker-Secret`, and forwards `X-Cell-Auth` / `Authorization` Bearer JWTs and `transactionId`.
+  - `POST /invoke/{plugin}`, `/endpoint/{plugin}`, `/datasource/{plugin}`, `/type/{plugin}`, `/form/{plugin}`, `/report/{plugin}` — honors `X-Plugin-Artifact`, resolves datasheet-scoped `X-Cell-Api-Url` callbacks, checks optional `X-Worker-Secret`, and forwards `X-Cell-Auth` / `Authorization` Bearer JWTs and `transactionId`.
+  - Live debug routes (`/_debug/*`): `POST /_debug/{enable,disable}` on `worker-js` (`node:inspector`), and `GET /_debug/events` + `POST /_debug/{enable,disable,breakpoints,options,command,variables,evaluate}` on `worker-python` (`sys.settrace`), gated by `DATASHEET_WORKER_DEBUG_ALLOWED`.
   - **`worker`:** JDK `HttpServer` + Virtual Threads fat JAR (`cell-worker.jar`) with commit-scoped `URLClassLoader` isolation (`PluginJarLoader`).
   - **`worker-python`:** Zero-dependency Python `ThreadingHTTPServer` (`worker.py`, `cell_context.py`) using `importlib` commit isolation and `contextvars` context proxies.
   - **`worker-js`:** Zero-dependency Node.js `http` server (`worker.js`, `cell-context.js`) using isolated module loading and `AsyncLocalStorage` context proxies.
@@ -542,12 +569,13 @@ All executable datasheet code (hooks, `endpoints.json`, endpoint handlers, progr
 | --- | --- | --- |
 | **Transactions (2PC / XA)** | `TransactionCoordinator`, `TxBranchManager`, `TxWriteAheadLog` | Coordinates `XADataSource` (`XAResource`) and non-XA JDBC branches plus peer callbacks; Phase 1 abort rolls back all branches (`409`), backed by an fsynced CRC32 WAL (`tx-wal/2pc-wal.log`) with startup/periodic in-doubt recovery and atomic compaction. |
 | **Streaming & Codecs** | `GridEventBus`, `PayloadCodec` | Dual SSE (`/stream/events`) + WebSocket (`/ws/grid`) push, `204` `/heartbeat`, and symmetric JSON/CBOR/MessagePack encoding. |
-| **Code Workspace & Endpoints** | `CodeWorkspaceManager`, `CodeWorkspaceWatcher`, `SdkBundleMaterializer`, `LocalIdeLauncher`, `EndpointDispatcher` | Manages `code/`, offline `.sdk/`, `LIVE` hot-reload, SHA-256 conflict checks, `javac`/Maven builds, loopback Open-in-IDE, `/endpoints/*` dispatch, and OpenAPI. |
-| **Schemas, Migrations & SQL** | `LiquibaseMigrationService`, `LookupService`, `DatasheetTypeService`, `SqlSessionManager` | Liquibase DDL with pre-drop archival, FK/manual lookups, custom `DatasheetTypePlugin`s & auto-UUID PKs, and non-pooled SQL sessions. |
-| **Views & ERDs** | `DerivedDefinitionTranslator`, `ViewParameterSupport`, `ErdService`, `ErdLayoutEngine`, `ErdExportService` | Loss-aware SQL/Graph/QBE translation with positional `?` bindings; database ERD layout and HTML/PDF/DOCX/DOC/SVG export. |
-| **Forms, Apps & Reports** | `FormService`, `SubformQueryService`, `FormViewWriteService`, `EndpointFormGenerator`, `ApplicationService`, `PwaSupport`, `ApplicationPackageService`, `ReportExecutionEngine`, `ReportExportService` | Grid forms, zero-eval subform predicates (`FormPredicateEvaluator` / `form-expr.js`), View write-back, endpoint-calling forms, PWA/icon/bundle packaging, and 2D/3D report IR exported to HTML/PDF/DOCX/DOC/JSON. |
+| **Code Workspace, Debug & Endpoints** | `CodeWorkspaceManager`, `CodeWorkspaceWatcher`, `CodeDebugService`, `SdkBundleMaterializer`, `LocalIdeLauncher`, `EndpointDispatcher` | Manages `code/`, offline `.sdk/`, `LIVE` hot-reload, SHA-256 conflict checks, `javac`/Maven builds, loopback Open-in-IDE, live JDWP/`sys.settrace`/`node:inspector` debugging, `/endpoints/*` dispatch (`PLUGIN`/`SQL`/`TABLE_RESOURCE`/`PROCEDURE`), and OpenAPI. |
+| **Schemas, SQL Objects & Migrations** | `LiquibaseMigrationService`, `SqlObjectService`, `DatabaseMigratorService`, `LookupService`, `DatasheetTypeService`, `SqlSessionManager` | Liquibase DDL with pre-drop archival, SQL views & stored procedures/functions, 5-target datastore/table/view migrations, FK/manual lookups, custom `DatasheetTypePlugin`s & auto-UUID PKs, and non-pooled SQL sessions. |
+| **Views, Updates & Editable ERDs** | `DerivedDefinitionTranslator`, `ViewParameterSupport`, `UpdateService`, `ErdService`, `ErdLayoutEngine`, `ErdExportService` | Loss-aware SQL/Graph/QBE translation with positional `?` bindings; `INSERT`/`UPDATE`/`MERGE`/`DELETE` Update pipelines; editable database ERD with DDL preview and HTML/PDF/DOCX/DOC/SVG export. |
+| **Forms, Apps & Reports** | `FormService`, `SubformQueryService`, `FormViewWriteService`, `EndpointFormGenerator`, `ApplicationService`, `PwaSupport`, `ApplicationPackageService`, `ReportExecutionEngine`, `ReportCodeBehindService`, `ReportExportService` | Grid forms, zero-eval subform predicates (`FormPredicateEvaluator` / `form-expr.js`), View write-back, endpoint-calling forms, PWA/icon/bundle packaging, classic & banded `GRID` reports with code-behind, and 2D/3D report IR exported to HTML/PDF/DOCX/DOC/JSON. |
+| **Backups & Transfers** | `DatasheetBackupService`, `DatasheetManager` | Full `.dsbackup.zip` backup/verify/restore (SQLite `VACUUM INTO`, managed embedded H2 `BACKUP TO`, external JDBC snapshots, files, `code/` Git history) and Cell-to-Cell push/pull (`COPY`/`MIGRATE`). |
 | **Datasource Renaming** | `DatasheetManager`, `DatasourceRenameSupport` | Atomic cascading renames across all 7 datasource kinds with transitive rename history returning HTTP `410 Gone`. |
-| **MCP Server** | `McpServerService`, `McpHttpTransport`, `McpStdioTransport`, `McpToolRegistry` | Transport-agnostic JSON-RPC 2.0 over HTTP/SSE/stdio; 50 tools across 9 `McpToolModule`s, `McpResourceProvider`, and `McpPromptProvider`. |
+| **MCP Server** | `McpServerService`, `McpHttpTransport`, `McpStdioTransport`, `McpToolRegistry` | Transport-agnostic JSON-RPC 2.0 over HTTP/SSE/stdio; 61 tools across 10 `McpToolModule`s, `McpResourceProvider`, and `McpPromptProvider`. |
 | **Modular Web Frontend** | `webroot/{shared,app,forms}/*`, `theme-init.js`, `txt-editor-tools.js` | Native ES modules, bundled CodeMirror (`datasheet/tools/codemirror-bundle/`), Light/Dark theming, and inline workspace panels. |
 
 ## License

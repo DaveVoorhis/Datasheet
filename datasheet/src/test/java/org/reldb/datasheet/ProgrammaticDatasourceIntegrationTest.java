@@ -500,7 +500,7 @@ class ProgrammaticDatasourceIntegrationTest {
 
             HttpResponse<String> restEndpointsRes = get(http, baseUrl + "/datasheets/default/api/v1/rest/cell-directory/resources/HostedEndpoints/rows");
             assertEquals(200, restEndpointsRes.statusCode(), restEndpointsRes.body());
-            assertEquals(8, JsonSupport.MAPPER.readTree(restEndpointsRes.body()).path("rows").size());
+            assertEquals(9, JsonSupport.MAPPER.readTree(restEndpointsRes.body()).path("rows").size());
 
             // 8b. REST summaries expose resolved live self-URL while raw config keeps portable template
             JsonNode cellInfoNode = JsonSupport.MAPPER.readTree(get(http, baseUrl + "/datasheets/default/api/v1/info").body());

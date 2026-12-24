@@ -99,7 +99,8 @@ class ReportsIntegrationAndPlaywrightTest {
                     "orders-fulfillment-trends",
                     "fx-currency-exposure",
                     "pricing-distribution-stats",
-                    "system-governance-catalog");
+                    "system-governance-catalog",
+                    "fulfillment-dispatch-sheet");
             assertEquals(expectedSeededIds.size(), info.path("reports").size());
             List<String> sysIds = new ArrayList<>();
             info.path("systemDatasources").forEach(n -> sysIds.add(n.path("id").asText()));
@@ -145,12 +146,17 @@ class ReportsIntegrationAndPlaywrightTest {
                     "orders-fulfillment-trends",
                     "fx-currency-exposure",
                     "pricing-distribution-stats",
-                    "system-governance-catalog")) {
+                    "system-governance-catalog",
+                    "fulfillment-dispatch-sheet")) {
                 HttpResponse<String> rHtml = http.send(
                         HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/reports/" + reportId + "/render?format=html")).GET().build(),
                         HttpResponse.BodyHandlers.ofString());
                 assertEquals(200, rHtml.statusCode(), "HTML failed for " + reportId);
                 assertTrue(rHtml.body().contains("Plotly.newPlot"));
+                if ("fulfillment-dispatch-sheet".equals(reportId)) {
+                    assertTrue(rHtml.body().contains("AT_RISK"), "Expected code-behind AT_RISK flag in " + reportId);
+                    assertTrue(rHtml.body().contains("ON_TRACK"), "Expected code-behind ON_TRACK flag in " + reportId);
+                }
             }
 
             // Verify parameterized runtime override narrows 'pricing-distribution-stats' rows

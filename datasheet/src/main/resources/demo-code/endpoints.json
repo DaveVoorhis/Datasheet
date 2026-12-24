@@ -80,6 +80,16 @@
       "datasourceId": "inventory",
       "tableName": "Inventory",
       "description": "Delete an Inventory item through hook-guarded DELETE"
+    },
+    {
+      "endpointId": "ep-quote-freight",
+      "method": "GET",
+      "pathTemplate": "/fulfillment/freight-quote",
+      "handlerKind": "PROCEDURE",
+      "datasourceId": "fulfillment",
+      "tableName": "CalculateFreightQuote",
+      "defaultParams": { "P1": "EXPRESS", "P2": 12.5, "P3": true },
+      "description": "Calculate a freight quote using the H2 CalculateFreightQuote stored function"
     }
   ]
 }

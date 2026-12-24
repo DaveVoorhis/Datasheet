@@ -100,7 +100,7 @@ class RestIntegrationTest {
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, epRowsRes.statusCode(), epRowsRes.body());
             QueryResult epRows = JsonSupport.MAPPER.readValue(epRowsRes.body(), QueryResult.class);
-            assertEquals(8, epRows.rowCount());
+            assertEquals(9, epRows.rowCount());
 
             // Disable ep-get-quote -> 404, then re-enable -> 200
             HttpResponse<String> disableRes = http.send(

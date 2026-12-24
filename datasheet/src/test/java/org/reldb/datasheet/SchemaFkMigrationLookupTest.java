@@ -435,6 +435,8 @@ class SchemaFkMigrationLookupTest {
             assertEquals("US", fkOpts.get(0).get("values").get("region").asText());
             assertEquals("WEST-1", fkOpts.get(0).get("values").get("wh_code").asText());
 
+            int baselineLookups = JsonSupport.MAPPER.readTree(get(http, baseUrl + "/datasheets/default/api/v1/lookups").body()).get("lookups").size();
+
             // 3. Manual STATIC lookup on shipments.priority
             assertEquals(200, putJson(http, baseUrl + "/datasheets/default/api/v1/lookups", Map.of(
                     "datasourceId", "inventory",
@@ -518,13 +520,13 @@ class SchemaFkMigrationLookupTest {
             assertEquals(200, exportDs.statusCode());
             JsonNode manifestLookups = JsonSupport.MAPPER.readTree(exportDs.body()).get("lookups");
             assertNotNull(manifestLookups);
-            assertEquals(4, manifestLookups.size());
+            assertEquals(baselineLookups + 4, manifestLookups.size());
 
             // Create blank workspace 'clean-ws' -> lookups isolated from 'default'
             assertEquals(201, postJson(http, baseUrl + "/api/v1/datasheets", Map.of(
                     "id", "clean-ws", "name", "Clean")).statusCode());
             assertEquals(0, JsonSupport.MAPPER.readTree(get(http, baseUrl + "/datasheets/clean-ws/api/v1/lookups").body()).get("lookups").size());
-            assertEquals(4, JsonSupport.MAPPER.readTree(get(http, baseUrl + "/datasheets/default/api/v1/lookups").body()).get("lookups").size());
+            assertEquals(baselineLookups + 4, JsonSupport.MAPPER.readTree(get(http, baseUrl + "/datasheets/default/api/v1/lookups").body()).get("lookups").size());
         }
     }
 

@@ -156,7 +156,7 @@ class SystemDatasourceIntegrationTest {
             QueryResult page1 = JsonSupport.MAPPER.readValue(page1Res.body(), QueryResult.class);
             assertEquals(3, page1.rowCount());
             assertTrue(page1.getPageInfo().hasMore());
-            assertEquals(8L, page1.getPageInfo().totalCount());
+            assertEquals(9L, page1.getPageInfo().totalCount());
 
             HttpResponse<String> page2Res = sendGet(http, baseA + "/datasheets/default/api/v1/system/tables/Endpoints/rows?limit=3&cursor="
                     + page1.getPageInfo().nextCursor());

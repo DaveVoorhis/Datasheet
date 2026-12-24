@@ -22,6 +22,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.reldb.datasheet.server.CellEngineServer;
 
@@ -262,11 +263,19 @@ class DatasourceRenameIntegrationTest {
                         Map.of("newId", "pricing-logic"));
                 assertEquals("git:pricing-logic", gitRename.path("newId").asText());
                 JsonNode hooksRes = getJson(http, providerUrl + "/datasheets/default/api/v1/logic/hooks");
-                assertEquals("core-db", hooksRes.path("hooks").get(0).path("datasourceId").asText());
+                JsonNode priceHook = findInArray(hooksRes.path("hooks"), "hookId", "hook-price-guard");
+                assertEquals("core-db", priceHook.path("datasourceId").asText());
 
                 // Verify Lookups updated both datasourceId/targetDatasourceId -> core-db and gitRepo -> pricing-logic
                 JsonNode lkpsRes = getJson(http, providerUrl + "/datasheets/default/api/v1/lookups");
-                JsonNode firstLkp = lkpsRes.path("lookups").get(0);
+                JsonNode firstLkp = null;
+                for (JsonNode lkp : lkpsRes.path("lookups")) {
+                    if ("pricing-logic".equals(lkp.path("gitRepo").asText())) {
+                        firstLkp = lkp;
+                        break;
+                    }
+                }
+                assertNotNull(firstLkp, "Expected renamed lookup referencing gitRepo='pricing-logic': " + lkpsRes);
                 assertEquals("core-db", firstLkp.path("datasourceId").asText());
                 assertEquals("core-db", firstLkp.path("targetDatasourceId").asText());
                 assertEquals("pricing-logic", firstLkp.path("gitRepo").asText());

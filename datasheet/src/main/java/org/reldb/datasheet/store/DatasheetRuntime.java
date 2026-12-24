@@ -672,6 +672,10 @@ public final class DatasheetRuntime implements AutoCloseable {
             codeWorkspaceManager.activateWorkspace(id, getCodeDir(), null);
             registerCanonicalCodeGitRepo();
             DemoBootstrapper.seedDemoCodeWorkspace(codeWorkspaceManager);
+            DemoBootstrapper.seedDemoTypes(typeService);
+            DemoBootstrapper.seedDemoFulfillmentH2(
+                    dataDir, catalog, dataService, migrationService, sqlObjectService, typeService, lookupRegistry);
+            DemoBootstrapper.seedDemoFiles(dataDir, fileCatalog);
             DemoBootstrapper.bootstrap(new DemoBootstrapper.BootstrapContext(
                     id,
                     dataDir,
@@ -688,13 +692,12 @@ public final class DatasheetRuntime implements AutoCloseable {
                     hookRegistry,
                     manifestLoader,
                     runtimeMode));
-            DemoBootstrapper.seedDemoTypes(typeService);
             DemoBootstrapper.seedDemoForms(formService, runtimeMode);
             DemoBootstrapper.seedDemoReports(reportService);
             DemoBootstrapper.seedDemoApplications(applicationService);
             DemoBootstrapper.seedDemoUpdates(updateService);
             this.name = "Inventory & Finance Demo";
-            this.description = "Multi-datasource demo workspace: SQL FK schemas (inventory, finance), programmatic plugins, loopback REST APIs, linked ds:// feeds, SQL/Graph/QBE/parametric Views, diverse master-detail/code-behind/View/unbound Forms, deployable form-only Applications, and polyglot Git repos";
+            this.description = "Multi-datasource demo workspace: SQLite FK schemas (inventory, finance), managed H2 (fulfillment with Liquibase history, self-ref FK, auto-UUID, SQL views, stored routines), CSV/TXT/XLSX file datasources, programmatic plugins, loopback REST APIs, linked ds:// feeds, SQL/Graph/QBE/parametric/file+SQL Views, Updates, grouped Forms/Reports/Apps (including banded grid report & report code-behind), and polyglot Git repos";
             this.defaultDatasourceId = DemoBootstrapper.DEMO_DATASOURCE_ID;
         } else {
             this.name = "Default Datasheet";
@@ -748,6 +751,24 @@ public final class DatasheetRuntime implements AutoCloseable {
             if (!Files.exists(quoteFile) && !Files.exists(fxFile)) {
                 DemoBootstrapper.seedDemoCodeWorkspace(codeWorkspaceManager);
             }
+        }
+        try {
+            if (!catalog.exists(DemoBootstrapper.DEMO_FULFILLMENT_DATASOURCE_ID)) {
+                DemoBootstrapper.seedDemoTypes(typeService);
+                DemoBootstrapper.seedDemoFulfillmentH2(
+                        dataDir, catalog, dataService, migrationService, sqlObjectService, typeService, lookupRegistry);
+                changed = true;
+            }
+            if (fileCatalog.listConfigs().isEmpty()) {
+                DemoBootstrapper.seedDemoFiles(dataDir, fileCatalog);
+                changed = true;
+            }
+            if (fileCatalog.contains("regional-sales") && !derivedCatalog.contains("regional-sales-performance")) {
+                DemoBootstrapper.seedRegionalSalesPerformanceView(derivedCatalog, derivedDataService);
+                changed = true;
+            }
+        } catch (Exception e) {
+            log.warn("Skipped upgrading demo fulfillment/file resources in '{}': {}", id, e.getMessage());
         }
         if (changed) {
             persist();
@@ -888,6 +909,7 @@ public final class DatasheetRuntime implements AutoCloseable {
         for (DatasourceConfig sql : catalog.listConfigs()) {
             try {
                 catalog.checkpointSqliteIfOpen(sql.id());
+                catalog.checkpointH2IfOpen(sql.id());
             } catch (Exception e) {
                 log.debug("Failed checkpointing SQL datasource '{}' in '{}': {}", sql.id(), id, e.getMessage());
             }

@@ -58,14 +58,14 @@ A single Cell can host multiple live **Datasheets** at once, exposing the same w
 
 Whether data lives in a relational database, a flat file, a web API, or custom code, The Datasheet presents it through one consistent grid model — with the same schemas, filtering, sorting, permissions, and validated editing everywhere:
 
-- **SQL Databases** — connect SQLite, PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, or Sybase with tracked Liquibase schema migrations
+- **SQL Databases** — connect SQLite or H2 (both bundled), PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, or Sybase with tracked Liquibase schema migrations, native SQL views, stored procedures and functions, and an **Editable ERD**
 - **Files** — work directly with `.csv`, `.txt`, `.xls`, and `.xlsx` files without brittle import scripts
 - **External REST APIs** — connect JSON APIs manually or by importing an OpenAPI specification
 - **Linked `ds://` Feeds** — subscribe to live tables shared by other Datasheets or remote Cells
 - **Programmatic Sources** — back tables with custom Java, Python, or Node.js plugins
 - **Git Repositories** — browse commits, branches, and source files as queryable grids
-- **Views** — query and join across sources using SQL, a visual Relational Graph, or Query by Example (QBE), with optional runtime parameters
-- **Workspace Artifacts & System Registries** — even Forms, Summary Reports, Applications, and internal Cell registries can be inspected and queried as grids
+- **Views & Migrations** — query and join across sources using SQL, a visual Relational Graph, or Query by Example (QBE) with optional runtime parameters, and copy/migrate tables or convert between Datasheet Views and SQL Views via Liquibase
+- **Workspace Artifacts & System Registries** — even Forms, Summary Reports, Applications, and internal Cell registries can be inspected and queried as grids (organized into collapsible hierarchical sidebar groups)
 
 ![Visual Relational Graph View editor for orders-pipeline](assets/screenshots/view-graph-editor.png)
 
@@ -75,7 +75,7 @@ Whether data lives in a relational database, a flat file, a web API, or custom c
 
 Business logic belongs with the data it governs, not scattered across separate repos and deployment scripts. Validation hooks, custom column types, form and report logic, programmatic datasources, tests, and hosted REST endpoint definitions — written in **Java**, **Python**, or **Node.js** — all live inside each Datasheet's built-in Git repository and can be browsed right alongside your tables.
 
-Edit in the built-in Code Workbench or open the workspace directly in your own IDE. Changes hot-reload as you iterate, and once tested you can commit them to Git and pin execution to an exact commit for reproducible, auditable releases.
+Edit in the built-in Code Workbench or open the workspace directly in your own IDE — and step through Java, Python, and Node.js plugins directly with the built-in live **Code Debugger** (conditional breakpoints, logpoints, call stack, watches, and console evaluation). Changes hot-reload as you iterate, and once tested you can commit them to Git and pin execution to an exact commit for reproducible, auditable releases.
 
 ![Inline Code Workbench editing PriceGuardPlugin.java](assets/screenshots/code-workbench.png)
 
@@ -101,7 +101,9 @@ Examples of `ds://` URIs you can paste straight into the location bar:
 - `ds://local-cell/datasheets/default` — open a Datasheet workspace
 - `ds://local-cell/datasheets/default/inventory/Inventory` — browse a SQL table grid
 - `ds://local-cell/datasheets/default/inventory/sql` — open an interactive SQL session
-- `ds://local-cell/datasheets/default/inventory/erd` — view the database entity-relationship diagram
+- `ds://local-cell/datasheets/default/inventory/erd` — view and edit the database entity-relationship diagram
+- `ds://local-cell/datasheets/default/fulfillment/procedures/CalculateFreightQuote` — inspect and execute a stored function
+- `ds://local-cell/datasheets/default/file:regional-sales/regional-sales` — browse a CSV file datasource
 - `ds://local-cell/datasheets/default/views/inventory-stock-search?min_stock=50` — invoke a parameterized View
 - `ds://local-cell/datasheets/default/forms/order-entry-master-detail` — open a master-detail Form
 - `ds://local-cell/datasheets/default/reports/inventory-executive-summary` — open a Summary Report
@@ -128,7 +130,7 @@ Design grid-based forms and master-detail screens, bundle them into a versioned 
 
 ### Analytical Reports
 
-Build grouped, subtotalled reports with KPI summary bars, narrative sections, and 22 built-in 2D and 3D chart types — including interactive visualizations — and export them to PDF, Word (DOCX/DOC), standalone HTML, or JSON.
+Build grouped, subtotalled reports — in **Structured** mode or the visual **Banded Grid Designer** — with KPI summary bars, narrative sections, optional Java/Python/Node.js **code-behind**, and 22 built-in 2D and 3D chart types, and export them to PDF, Word (DOCX/DOC), standalone interactive HTML, or JSON.
 
 ![3D Inventory Multivariate Analytics summary report](assets/screenshots/report-3d-analytics.png)
 
@@ -136,7 +138,7 @@ Build grouped, subtotalled reports with KPI summary bars, narrative sections, an
 
 ### Hosted REST APIs
 
-Turn tables, parameterized SQL queries, or custom Java, Python, and Node.js handlers into live REST endpoints — complete with automatic OpenAPI 3.1 specs, JSON and binary (CBOR/MessagePack) support, and the same validation hooks and permissions as your UI.
+Turn tables, parameterized SQL queries, stored procedures and functions, or custom Java, Python, and Node.js handlers into live REST endpoints — complete with automatic OpenAPI 3.1 specs, JSON and binary (CBOR/MessagePack) support, and the same validation hooks and permissions as your UI.
 
 ![Hosted REST Endpoints registry grid in The Datasheet](assets/screenshots/hosted-endpoints.png)
 

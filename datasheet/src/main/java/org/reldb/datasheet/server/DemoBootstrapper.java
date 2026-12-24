@@ -7,9 +7,12 @@ import org.reldb.datasheet.app.ApplicationDefinition;
 import org.reldb.datasheet.app.ApplicationIconSupport;
 import org.reldb.datasheet.app.ApplicationRelease;
 import org.reldb.datasheet.app.ApplicationService;
+import org.reldb.datasheet.catalog.CreateTableRequest;
 import org.reldb.datasheet.catalog.DatasourceCatalog;
 import org.reldb.datasheet.catalog.DatasourceConfig;
+import org.reldb.datasheet.catalog.ForeignKeySpec;
 import org.reldb.datasheet.catalog.JdbcDataService;
+import org.reldb.datasheet.catalog.SqlObjectService;
 import org.reldb.datasheet.code.CodeWorkspaceManager;
 import org.reldb.datasheet.derived.DerivedDataService;
 import org.reldb.datasheet.derived.DerivedDatasourceCatalog;
@@ -20,6 +23,9 @@ import org.reldb.datasheet.derived.DerivedQbeSpec;
 import org.reldb.datasheet.endpoint.GitEndpointManifestLoader;
 import org.reldb.datasheet.execution.HookRegistry;
 import org.reldb.datasheet.execution.PluginHook;
+import org.reldb.datasheet.file.FileDatasourceCatalog;
+import org.reldb.datasheet.file.FileDatasourceConfig;
+import org.reldb.datasheet.file.FileDatasourceFormat;
 import org.reldb.datasheet.form.FormCell;
 import org.reldb.datasheet.form.FormCodeBehindConfig;
 import org.reldb.datasheet.form.FormColumn;
@@ -34,6 +40,9 @@ import org.reldb.datasheet.form.FormWidgetValidation;
 import org.reldb.datasheet.form.FormWriteTarget;
 import org.reldb.datasheet.form.SubformRef;
 import org.reldb.datasheet.git.GitRepositoryManager;
+import org.reldb.datasheet.lookup.ColumnLookupConfig;
+import org.reldb.datasheet.lookup.LookupRegistry;
+import org.reldb.datasheet.migration.LiquibaseMigrationService;
 import org.reldb.datasheet.programmatic.ProgrammaticDatasourceCatalog;
 import org.reldb.datasheet.programmatic.ProgrammaticDatasourceConfig;
 import org.reldb.datasheet.report.ReportAggregateType;
@@ -41,8 +50,16 @@ import org.reldb.datasheet.report.ReportBand;
 import org.reldb.datasheet.report.ReportBreakpoint;
 import org.reldb.datasheet.report.ReportChart;
 import org.reldb.datasheet.report.ReportChartType;
+import org.reldb.datasheet.report.ReportCodeBehindConfig;
 import org.reldb.datasheet.report.ReportColumn;
 import org.reldb.datasheet.report.ReportDefinition;
+import org.reldb.datasheet.report.ReportDefinitionMode;
+import org.reldb.datasheet.report.ReportGridBand;
+import org.reldb.datasheet.report.ReportGridBreakSection;
+import org.reldb.datasheet.report.ReportGridCell;
+import org.reldb.datasheet.report.ReportGridCellType;
+import org.reldb.datasheet.report.ReportGridLayout;
+import org.reldb.datasheet.report.ReportGridTrack;
 import org.reldb.datasheet.report.ReportPageSetup;
 import org.reldb.datasheet.report.ReportSection;
 import org.reldb.datasheet.report.ReportSectionPlacement;
@@ -66,12 +83,22 @@ import org.reldb.datasheet.type.DatasheetTypeService;
 import org.reldb.datasheet.update.UpdateCatalog;
 import org.reldb.datasheet.update.UpdateConfig;
 import org.reldb.datasheet.update.UpdateService;
+import org.apache.poi.ss.usermodel.FormulaEvaluator;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.reldb.datasheet.sdk.CellUri;
 import org.reldb.datasheet.sdk.ColumnMetadata;
 import org.reldb.datasheet.sdk.DatasheetType;
+import org.reldb.datasheet.sdk.LookupOption;
 
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.Statement;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -95,6 +122,7 @@ public final class DemoBootstrapper {
 
     public static final String DEMO_DATASOURCE_ID = "inventory";
     public static final String DEMO_FINANCE_DATASOURCE_ID = "finance";
+    public static final String DEMO_FULFILLMENT_DATASOURCE_ID = "fulfillment";
     public static final String DEMO_TABLE_NAME = "Inventory";
     public static final String DEMO_REPO_NAME = "code";
     public static final String DEMO_POLICIES_REPO_NAME = "ops-policies";
@@ -132,8 +160,8 @@ public final class DemoBootstrapper {
             "endpoints.json",
             "java/src/main/java/org/reldb/datasheet/workspace/hooks/PriceGuardPlugin.java",
             "java/src/test/java/org/reldb/datasheet/workspace/hooks/PriceGuardPluginTest.java",
-            "java/src/main/java/org/reldb/datasheet/workspace/forms/InventoryFormCodeBehindPlugin.java",
-            "java/src/test/java/org/reldb/datasheet/workspace/forms/InventoryFormCodeBehindPluginTest.java",
+            "java/src/main/java/org/reldb/datasheet/workspace/forms/inventory/catalog/InventoryFormCodeBehindPlugin.java",
+            "java/src/test/java/org/reldb/datasheet/workspace/forms/inventory/catalog/InventoryFormCodeBehindPluginTest.java",
             "java/src/main/java/org/reldb/datasheet/workspace/endpoints/InventoryQuotePlugin.java",
             "java/src/test/java/org/reldb/datasheet/workspace/endpoints/InventoryQuotePluginTest.java",
             "java/src/main/java/org/reldb/datasheet/workspace/datasources/FxRatesDatasourcePlugin.java",
@@ -142,6 +170,8 @@ public final class DemoBootstrapper {
             "java/src/main/java/org/reldb/datasheet/workspace/types/EmailTypePlugin.java",
             "java/src/main/java/org/reldb/datasheet/workspace/types/CurrencyTypePlugin.java",
             "java/src/test/java/org/reldb/datasheet/workspace/types/DatasheetTypePluginsTest.java",
+            "java/src/main/java/org/reldb/datasheet/workspace/reports/logistics/fulfillment/FulfillmentReportCodeBehindPlugin.java",
+            "java/src/test/java/org/reldb/datasheet/workspace/reports/logistics/fulfillment/FulfillmentReportCodeBehindPluginTest.java",
             "python/hooks/promo_guard.py",
             "python/tests/test_promo_guard.py",
             "js/hooks/sku-badge.js",
@@ -387,6 +417,442 @@ public final class DemoBootstrapper {
         seedRestDatasources(ctx.restCatalog());
         seedExposedAndLinkedDs(ctx);
         seedViews(ctx);
+    }
+
+    /**
+     * Seeds the managed embedded H2 {@code fulfillment} database demonstrating Liquibase-tracked
+     * table creation, a self-referential FK ({@code Carriers.parent_carrier_id}), auto-generated
+     * UUID primary keys ({@code Shipments.id}), custom type bindings ({@code EMAIL}, {@code CURRENCY}),
+     * manual {@code STATIC} column lookups, physical SQL views ({@code ActiveShipments},
+     * {@code CarrierCostSummary}), and H2 Java-alias stored routines ({@code CalculateFreightQuote},
+     * {@code GetShipmentsByRegion}).
+     */
+    public static void seedDemoFulfillmentH2(
+            Path datasheetDataDir,
+            DatasourceCatalog catalog,
+            JdbcDataService dataService,
+            LiquibaseMigrationService migrationService,
+            SqlObjectService sqlObjectService,
+            DatasheetTypeService typeService,
+            LookupRegistry lookupRegistry) throws Exception {
+        if (catalog == null || dataService == null || migrationService == null) {
+            return;
+        }
+        Path dbDir = datasheetDataDir.toAbsolutePath().normalize().resolve("db");
+        Files.createDirectories(dbDir);
+        if (!catalog.exists(DEMO_FULFILLMENT_DATASOURCE_ID)) {
+            catalog.register(DatasourceConfig.h2File(DEMO_FULFILLMENT_DATASOURCE_ID, "db/fulfillment"));
+        }
+
+        if (h2TableMissing(catalog, "Carriers")) {
+            migrationService.createTable(DEMO_FULFILLMENT_DATASOURCE_ID, new CreateTableRequest(
+                    "Carriers",
+                    List.of(
+                            new CreateTableRequest.ColumnSpec("id", DatasheetType.INTEGER, true, true, false, null, null),
+                            new CreateTableRequest.ColumnSpec("code", DatasheetType.STRING, false, false, false, null, null),
+                            new CreateTableRequest.ColumnSpec("name", DatasheetType.STRING, false, false, false, null, null),
+                            new CreateTableRequest.ColumnSpec("service_tier", DatasheetType.STRING, false, false, false, null, null),
+                            new CreateTableRequest.ColumnSpec("contact_email", DatasheetType.STRING, false, false, false, null, null, "EMAIL"),
+                            new CreateTableRequest.ColumnSpec("base_rate", DatasheetType.DECIMAL, false, false, false, null, null, "CURRENCY"),
+                            new CreateTableRequest.ColumnSpec("parent_carrier_id", DatasheetType.INTEGER, false, false, true, null, null)),
+                    List.of(new ForeignKeySpec(
+                            "fk_carriers_parent",
+                            List.of("parent_carrier_id"),
+                            "Carriers",
+                            List.of("id"),
+                            "SET NULL",
+                            "CASCADE"))));
+        }
+
+        if (h2TableMissing(catalog, "Shipments")) {
+            migrationService.createTable(DEMO_FULFILLMENT_DATASOURCE_ID, new CreateTableRequest(
+                    "Shipments",
+                    List.of(
+                            new CreateTableRequest.ColumnSpec("id", DatasheetType.UUID, true, false, false, null, null),
+                            new CreateTableRequest.ColumnSpec("tracking_number", DatasheetType.STRING, false, false, false, null, null),
+                            new CreateTableRequest.ColumnSpec("order_number", DatasheetType.STRING, false, false, false, null, null),
+                            new CreateTableRequest.ColumnSpec("carrier_id", DatasheetType.INTEGER, false, false, false, null, null),
+                            new CreateTableRequest.ColumnSpec("destination_region", DatasheetType.STRING, false, false, false, null, null),
+                            new CreateTableRequest.ColumnSpec("weight_kg", DatasheetType.DECIMAL, false, false, false, null, null),
+                            new CreateTableRequest.ColumnSpec("shipping_cost", DatasheetType.DECIMAL, false, false, false, null, null, "CURRENCY"),
+                            new CreateTableRequest.ColumnSpec("status", DatasheetType.STRING, false, false, false, null, null),
+                            new CreateTableRequest.ColumnSpec("priority_rating", DatasheetType.INTEGER, false, false, false, null, null),
+                            new CreateTableRequest.ColumnSpec("shipped_at", DatasheetType.TIMESTAMP, false, false, true, null, null),
+                            new CreateTableRequest.ColumnSpec("notes", DatasheetType.TEXT, false, false, true, null, null)),
+                    List.of(new ForeignKeySpec(
+                            "fk_shipments_carrier",
+                            List.of("carrier_id"),
+                            "Carriers",
+                            List.of("id"),
+                            "RESTRICT",
+                            "CASCADE"))));
+        }
+
+        long carriersCount = dataService.executeQuery(
+                DEMO_FULFILLMENT_DATASOURCE_ID, "SELECT COUNT(*) AS cnt FROM \"Carriers\"")
+                .getValue(0, "cnt").asLong();
+        if (carriersCount == 0) {
+            dataService.executeUpdate(DEMO_FULFILLMENT_DATASOURCE_ID,
+                    "INSERT INTO \"Carriers\" (\"id\", \"code\", \"name\", \"service_tier\", \"contact_email\", \"base_rate\", \"parent_carrier_id\") VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    1, "CAR-GLOBAL", "GlobalFreight Holdings", "FREIGHT", "dispatch@globalfreight.example", 35.00, null);
+            dataService.executeUpdate(DEMO_FULFILLMENT_DATASOURCE_ID,
+                    "INSERT INTO \"Carriers\" (\"id\", \"code\", \"name\", \"service_tier\", \"contact_email\", \"base_rate\", \"parent_carrier_id\") VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    2, "CAR-EMEA", "EuroSwift Express", "EXPRESS", "emea-ops@euroswift.example", 24.50, 1);
+            dataService.executeUpdate(DEMO_FULFILLMENT_DATASOURCE_ID,
+                    "INSERT INTO \"Carriers\" (\"id\", \"code\", \"name\", \"service_tier\", \"contact_email\", \"base_rate\", \"parent_carrier_id\") VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    3, "CAR-AMER", "TransAtlantic Parcel", "STANDARD", "support@transatlantic.example", 18.00, 1);
+            dataService.executeUpdate(DEMO_FULFILLMENT_DATASOURCE_ID,
+                    "INSERT INTO \"Carriers\" (\"id\", \"code\", \"name\", \"service_tier\", \"contact_email\", \"base_rate\", \"parent_carrier_id\") VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    4, "CAR-APAC", "Pacific Air Cargo", "EXPRESS", "cargo@pacificair.example", 29.00, 1);
+            try (Connection c = catalog.getConnection(DEMO_FULFILLMENT_DATASOURCE_ID);
+                 Statement st = c.createStatement()) {
+                st.execute("ALTER TABLE \"Carriers\" ALTER COLUMN \"id\" RESTART WITH 5");
+            }
+        }
+
+        long shipmentsCount = dataService.executeQuery(
+                DEMO_FULFILLMENT_DATASOURCE_ID, "SELECT COUNT(*) AS cnt FROM \"Shipments\"")
+                .getValue(0, "cnt").asLong();
+        if (shipmentsCount == 0) {
+            dataService.executeUpdate(DEMO_FULFILLMENT_DATASOURCE_ID,
+                    "INSERT INTO \"Shipments\" (\"id\", \"tracking_number\", \"order_number\", \"carrier_id\", \"destination_region\", \"weight_kg\", \"shipping_cost\", \"status\", \"priority_rating\", \"shipped_at\", \"notes\") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    java.util.UUID.fromString("11111111-1111-4111-8111-000000000001"),
+                    "SHP-2026-1001", "PO-2026-001", 2, "EMEA", 18.5, 86.13, "IN_TRANSIT", 4,
+                    java.sql.Timestamp.valueOf("2026-04-02 09:15:00"),
+                    "Air-express pallet cleared customs at Heathrow.");
+            dataService.executeUpdate(DEMO_FULFILLMENT_DATASOURCE_ID,
+                    "INSERT INTO \"Shipments\" (\"id\", \"tracking_number\", \"order_number\", \"carrier_id\", \"destination_region\", \"weight_kg\", \"shipping_cost\", \"status\", \"priority_rating\", \"shipped_at\", \"notes\") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    java.util.UUID.fromString("11111111-1111-4111-8111-000000000002"),
+                    "SHP-2026-1002", "PO-2026-002", 3, "AMER", 9.2, 40.08, "DELIVERED", 3,
+                    java.sql.Timestamp.valueOf("2026-04-04 14:40:00"),
+                    "Signed by Newark receiving dock.");
+            dataService.executeUpdate(DEMO_FULFILLMENT_DATASOURCE_ID,
+                    "INSERT INTO \"Shipments\" (\"id\", \"tracking_number\", \"order_number\", \"carrier_id\", \"destination_region\", \"weight_kg\", \"shipping_cost\", \"status\", \"priority_rating\", \"shipped_at\", \"notes\") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    java.util.UUID.fromString("11111111-1111-4111-8111-000000000003"),
+                    "SHP-2026-1003", "PO-2026-003", 3, "AMER", 26.0, 80.40, "DELAYED", 5,
+                    java.sql.Timestamp.valueOf("2026-04-06 07:30:00"),
+                    "Weather hold at regional hub; monitor SLA escalation.");
+            dataService.executeUpdate(DEMO_FULFILLMENT_DATASOURCE_ID,
+                    "INSERT INTO \"Shipments\" (\"id\", \"tracking_number\", \"order_number\", \"carrier_id\", \"destination_region\", \"weight_kg\", \"shipping_cost\", \"status\", \"priority_rating\", \"shipped_at\", \"notes\") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    java.util.UUID.fromString("11111111-1111-4111-8111-000000000004"),
+                    "SHP-2026-1004", "INT-2026-004", 4, "APAC", 12.0, 72.25, "PENDING", 4,
+                    null,
+                    "Awaiting Tokyo Annex consolidation window.");
+        }
+
+        if (typeService != null) {
+            typeService.assignColumnType(DEMO_FULFILLMENT_DATASOURCE_ID, "Carriers", "contact_email", "EMAIL");
+            typeService.assignColumnType(DEMO_FULFILLMENT_DATASOURCE_ID, "Carriers", "base_rate", "CURRENCY");
+            typeService.assignColumnType(DEMO_FULFILLMENT_DATASOURCE_ID, "Shipments", "shipping_cost", "CURRENCY");
+            typeService.setColumnAutoGenerated(DEMO_FULFILLMENT_DATASOURCE_ID, "Shipments", "id", true);
+        }
+
+        if (lookupRegistry != null) {
+            if (lookupRegistry.find(DEMO_FULFILLMENT_DATASOURCE_ID, "Shipments", "status").isEmpty()) {
+                lookupRegistry.register(new ColumnLookupConfig(
+                        null, DEMO_FULFILLMENT_DATASOURCE_ID, "Shipments", "status", "STATIC", false,
+                        null, null, null, List.of(), null, null, null, null,
+                        List.of(
+                                new LookupOption("PENDING", "Pending"),
+                                new LookupOption("IN_TRANSIT", "In Transit"),
+                                new LookupOption("DELIVERED", "Delivered"),
+                                new LookupOption("DELAYED", "Delayed"))));
+            }
+            if (lookupRegistry.find(DEMO_FULFILLMENT_DATASOURCE_ID, "Carriers", "service_tier").isEmpty()) {
+                lookupRegistry.register(new ColumnLookupConfig(
+                        null, DEMO_FULFILLMENT_DATASOURCE_ID, "Carriers", "service_tier", "STATIC", false,
+                        null, null, null, List.of(), null, null, null, null,
+                        List.of(
+                                new LookupOption("EXPRESS", "Express"),
+                                new LookupOption("STANDARD", "Standard"),
+                                new LookupOption("FREIGHT", "Freight"))));
+            }
+        }
+
+        if (sqlObjectService != null) {
+            if (h2ViewMissing(catalog, "ActiveShipments")) {
+                sqlObjectService.createView(DEMO_FULFILLMENT_DATASOURCE_ID, "ActiveShipments", """
+                        SELECT s."tracking_number",
+                               s."order_number",
+                               c."name" AS "carrier_name",
+                               c."service_tier",
+                               s."destination_region",
+                               s."weight_kg",
+                               s."shipping_cost",
+                               s."status",
+                               s."priority_rating",
+                               s."shipped_at"
+                        FROM "Shipments" s
+                        JOIN "Carriers" c ON s."carrier_id" = c."id"
+                        WHERE s."status" <> 'DELIVERED'
+                        ORDER BY s."priority_rating" DESC, s."tracking_number" ASC
+                        """, true);
+            }
+            if (h2ViewMissing(catalog, "CarrierCostSummary")) {
+                sqlObjectService.createView(DEMO_FULFILLMENT_DATASOURCE_ID, "CarrierCostSummary", """
+                        SELECT c."code" AS "carrier_code",
+                               c."name" AS "carrier_name",
+                               c."service_tier",
+                               COUNT(s."id") AS "shipment_count",
+                               COALESCE(SUM(s."shipping_cost"), 0) AS "total_shipping_cost"
+                        FROM "Carriers" c
+                        LEFT JOIN "Shipments" s ON s."carrier_id" = c."id"
+                        GROUP BY c."code", c."name", c."service_tier"
+                        ORDER BY c."code" ASC
+                        """, true);
+            }
+            if (h2RoutineMissing(catalog, "CalculateFreightQuote")) {
+                sqlObjectService.createProcedure(
+                        DEMO_FULFILLMENT_DATASOURCE_ID,
+                        "CalculateFreightQuote",
+                        "FUNCTION",
+                        """
+                                CREATE ALIAS "CalculateFreightQuote" AS $$
+                                import java.math.BigDecimal;
+                                import java.math.RoundingMode;
+                                @CODE
+                                BigDecimal calculateFreightQuote(String serviceTier, double weightKg, boolean express) {
+                                    String tier = serviceTier == null ? "STANDARD" : serviceTier.trim().toUpperCase();
+                                    double base = switch (tier) {
+                                        case "EXPRESS" -> 24.50;
+                                        case "FREIGHT" -> 35.00;
+                                        default -> 18.00;
+                                    };
+                                    double weight = Math.max(0.0, weightKg);
+                                    double perKg = "FREIGHT".equals(tier) ? 1.85 : 2.40;
+                                    double raw = (base + weight * perKg) * (express ? 1.25 : 1.0);
+                                    return BigDecimal.valueOf(raw).setScale(2, RoundingMode.HALF_UP);
+                                }
+                                $$
+                                """,
+                        true);
+            }
+            if (h2RoutineMissing(catalog, "GetShipmentsByRegion")) {
+                sqlObjectService.createProcedure(
+                        DEMO_FULFILLMENT_DATASOURCE_ID,
+                        "GetShipmentsByRegion",
+                        "PROCEDURE",
+                        """
+                                CREATE ALIAS "GetShipmentsByRegion" AS $$
+                                import java.sql.*;
+                                import org.h2.tools.SimpleResultSet;
+                                @CODE
+                                ResultSet getShipmentsByRegion(Connection conn, String region) throws SQLException {
+                                    SimpleResultSet rs = new SimpleResultSet();
+                                    rs.addColumn("tracking_number", Types.VARCHAR, 48, 0);
+                                    rs.addColumn("order_number", Types.VARCHAR, 48, 0);
+                                    rs.addColumn("carrier_name", Types.VARCHAR, 120, 0);
+                                    rs.addColumn("destination_region", Types.VARCHAR, 32, 0);
+                                    rs.addColumn("shipping_cost", Types.DOUBLE, 12, 2);
+                                    rs.addColumn("status", Types.VARCHAR, 32, 0);
+                                    boolean all = region == null || region.isBlank() || "ALL".equalsIgnoreCase(region.trim());
+                                    String sql = all
+                                            ? "SELECT s.\\"tracking_number\\", s.\\"order_number\\", c.\\"name\\", s.\\"destination_region\\", s.\\"shipping_cost\\", s.\\"status\\" FROM \\"Shipments\\" s JOIN \\"Carriers\\" c ON s.\\"carrier_id\\" = c.\\"id\\" ORDER BY s.\\"tracking_number\\""
+                                            : "SELECT s.\\"tracking_number\\", s.\\"order_number\\", c.\\"name\\", s.\\"destination_region\\", s.\\"shipping_cost\\", s.\\"status\\" FROM \\"Shipments\\" s JOIN \\"Carriers\\" c ON s.\\"carrier_id\\" = c.\\"id\\" WHERE UPPER(s.\\"destination_region\\") = UPPER(?) ORDER BY s.\\"tracking_number\\"";
+                                    try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                                        if (!all) {
+                                            ps.setString(1, region.trim());
+                                        }
+                                        try (ResultSet src = ps.executeQuery()) {
+                                            while (src.next()) {
+                                                rs.addRow(src.getString(1), src.getString(2), src.getString(3),
+                                                        src.getString(4), src.getDouble(5), src.getString(6));
+                                            }
+                                        }
+                                    }
+                                    return rs;
+                                }
+                                $$
+                                """,
+                        true);
+            }
+        }
+        log.debug("Seeded fulfillment H2 database '{}' at {}", DEMO_FULFILLMENT_DATASOURCE_ID, dbDir.resolve("fulfillment.mv.db"));
+    }
+
+    private static boolean h2TableMissing(DatasourceCatalog catalog, String tableName) throws Exception {
+        try (Connection c = catalog.getConnection(DEMO_FULFILLMENT_DATASOURCE_ID);
+             var ps = c.prepareStatement(
+                     "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = CURRENT_SCHEMA() AND UPPER(TABLE_NAME) = UPPER(?)")) {
+            ps.setString(1, tableName);
+            try (ResultSet rs = ps.executeQuery()) {
+                return !rs.next() || rs.getLong(1) == 0;
+            }
+        }
+    }
+
+    private static boolean h2ViewMissing(DatasourceCatalog catalog, String viewName) throws Exception {
+        try (Connection c = catalog.getConnection(DEMO_FULFILLMENT_DATASOURCE_ID);
+             var ps = c.prepareStatement(
+                     "SELECT COUNT(*) FROM INFORMATION_SCHEMA.VIEWS WHERE TABLE_SCHEMA = CURRENT_SCHEMA() AND UPPER(TABLE_NAME) = UPPER(?)")) {
+            ps.setString(1, viewName);
+            try (ResultSet rs = ps.executeQuery()) {
+                return !rs.next() || rs.getLong(1) == 0;
+            }
+        }
+    }
+
+    private static boolean h2RoutineMissing(DatasourceCatalog catalog, String routineName) throws Exception {
+        try (Connection c = catalog.getConnection(DEMO_FULFILLMENT_DATASOURCE_ID);
+             var ps = c.prepareStatement(
+                     "SELECT COUNT(*) FROM INFORMATION_SCHEMA.ROUTINES WHERE ROUTINE_SCHEMA = CURRENT_SCHEMA() AND UPPER(ROUTINE_NAME) = UPPER(?)")) {
+            ps.setString(1, routineName);
+            try (ResultSet rs = ps.executeQuery()) {
+                return !rs.next() || rs.getLong(1) == 0;
+            }
+        }
+    }
+
+    /**
+     * Seeds realistic CSV, TXT, and multi-sheet Excel (with formula and per-tab header offset)
+     * file datasources inside {@code <datasheetDataDir>/files/}.
+     */
+    public static void seedDemoFiles(Path datasheetDataDir, FileDatasourceCatalog fileCatalog) throws Exception {
+        if (fileCatalog == null) {
+            return;
+        }
+        Path filesDir = datasheetDataDir.toAbsolutePath().normalize().resolve("files");
+        Files.createDirectories(filesDir);
+
+        Path csvFile = filesDir.resolve("regional-sales.csv");
+        if (!Files.exists(csvFile)) {
+            Files.writeString(csvFile, """
+                    sale_id,quarter,region,sku,units_sold,revenue_usd
+                    SLS-201,2026-Q2,EMEA,SKU-1001,64,2880.00
+                    SLS-202,2026-Q2,AMER,SKU-1001,42,1890.00
+                    SLS-203,2026-Q2,EMEA,SKU-1002,28,3360.00
+                    SLS-204,2026-Q2,APAC,SKU-1002,19,2280.00
+                    SLS-205,2026-Q2,AMER,SKU-1003,11,2750.00
+                    SLS-206,2026-Q2,APAC,SKU-1004,95,7600.00
+                    """, StandardCharsets.UTF_8);
+        }
+        if (!fileCatalog.contains("regional-sales")) {
+            fileCatalog.register(new FileDatasourceConfig(
+                    "regional-sales",
+                    "files/regional-sales.csv",
+                    FileDatasourceFormat.CSV,
+                    false,
+                    true,
+                    ",",
+                    "UTF-8",
+                    "sale_id",
+                    "regional-sales",
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    "Quarterly regional unit sales and revenue CSV joined in regional-sales-performance View"));
+        }
+
+        Path txtFile = filesDir.resolve("dispatch-checklist.txt");
+        if (!Files.exists(txtFile)) {
+            Files.writeString(txtFile, """
+                    === Pre-Dispatch Warehouse Checklist (2026-Q2) ===
+                    1. Verify SKU-1001 calibration certificates before sealing LOC-LON pallets.
+                    2. Confirm SKU-1002 ESD foam inserts for air-express parcels.
+                    3. Inspect SKU-1003 carbon fiber enclosures for corner-impact protection.
+                    4. Check SKU-1004 relay pack lot numbers against QC release log.
+                    5. Reconcile active shipments in fulfillment.ActiveShipments before cutoff.
+                    6. Confirm customs invoices match finance.Invoices currency codes.
+                    7. Escalate any DELAYED shipment with priority_rating >= 5 to Ops Lead.
+                    8. Verify Newark Depot (LOC-NYC) dock appointment window.
+                    9. Archive signed bills of lading for Tokyo Annex (LOC-TYO).
+                    """, StandardCharsets.UTF_8);
+        }
+        if (!fileCatalog.contains("dispatch-checklist")) {
+            fileCatalog.register(new FileDatasourceConfig(
+                    "dispatch-checklist",
+                    "files/dispatch-checklist.txt",
+                    FileDatasourceFormat.TXT,
+                    false,
+                    false,
+                    null,
+                    "UTF-8",
+                    null,
+                    "dispatch-checklist",
+                    null,
+                    null,
+                    null,
+                    null,
+                    "TEXT",
+                    "Editable pre-dispatch checklist demonstrating TXT row view and full Text Editor mode"));
+        }
+
+        Path xlsxFile = filesDir.resolve("supplier-catalog.xlsx");
+        if (!Files.exists(xlsxFile)) {
+            try (XSSFWorkbook wb = new XSSFWorkbook()) {
+                Sheet priceSheet = wb.createSheet("PriceList");
+                Row banner = priceSheet.createRow(0);
+                banner.createCell(0).setCellValue("2026 Supplier Catalog — Volume Pricing (USD)");
+
+                Row hdr = priceSheet.createRow(1);
+                hdr.createCell(0).setCellValue("supplier_code");
+                hdr.createCell(1).setCellValue("sku");
+                hdr.createCell(2).setCellValue("unit_cost");
+                hdr.createCell(3).setCellValue("volume_discount_price");
+
+                Object[][] priceRows = {
+                        {"SUP-AERO", "SKU-1001", 34.00},
+                        {"SUP-OPTIX", "SKU-1002", 92.00},
+                        {"SUP-NORD", "SKU-1003", 195.00},
+                        {"SUP-OPTIX", "SKU-1004", 61.50}
+                };
+                for (int i = 0; i < priceRows.length; i++) {
+                    int rowIdx = i + 2;
+                    int excelRow = rowIdx + 1;
+                    Row r = priceSheet.createRow(rowIdx);
+                    r.createCell(0).setCellValue((String) priceRows[i][0]);
+                    r.createCell(1).setCellValue((String) priceRows[i][1]);
+                    r.createCell(2).setCellValue((Double) priceRows[i][2]);
+                    r.createCell(3).setCellFormula("ROUND(C" + excelRow + "*0.9,2)");
+                }
+
+                Sheet leadSheet = wb.createSheet("LeadTimes");
+                Row leadHdr = leadSheet.createRow(0);
+                leadHdr.createCell(0).setCellValue("supplier_code");
+                leadHdr.createCell(1).setCellValue("region");
+                leadHdr.createCell(2).setCellValue("standard_days");
+                leadHdr.createCell(3).setCellValue("express_days");
+
+                Object[][] leadRows = {
+                        {"SUP-AERO", "EMEA", 7, 2},
+                        {"SUP-OPTIX", "APAC", 14, 4},
+                        {"SUP-NORD", "AMER", 10, 3}
+                };
+                for (int i = 0; i < leadRows.length; i++) {
+                    Row r = leadSheet.createRow(i + 1);
+                    r.createCell(0).setCellValue((String) leadRows[i][0]);
+                    r.createCell(1).setCellValue((String) leadRows[i][1]);
+                    r.createCell(2).setCellValue((Integer) leadRows[i][2]);
+                    r.createCell(3).setCellValue((Integer) leadRows[i][3]);
+                }
+
+                FormulaEvaluator evaluator = wb.getCreationHelper().createFormulaEvaluator();
+                evaluator.evaluateAll();
+                try (OutputStream out = Files.newOutputStream(xlsxFile)) {
+                    wb.write(out);
+                }
+            }
+        }
+        if (!fileCatalog.contains("supplier-catalog")) {
+            fileCatalog.register(new FileDatasourceConfig(
+                    "supplier-catalog",
+                    "files/supplier-catalog.xlsx",
+                    FileDatasourceFormat.XLSX,
+                    false,
+                    true,
+                    null,
+                    "UTF-8",
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    Map.of("PriceList", new FileDatasourceConfig.SheetOffset(2, 1, true)),
+                    null,
+                    "Multi-sheet Excel workbook with formula pricing and per-tab PriceList header offset"));
+        }
     }
 
     private static void seedProgrammaticDatasources(ProgrammaticDatasourceCatalog programmaticCatalog, String runtimeMode) {
@@ -801,7 +1267,9 @@ public final class DemoBootstrapper {
                     "Materialized read-only SQL View highlighting SKUs approaching warehouse reorder thresholds",
                     DerivedDefinitionMode.SQL,
                     null,
-                    null), true);
+                    null,
+                    List.of(),
+                    "Inventory/Alerts"), true);
         }
 
         if (!derivedCatalog.contains("orders-pipeline")) {
@@ -838,7 +1306,9 @@ public final class DemoBootstrapper {
                     "Live Relational Graph View joining Orders and Locations",
                     DerivedDefinitionMode.GRAPH,
                     graphTranslated.graph(),
-                    null), false);
+                    null,
+                    List.of(),
+                    "Procurement/Orders"), false);
         }
 
         if (!derivedCatalog.contains("budget-utilization-qbe")) {
@@ -896,7 +1366,9 @@ public final class DemoBootstrapper {
                     "Materialized editable QBE View tracking quarterly CostCenter budget utilization",
                     DerivedDefinitionMode.QBE,
                     null,
-                    qbeSpec), true);
+                    qbeSpec,
+                    List.of(),
+                    "Finance/Budgets"), true);
         }
 
         if (!derivedCatalog.contains("inventory-eur-rates")) {
@@ -927,12 +1399,55 @@ public final class DemoBootstrapper {
                     "Cross-source View joining SQL Inventory (inventory) with programmatic prog:fx-rates (EUR)",
                     DerivedDefinitionMode.SQL,
                     null,
-                    null), true);
+                    null,
+                    List.of(),
+                    "Inventory/Pricing"), true);
         }
 
         if (!derivedCatalog.contains("inventory-stock-search")) {
             ctx.derivedDataService().createOrUpdate(buildInventoryStockSearchConfig(), false);
         }
+
+        seedRegionalSalesPerformanceView(derivedCatalog, ctx.derivedDataService());
+    }
+
+    public static void seedRegionalSalesPerformanceView(
+            DerivedDatasourceCatalog derivedCatalog,
+            DerivedDataService derivedDataService) throws Exception {
+        if (derivedCatalog == null || derivedDataService == null || derivedCatalog.contains("regional-sales-performance")) {
+            return;
+        }
+        derivedDataService.createOrUpdate(new DerivedDatasourceConfig(
+                "regional-sales-performance",
+                DerivedDatasourceConfig.DerivationKind.CROSS_SOURCE_SQL,
+                null,
+                List.of(
+                        new DerivedDatasourceConfig.DerivedInput("rs", "file:regional-sales", "regional-sales", Map.of()),
+                        new DerivedDatasourceConfig.DerivedInput("inv", DEMO_DATASOURCE_ID, "Inventory", Map.of())),
+                """
+                        SELECT rs.sale_id,
+                               rs.quarter,
+                               rs.region,
+                               inv.sku,
+                               inv.name,
+                               rs.units_sold,
+                               rs.revenue_usd,
+                               inv.stock AS current_stock,
+                               ROUND(CAST(rs.units_sold AS REAL) / NULLIF(inv.stock + rs.units_sold, 0), 3) AS sell_through_ratio
+                        FROM rs
+                        JOIN inv ON rs.sku = inv.sku
+                        ORDER BY rs.revenue_usd DESC
+                        """,
+                "sale_id",
+                false,
+                false,
+                true,
+                "Cross-source live View joining CSV file:regional-sales with SQL inventory.Inventory",
+                DerivedDefinitionMode.SQL,
+                null,
+                null,
+                List.of(),
+                "Fulfillment/Regional"), false);
     }
 
     /**
@@ -1275,7 +1790,7 @@ public final class DemoBootstrapper {
                         effectiveRuntime,
                         null,
                         null,
-                        null,
+                        "java/src/main/java/org/reldb/datasheet/workspace/forms/inventory/catalog/InventoryFormCodeBehindPlugin.java",
                         List.of("FORM_OPEN", "RECORD_CURRENT", "FIELD_CHANGE", "WIDGET_CLICK", "BEFORE_SAVE"),
                         List.of("price"),
                         Map.of("discountPct", 10, "restockDelta", 10))));
@@ -1480,7 +1995,64 @@ public final class DemoBootstrapper {
                                 null,
                                 null))),
                 Map.of()));
+
+        // 10. Fulfillment Dispatch form bound to H2 fulfillment / Shipments showcasing UUID, DATETIME, RATING, DIVIDER, TEXT_AREA & PROCEDURE endpoint call
+        saveIfMissing(formService, new FormDefinition(
+                "shipment-dispatch-form",
+                "Shipment Dispatch (H2 & Freight API)",
+                "Bound to H2 fulfillment / Shipments with auto-UUID, datetime, rating, divider, text area, FK + static lookups, CURRENCY, and hosted PROCEDURE endpoint",
+                DEMO_FULFILLMENT_DATASOURCE_ID,
+                "Shipments",
+                false,
+                true,
+                true,
+                List.of(FormColumn.fr(1), FormColumn.fr(1), FormColumn.fr(1)),
+                List.of(FormRow.auto(), FormRow.auto(), FormRow.auto(), FormRow.auto(), FormRow.auto(), FormRow.auto()),
+                List.of(
+                        FormCell.widget(0, 0, 1, 2, FormWidget.uuidInput("id", "Shipment ID (Auto-UUID)", true)),
+                        FormCell.widget(0, 2, required(FormWidget.textInput("tracking_number", "Tracking Number"))),
+                        FormCell.widget(1, 0, required(FormWidget.textInput("order_number", "Order Number"))),
+                        FormCell.widget(1, 1, required(FormWidget.lookup("carrier_id", "Carrier", DEMO_FULFILLMENT_DATASOURCE_ID, "Carriers", "id", "name"))),
+                        FormCell.widget(1, 2, required(FormWidget.textInput("destination_region", "Destination Region"))),
+                        FormCell.widget(2, 0, required(FormWidget.numberInput("weight_kg", "Weight (kg)"))),
+                        FormCell.widget(2, 1, required(FormWidget.numberInput("shipping_cost", "Shipping Cost"))),
+                        FormCell.widget(2, 2, required(FormWidget.textInput("status", "Status"))),
+                        FormCell.widget(3, 0, FormWidget.dateTimePicker("shipped_at", "Shipped At")),
+                        FormCell.widget(3, 1, FormWidget.rating("priority_rating", "Priority Rating", 5)),
+                        FormCell.widget(3, 2, withProps(
+                                FormWidget.badge("status", "Status Badge"),
+                                Map.of("colorMap", Map.of(
+                                        "PENDING", "#64748b",
+                                        "IN_TRANSIT", "#0284c7",
+                                        "DELIVERED", "#22c55e",
+                                        "DELAYED", "#ef4444")))),
+                        FormCell.widget(4, 0, 1, 3, FormWidget.divider()),
+                        FormCell.widget(5, 0, 1, 2, FormWidget.textArea("notes", "Dispatch Notes", 3)),
+                        FormCell.widget(5, 2, withProps(
+                                FormWidget.button("Calculate Freight Quote", "CALL_ENDPOINT"),
+                                Map.of(
+                                        "endpointPath", "/endpoints/fulfillment/freight-quote?P1=EXPRESS&P2={{weight_kg}}&P3=true",
+                                        "resultTitle", "Freight Quote (H2 Function)",
+                                        "resultFields", List.of(
+                                                Map.of("key", "returnValue", "label", "Quoted Freight", "format", "currency", "highlight", true),
+                                                Map.of("key", "executionTimeMs", "label", "Execution (ms)", "format", "integer")))))),
+                Map.of("recordLabelTemplate", "{{tracking_number}} — {{status}}")));
     }
+
+    private static final Map<String, String> DEMO_FORM_GROUPS = Map.ofEntries(
+            Map.entry("order-entry-master-detail", "Procurement/Orders"),
+            Map.entry("order-predicate-review", "Procurement/Orders"),
+            Map.entry("cost-center-budgets", "Finance/Budgets"),
+            Map.entry("inventory-manager-cb", "Inventory/Catalog"),
+            Map.entry("stock-search-view-form", "Inventory/Catalog"),
+            Map.entry("work-notes-form", "Tools"),
+            Map.entry("quick-quote-calculator", "Tools"),
+            Map.entry("stock-update-console", "Tools"),
+            Map.entry("orderitems-subform", "Subforms"),
+            Map.entry("location-detail-subform", "Subforms"),
+            Map.entry("invoices-subform", "Subforms"),
+            Map.entry("budget-lines-subform", "Subforms"),
+            Map.entry("shipment-dispatch-form", "Fulfillment/Dispatch"));
 
     private static List<Map<String, Object>> quoteResultFields() {
         return List.of(
@@ -1527,7 +2099,8 @@ public final class DemoBootstrapper {
                                 "orders-fulfillment-trends"),
                         true,
                         false,
-                        new ApplicationIconSupport.IconSpec("badge", "rounded", "boxes", "OP", "#2563EB", "#06B6D4", null)),
+                        new ApplicationIconSupport.IconSpec("badge", "rounded", "boxes", "OP", "#2563EB", "#06B6D4", null),
+                        "Workspace Consoles"),
                 demoApplication(
                         "finance-console",
                         "Finance Console",
@@ -1546,7 +2119,8 @@ public final class DemoBootstrapper {
                                 "fx-currency-exposure"),
                         true,
                         false,
-                        new ApplicationIconSupport.IconSpec("badge", "rounded", "chart", "FC", "#059669", "#14B8A6", null)),
+                        new ApplicationIconSupport.IconSpec("badge", "rounded", "chart", "FC", "#059669", "#14B8A6", null),
+                        "Workspace Consoles"),
                 demoApplication(
                         "warehouse-kiosk",
                         "Warehouse Stock Kiosk",
@@ -1570,7 +2144,8 @@ public final class DemoBootstrapper {
                                 "pricing-distribution-stats"),
                         true,
                         true,
-                        new ApplicationIconSupport.IconSpec("glyph", "circle", "gauge", "WK", "#0284C7", "#38BDF8", null)),
+                        new ApplicationIconSupport.IconSpec("glyph", "circle", "gauge", "WK", "#0284C7", "#38BDF8", null),
+                        "Workspace Consoles"),
                 demoApplication(
                         "quote-calculator",
                         "Quick Quote Tool",
@@ -1589,7 +2164,8 @@ public final class DemoBootstrapper {
                         List.of(),
                         false,
                         false,
-                        new ApplicationIconSupport.IconSpec("glyph", "rounded", "calculator", "QQ", "#7C3AED", "#EC4899", null)),
+                        new ApplicationIconSupport.IconSpec("glyph", "rounded", "calculator", "QQ", "#7C3AED", "#EC4899", null),
+                        "Focused Tools"),
                 demoApplication(
                         "work-notes-desk",
                         "Work Notes Desk",
@@ -1610,7 +2186,24 @@ public final class DemoBootstrapper {
                         List.of(),
                         true,
                         false,
-                        new ApplicationIconSupport.IconSpec("monogram", "square", "clipboard", "WN", "#D97706", "#F59E0B", null)));
+                        new ApplicationIconSupport.IconSpec("monogram", "square", "clipboard", "WN", "#D97706", "#F59E0B", null),
+                        "Focused Tools"),
+                demoApplication(
+                        "fulfillment-hub",
+                        "Fulfillment Dispatch Hub",
+                        "Carrier dispatch console backed by H2 SQL views, stored functions, banded grid reports, and report code-behind",
+                        "1.0.0",
+                        "manual",
+                        List.of(new ApplicationRelease(
+                                "1.0.0", "2026-04-12T09:00:00Z",
+                                "Initial H2 fulfillment dispatch and banded grid reporting console", "release", null)),
+                        "shipment-dispatch-form",
+                        existingForms(applicationService, "shipment-dispatch-form"),
+                        existingReports(applicationService, "fulfillment-dispatch-sheet"),
+                        true,
+                        false,
+                        new ApplicationIconSupport.IconSpec("badge", "rounded", "truck", "FH", "#0F766E", "#14B8A6", null),
+                        "Workspace Consoles"));
 
         int added = 0;
         for (ApplicationDefinition app : demoApps) {
@@ -1645,7 +2238,8 @@ public final class DemoBootstrapper {
             List<String> reportIds,
             boolean showNavigation,
             boolean readOnly,
-            ApplicationIconSupport.IconSpec iconSpec) {
+            ApplicationIconSupport.IconSpec iconSpec,
+            String group) {
         String iconUri = ApplicationIconSupport.generateIcon(id, name, description, iconSpec).dataUri();
         return new ApplicationDefinition(
                 id,
@@ -1663,7 +2257,8 @@ public final class DemoBootstrapper {
                 version,
                 releases,
                 null,
-                null);
+                null,
+                group);
     }
 
     private static boolean saveAppIfMissing(ApplicationService applicationService, ApplicationDefinition app) {
@@ -1681,7 +2276,14 @@ public final class DemoBootstrapper {
 
     private static void saveIfMissing(FormService formService, FormDefinition form) {
         if (formService.findForm(form.id()).isEmpty()) {
-            formService.saveForm(form);
+            String grp = DEMO_FORM_GROUPS.get(form.id());
+            FormDefinition effective = (grp != null && (form.group() == null || form.group().isBlank()))
+                    ? new FormDefinition(
+                            form.id(), form.title(), form.description(), form.datasourceId(), form.tableName(),
+                            form.readOnly(), form.allowFilter(), form.allowSort(), form.columns(), form.rows(),
+                            form.cells(), form.properties(), form.viewParameters(), form.writeTargets(), form.codeBehind(), grp)
+                    : form;
+            formService.saveForm(effective);
         }
     }
 
@@ -1749,7 +2351,8 @@ public final class DemoBootstrapper {
                         Map.of("name", "title", "location_code", "owner"),
                         List.of(),
                         false,
-                        "Insert low-stock alerts from the low-stock-alerts View into the WorkNotes programmatic plugin."),
+                        "Insert low-stock alerts from the low-stock-alerts View into the WorkNotes programmatic plugin.",
+                        "Inventory/Alerts"),
                 buildSyncInventoryUpdateConfig(),
                 new UpdateConfig(
                         "delete-orders-from-pipeline",
@@ -1762,7 +2365,21 @@ public final class DemoBootstrapper {
                         Map.of(),
                         List.of("id"),
                         false,
-                        "Delete Orders rows whose id appears in the orders-pipeline View."));
+                        "Delete Orders rows whose id appears in the orders-pipeline View.",
+                        "Procurement/Cleanup"),
+                new UpdateConfig(
+                        "log-delayed-shipments-work-notes",
+                        UpdateConfig.UpdateOperation.INSERT,
+                        DEMO_FULFILLMENT_DATASOURCE_ID,
+                        "ActiveShipments",
+                        Map.of(),
+                        "prog:work-notes",
+                        "WorkNotes",
+                        Map.of("tracking_number", "title", "destination_region", "owner"),
+                        List.of(),
+                        false,
+                        "Insert active shipment follow-up tasks from the fulfillment.ActiveShipments SQL view into WorkNotes.",
+                        "Fulfillment/Alerts"));
         int count = 0;
         for (UpdateConfig cfg : demoUpdates) {
             try {
@@ -1791,7 +2408,8 @@ public final class DemoBootstrapper {
                 null,
                 null,
                 List.of(new DerivedDatasourceConfig.ViewParameter(
-                        "min_stock", DatasheetType.INTEGER, "Min Stock", "Minimum units in stock", true, "20")));
+                        "min_stock", DatasheetType.INTEGER, "Min Stock", "Minimum units in stock", true, "20")),
+                "Inventory/Search");
     }
 
     private static UpdateConfig buildSyncInventoryUpdateConfig() {
@@ -1814,7 +2432,8 @@ public final class DemoBootstrapper {
                 mappings,
                 List.of(),
                 false,
-                "Merge matching rows from the parameterized inventory-stock-search View (:min_stock) back into Inventory, promoting high-stock items (stock >= 100) from Review to Active.");
+                "Merge matching rows from the parameterized inventory-stock-search View (:min_stock) back into Inventory, promoting high-stock items (stock >= 100) from Review to Active.",
+                "Inventory/Sync");
     }
 
     /**
@@ -1908,14 +2527,15 @@ public final class DemoBootstrapper {
         }
         String now = "2026-04-10T09:00:00Z";
         List<ReportDefinition> demoReports = List.of(
-                buildInventoryExecutiveSummaryReport(now),
-                buildFinanceBudgetAnalysisReport(now),
-                buildStock3DAnalyticsReport(now),
-                buildWarehouseStockHeatmapReport(now),
-                buildOrdersFulfillmentTrendsReport(now),
-                buildFxCurrencyExposureReport(now),
-                buildPricingDistributionStatsReport(now),
-                buildSystemGovernanceCatalogReport(now));
+                buildInventoryExecutiveSummaryReport(now).withGroup("Executive/Inventory"),
+                buildFinanceBudgetAnalysisReport(now).withGroup("Finance/Treasury"),
+                buildStock3DAnalyticsReport(now).withGroup("Executive/Inventory"),
+                buildWarehouseStockHeatmapReport(now).withGroup("Logistics/Fulfillment"),
+                buildOrdersFulfillmentTrendsReport(now).withGroup("Logistics/Fulfillment"),
+                buildFxCurrencyExposureReport(now).withGroup("Finance/Treasury"),
+                buildPricingDistributionStatsReport(now).withGroup("Executive/Inventory"),
+                buildSystemGovernanceCatalogReport(now).withGroup("Governance"),
+                buildFulfillmentDispatchSheetReport(now));
 
         int added = 0;
         for (ReportDefinition r : demoReports) {
@@ -3141,6 +3761,167 @@ public final class DemoBootstrapper {
                 Map.of("category", "Governance"),
                 ts,
                 ts);
+    }
+
+    private static ReportDefinition buildFulfillmentDispatchSheetReport(String ts) {
+        List<ReportColumn> cols = List.of(
+                new ReportColumn("tracking_number", "Tracking #", null, ReportValueFormat.TEXT, "$", null, "LEFT", 15.0, true, "ASC", 1, ReportAggregateType.COUNT),
+                new ReportColumn("order_number", "Order #", null, ReportValueFormat.TEXT, "$", null, "LEFT", 13.0, true, "NONE", null, ReportAggregateType.NONE),
+                new ReportColumn("carrier_name", "Carrier", null, ReportValueFormat.TEXT, "$", null, "LEFT", 20.0, true, "NONE", null, ReportAggregateType.NONE),
+                new ReportColumn("destination_region", "Region", null, ReportValueFormat.TEXT, "$", null, "CENTER", 10.0, true, "NONE", null, ReportAggregateType.NONE),
+                new ReportColumn("weight_kg", "Weight (kg)", null, ReportValueFormat.DECIMAL, "$", 1, "RIGHT", 11.0, true, "NONE", null, ReportAggregateType.SUM),
+                new ReportColumn("shipping_cost", "Freight Cost", null, ReportValueFormat.CURRENCY, "$", 2, "RIGHT", 12.0, true, "NONE", null, ReportAggregateType.SUM),
+                new ReportColumn("status", "Status", null, ReportValueFormat.TEXT, "$", null, "CENTER", 10.0, true, "NONE", null, ReportAggregateType.NONE),
+                new ReportColumn("sla_flag", "SLA Flag", null, ReportValueFormat.TEXT, "$", null, "CENTER", 9.0, true, "NONE", null, ReportAggregateType.NONE));
+
+        List<ReportChart> charts = List.of(
+                new ReportChart(
+                        "ship-cost-bar",
+                        "Active Freight Cost by Region",
+                        "Aggregated across fulfillment.ActiveShipments",
+                        ReportChartType.BAR,
+                        null, null, null,
+                        "destination_region", null, List.of("shipping_cost"), null,
+                        ReportAggregateType.SUM,
+                        "Region", "Freight Cost ($)", null,
+                        680, 280, false, true, List.of("#0f766e"),
+                        null, null, Map.of()));
+
+        List<ReportGridTrack> gridCols = List.of(
+                new ReportGridTrack("Tracking #", 15.0, "PERCENT", null, null, true),
+                new ReportGridTrack("Order #", 13.0, "PERCENT", null, null, true),
+                new ReportGridTrack("Carrier", 20.0, "PERCENT", null, null, true),
+                new ReportGridTrack("Weight (kg)", 11.0, "PERCENT", null, null, true),
+                new ReportGridTrack("Freight Cost", 12.0, "PERCENT", null, null, true),
+                new ReportGridTrack("Status", 14.0, "PERCENT", null, null, true),
+                new ReportGridTrack("SLA Flag", 15.0, "PERCENT", null, null, true));
+        ReportGridTrack autoRow = ReportGridTrack.defaultRow();
+
+        ReportGridBand reportHeader = new ReportGridBand(
+                "rh-dispatch", true, gridCols, List.of(autoRow, autoRow),
+                List.of(
+                        new ReportGridCell(0, 0, 1, 7, ReportGridCellType.LABEL, null, "{{report.title}}",
+                                null, null, null, null, null, null, null, null, null, null,
+                                "LEFT", "MIDDLE", 16, "BOLD", "NORMAL", "#FFFFFF", "#0F766E", "NONE", null, 10, Map.of()),
+                        new ReportGridCell(1, 0, 1, 7, ReportGridCellType.LABEL, null, "{{report.subtitle}}",
+                                null, null, null, null, null, null, null, null, null, null,
+                                "LEFT", "MIDDLE", 9, "NORMAL", "ITALIC", "#334155", "#F0FDFA", "BOTTOM", "#0F766E", 6, Map.of())),
+                null, "#0F766E", false, null, false, false, true, false, 0, 0);
+
+        ReportGridBand pageHeader = new ReportGridBand(
+                "ph-dispatch", true, gridCols, List.of(autoRow),
+                List.of(
+                        new ReportGridCell(0, 0, 1, 1, ReportGridCellType.LABEL, null, "Tracking #", null, null, null, null, null, null, null, null, null, null, "LEFT", "MIDDLE", 8, "BOLD", "NORMAL", "#0F172A", "#E2E8F0", "BOTTOM", "#94A3B8", 4, Map.of()),
+                        new ReportGridCell(0, 1, 1, 1, ReportGridCellType.LABEL, null, "Order #", null, null, null, null, null, null, null, null, null, null, "LEFT", "MIDDLE", 8, "BOLD", "NORMAL", "#0F172A", "#E2E8F0", "BOTTOM", "#94A3B8", 4, Map.of()),
+                        new ReportGridCell(0, 2, 1, 1, ReportGridCellType.LABEL, null, "Carrier", null, null, null, null, null, null, null, null, null, null, "LEFT", "MIDDLE", 8, "BOLD", "NORMAL", "#0F172A", "#E2E8F0", "BOTTOM", "#94A3B8", 4, Map.of()),
+                        new ReportGridCell(0, 3, 1, 1, ReportGridCellType.LABEL, null, "Weight (kg)", null, null, null, null, null, null, null, null, null, null, "RIGHT", "MIDDLE", 8, "BOLD", "NORMAL", "#0F172A", "#E2E8F0", "BOTTOM", "#94A3B8", 4, Map.of()),
+                        new ReportGridCell(0, 4, 1, 1, ReportGridCellType.LABEL, null, "Freight Cost", null, null, null, null, null, null, null, null, null, null, "RIGHT", "MIDDLE", 8, "BOLD", "NORMAL", "#0F172A", "#E2E8F0", "BOTTOM", "#94A3B8", 4, Map.of()),
+                        new ReportGridCell(0, 5, 1, 1, ReportGridCellType.LABEL, null, "Status", null, null, null, null, null, null, null, null, null, null, "CENTER", "MIDDLE", 8, "BOLD", "NORMAL", "#0F172A", "#E2E8F0", "BOTTOM", "#94A3B8", 4, Map.of()),
+                        new ReportGridCell(0, 6, 1, 1, ReportGridCellType.LABEL, null, "SLA Flag", null, null, null, null, null, null, null, null, null, null, "CENTER", "MIDDLE", 8, "BOLD", "NORMAL", "#0F172A", "#E2E8F0", "BOTTOM", "#94A3B8", 4, Map.of())),
+                null, "#94A3B8", false, null, false, false, true, true, 0, 0);
+
+        ReportGridBreakSection regionBreak = new ReportGridBreakSection(
+                "brk-region",
+                "destination_region",
+                "Destination Region",
+                "ASC",
+                false,
+                false,
+                false,
+                true,
+                new ReportGridBand(
+                        "bh-region", true, gridCols, List.of(autoRow),
+                        List.of(new ReportGridCell(0, 0, 1, 7, ReportGridCellType.LABEL, null, "Region: {{value}} ({{count}} active)",
+                                null, null, null, null, null, null, null, null, null, null,
+                                "LEFT", "MIDDLE", 9, "BOLD", "NORMAL", "#0F766E", "#CCFBF1", "BOTTOM", "#5EEAD4", 5, Map.of())),
+                        null, "#5EEAD4", false, null, false, false, true, false, 0, 0),
+                new ReportGridBand(
+                        "bf-region", true, gridCols, List.of(autoRow),
+                        List.of(
+                                new ReportGridCell(0, 0, 1, 3, ReportGridCellType.LABEL, null, "Region Subtotal", null, null, null, null, null, null, null, null, null, null, "RIGHT", "MIDDLE", 8, "SEMIBOLD", "NORMAL", "#334155", "#F8FAFC", "TOP_BOTTOM", "#CBD5E1", 4, Map.of()),
+                                new ReportGridCell(0, 3, 1, 1, ReportGridCellType.AGGREGATE, null, null, "weight_kg", null, ReportAggregateType.SUM, ReportValueFormat.DECIMAL, "$", 1, null, " kg", null, null, "RIGHT", "MIDDLE", 8, "BOLD", "NORMAL", "#0F172A", "#F8FAFC", "TOP_BOTTOM", "#CBD5E1", 4, Map.of()),
+                                new ReportGridCell(0, 4, 1, 1, ReportGridCellType.AGGREGATE, null, null, "shipping_cost", null, ReportAggregateType.SUM, ReportValueFormat.CURRENCY, "$", 2, null, null, null, null, "RIGHT", "MIDDLE", 8, "BOLD", "NORMAL", "#0F766E", "#F8FAFC", "TOP_BOTTOM", "#CBD5E1", 4, Map.of()),
+                                new ReportGridCell(0, 5, 1, 2, ReportGridCellType.AGGREGATE, null, null, "tracking_number", null, ReportAggregateType.COUNT, ReportValueFormat.INTEGER, "$", 0, null, " shipments", null, null, "CENTER", "MIDDLE", 8, "SEMIBOLD", "NORMAL", "#334155", "#F8FAFC", "TOP_BOTTOM", "#CBD5E1", 4, Map.of())),
+                        null, "#CBD5E1", false, null, false, false, true, false, 0, 0));
+
+        ReportGridBand bodyBand = new ReportGridBand(
+                "body-dispatch", true, gridCols, List.of(autoRow),
+                List.of(
+                        new ReportGridCell(0, 0, 1, 1, ReportGridCellType.FIELD, null, null, "tracking_number", null, null, ReportValueFormat.TEXT, "$", null, null, null, null, null, "LEFT", "MIDDLE", 8, "NORMAL", "NORMAL", "#0F172A", null, "INHERIT", null, 4, Map.of()),
+                        new ReportGridCell(0, 1, 1, 1, ReportGridCellType.FIELD, null, null, "order_number", null, null, ReportValueFormat.TEXT, "$", null, null, null, null, null, "LEFT", "MIDDLE", 8, "NORMAL", "NORMAL", "#0F172A", null, "INHERIT", null, 4, Map.of()),
+                        new ReportGridCell(0, 2, 1, 1, ReportGridCellType.FIELD, null, null, "carrier_name", null, null, ReportValueFormat.TEXT, "$", null, null, null, null, null, "LEFT", "MIDDLE", 8, "NORMAL", "NORMAL", "#0F172A", null, "INHERIT", null, 4, Map.of()),
+                        new ReportGridCell(0, 3, 1, 1, ReportGridCellType.FIELD, null, null, "weight_kg", null, null, ReportValueFormat.DECIMAL, "$", 1, null, null, null, null, "RIGHT", "MIDDLE", 8, "NORMAL", "NORMAL", "#0F172A", null, "INHERIT", null, 4, Map.of()),
+                        new ReportGridCell(0, 4, 1, 1, ReportGridCellType.FIELD, null, null, "shipping_cost", null, null, ReportValueFormat.CURRENCY, "$", 2, null, null, null, null, "RIGHT", "MIDDLE", 8, "NORMAL", "NORMAL", "#0F172A", null, "INHERIT", null, 4, Map.of()),
+                        new ReportGridCell(0, 5, 1, 1, ReportGridCellType.FIELD, null, null, "status", null, null, ReportValueFormat.TEXT, "$", null, null, null, null, null, "CENTER", "MIDDLE", 8, "NORMAL", "NORMAL", "#0F172A", null, "INHERIT", null, 4, Map.of()),
+                        new ReportGridCell(0, 6, 1, 1, ReportGridCellType.FIELD, null, null, "sla_flag", null, null, ReportValueFormat.TEXT, "$", null, null, null, null, null, "CENTER", "MIDDLE", 8, "BOLD", "NORMAL", "#B91C1C", null, "INHERIT", null, 4, Map.of())),
+                null, "#E2E8F0", true, "#F8FAFC", false, false, true, false, 0, 0);
+
+        ReportGridBand pageFooter = new ReportGridBand(
+                "pf-dispatch", true, gridCols, List.of(autoRow),
+                List.of(
+                        new ReportGridCell(0, 0, 1, 5, ReportGridCellType.LABEL, null, "Source: H2 fulfillment.ActiveShipments · Enriched by FulfillmentReportCodeBehindPlugin",
+                                null, null, null, null, null, null, null, null, null, null, "LEFT", "MIDDLE", 7, "NORMAL", "NORMAL", "#64748B", null, "TOP", "#CBD5E1", 4, Map.of()),
+                        new ReportGridCell(0, 5, 1, 2, ReportGridCellType.PAGE_NUMBER, null, "Page {{page}} of {{pages}}",
+                                null, null, null, null, null, null, null, null, null, null, "RIGHT", "MIDDLE", 7, "NORMAL", "NORMAL", "#64748B", null, "TOP", "#CBD5E1", 4, Map.of())),
+                null, "#CBD5E1", false, null, false, false, true, true, 0, 0);
+
+        ReportGridBand reportFooter = new ReportGridBand(
+                "rf-dispatch", true, gridCols, List.of(autoRow, autoRow),
+                List.of(
+                        new ReportGridCell(0, 0, 1, 2, ReportGridCellType.AGGREGATE, "Active Shipments", null, "tracking_number", null, ReportAggregateType.COUNT, ReportValueFormat.INTEGER, "$", 0, null, null, null, null, "CENTER", "MIDDLE", 10, "BOLD", "NORMAL", "#0F172A", "#F0FDFA", "BOX", "#99F6E4", 6, Map.of()),
+                        new ReportGridCell(0, 2, 1, 3, ReportGridCellType.AGGREGATE, "Total Weight (kg)", null, "weight_kg", null, ReportAggregateType.SUM, ReportValueFormat.DECIMAL, "$", 1, null, " kg", null, null, "CENTER", "MIDDLE", 10, "BOLD", "NORMAL", "#0F172A", "#F0FDFA", "BOX", "#99F6E4", 6, Map.of()),
+                        new ReportGridCell(0, 5, 1, 2, ReportGridCellType.AGGREGATE, "Total Freight Cost", null, "shipping_cost", null, ReportAggregateType.SUM, ReportValueFormat.CURRENCY, "$", 2, null, null, null, null, "CENTER", "MIDDLE", 10, "BOLD", "NORMAL", "#0F766E", "#F0FDFA", "BOX", "#99F6E4", 6, Map.of()),
+                        new ReportGridCell(1, 0, 1, 7, ReportGridCellType.CHART, null, null, null, null, null, null, null, null, null, null, "ship-cost-bar", null, "CENTER", "MIDDLE", 9, "NORMAL", "NORMAL", "#0F172A", "#FFFFFF", "NONE", null, 8, Map.of())),
+                null, "#99F6E4", false, null, false, false, true, false, 0, 0);
+
+        ReportGridLayout gridLayout = new ReportGridLayout(
+                reportHeader, pageHeader, List.of(regionBreak), bodyBand, pageFooter, reportFooter, true);
+
+        ReportSummaryBar summaryBar = new ReportSummaryBar(
+                true,
+                "Active Dispatch Totals",
+                "BOTTOM",
+                true,
+                List.of(
+                        new ReportSummaryMetric("dsp-cnt", "Active Shipments", "tracking_number", ReportAggregateType.COUNT, ReportValueFormat.INTEGER, "$", 0, null, null, "#0f766e"),
+                        new ReportSummaryMetric("dsp-wt", "Total Weight", "weight_kg", ReportAggregateType.SUM, ReportValueFormat.DECIMAL, "$", 1, null, " kg", "#0284c7"),
+                        new ReportSummaryMetric("dsp-cost", "Total Freight", "shipping_cost", ReportAggregateType.SUM, ReportValueFormat.CURRENCY, "$", 2, null, null, "#7c3aed")),
+                null);
+
+        ReportCodeBehindConfig codeBehind = new ReportCodeBehindConfig(
+                true,
+                "FulfillmentReportCodeBehindPlugin",
+                "jvm-inprocess",
+                null,
+                null,
+                "java/src/main/java/org/reldb/datasheet/workspace/reports/logistics/fulfillment/FulfillmentReportCodeBehindPlugin.java",
+                List.of("BEFORE_EXECUTE", "TRANSFORM_ROWS", "AFTER_EVALUATE"),
+                Map.of());
+
+        return new ReportDefinition(
+                "fulfillment-dispatch-sheet",
+                "Fulfillment Dispatch Sheet (Grid + Code-Behind)",
+                "Banded grid layout over H2 ActiveShipments view enriched with SLA flags",
+                "Demonstrates ReportDefinitionMode.GRID banded design, physical H2 SQL View input, and ReportCodeBehindPlugin SLA enrichment (AT_RISK vs ON_TRACK).",
+                DEMO_FULFILLMENT_DATASOURCE_ID,
+                "ActiveShipments",
+                Map.of(),
+                null,
+                new ReportPageSetup("A4", "LANDSCAPE", 14.0, 14.0, 14.0, 14.0, "MODERN", "#0f766e", "SANS"),
+                ReportBand.defaultHeader(),
+                ReportBand.defaultFooter(),
+                cols,
+                List.of(),
+                List.of(),
+                charts,
+                summaryBar,
+                Map.of("category", "Fulfillment"),
+                ts,
+                ts,
+                "Logistics/Fulfillment",
+                codeBehind,
+                ReportDefinitionMode.GRID,
+                gridLayout);
     }
 
     /**

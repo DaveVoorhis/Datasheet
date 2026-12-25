@@ -64,7 +64,7 @@ Datasheet/
 ├── worker/          # Isolated JVM worker (ds-runtime-jvm + Dockerfile)
 ├── worker-python/   # Zero-dependency Python worker (ds-runtime-python + Dockerfile)
 ├── worker-js/       # Zero-dependency Node.js worker (ds-runtime-js + Dockerfile)
-├── deploy/          # Multi-arch distribution builders, fetchJDKs.sh, updateVersion.sh, native launchers
+├── deploy/          # Multi-arch distribution builders, fetchJDKs.sh, release.sh, updateVersion.sh, native launchers
 ├── scripts/         # External backup, restore, and Cell-to-Cell migration scripts (Bash & PowerShell)
 └── datasheet/       # Vert.x Cell Engine, 11 GridDataProviders, Code Workbench, ERD, Forms/Apps/Reports, MCP & Web UI
 ```
@@ -77,7 +77,7 @@ Datasheet/
 - [worker/README.md](worker/README.md) — Isolated JVM worker (`ds-runtime-jvm`).
 - [worker-python/README.md](worker-python/README.md) — Python worker (`ds-runtime-python`).
 - [worker-js/README.md](worker-js/README.md) — Node.js worker (`ds-runtime-js`).
-- [deploy/README.md](deploy/README.md) — Multi-platform packaging, JDK fetching, and standalone app bundles.
+- [deploy/README.md](deploy/README.md) — Multi-platform packaging, JDK fetching, release automation, and standalone app bundles.
 
 See [Module Boundaries & Polyglot Runtime Architecture](#module-boundaries--polyglot-runtime-architecture) for why the SDK, polyglot workers, and engine are separated.
 

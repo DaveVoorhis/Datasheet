@@ -21,7 +21,7 @@ standalone applications built as datasheets.
 - `updateVersion.sh <new-version>`: Validates strict SemVer 2.0.0 syntax and updates the Maven project version across all modules (propagating into Engine & SDK runtime/UI version metadata).
 - `incrementVersion.sh [--dry-run]`: Reads the current `datasheet-parent` version from `pom.xml`, increments its minor version by 1 (e.g. `0.6.0` -> `0.7.0`), and invokes `updateVersion.sh`.
 - `uploadRelease.sh`: Generates `product/SHA256SUMS.txt` (with flat basenames) for matching `<AppName>-<version>-*` desktop and `StandAloneServer` archives, renders `RELEASE_NOTES.md`, and creates or updates a GitHub Release via the `gh` CLI.
-- `release.sh [--dry-run]`: Runs the full release workflow in sequence (`clearProduct.sh`, `buildProduct.sh`, `uploadRelease.sh`, and finally `incrementVersion.sh`), stopping immediately if any step fails (pass `--dry-run` to preview the steps without executing them).
+- `release.sh [--dry-run]`: Runs the full release workflow in sequence (`clearProduct.sh`, `buildProduct.sh`, `uploadRelease.sh`, `incrementVersion.sh`, commits the updated `pom.xml` files with `"Bump up version after release."`, and runs `git push`), stopping immediately if any step fails (pass `--dry-run` to preview the steps without executing them).
 - `RELEASE_NOTES.md`: Markdown release notes template expanded by `uploadRelease.sh` (`{{APP_NAME}}`, `{{VERSION}}`, `{{TAG}}`).
 
 ## Fetching JDK Targets (`fetchJDKs.sh`)
@@ -99,12 +99,12 @@ Prerequisite: install the [GitHub CLI](https://cli.github.com/) (`gh`) and sign 
 
 ### Automated Release
 
-To run the full release workflow in order (`clearProduct.sh`, `buildProduct.sh`, `uploadRelease.sh`, and finally `incrementVersion.sh`), stopping immediately if any script fails:
+To run the full release workflow in order (`clearProduct.sh`, `buildProduct.sh`, `uploadRelease.sh`, `incrementVersion.sh`, committing the updated `pom.xml` files with `"Bump up version after release."`, and pushing to the remote repository), stopping immediately if any step fails:
 
 ```bash
 cd deploy
 ./release.sh --dry-run          # preview the release steps without executing them
-./release.sh                    # clear, build, upload GitHub release, then bump minor version
+./release.sh                    # clear, build, upload GitHub release, bump minor version, commit & push pom.xml files
 ```
 
 ### Manual Steps (Drafts & Custom Options)

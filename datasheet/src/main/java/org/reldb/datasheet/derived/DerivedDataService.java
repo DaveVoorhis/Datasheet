@@ -83,10 +83,6 @@ public class DerivedDataService implements AutoCloseable {
         this.storageDir = initialStorageDir;
     }
 
-    public void clearMaterializedPools() {
-        materializedCatalog.clear();
-    }
-
     @Override
     public void close() {
         materializedCatalog.close();
@@ -1119,7 +1115,7 @@ public class DerivedDataService implements AutoCloseable {
         while (rs.next()) {
             Map<String, Object> row = new LinkedHashMap<>(count);
             for (int i = 1; i <= count; i++) {
-                row.put(cols.get(i - 1), rs.getObject(i));
+                row.put(cols.get(i - 1), JdbcDataService.materializeJdbcValue(rs.getObject(i)));
             }
             rows.add(row);
         }

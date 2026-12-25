@@ -22,6 +22,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
+import java.sql.SQLXML;
 import java.sql.Statement;
 import java.sql.Struct;
 import java.sql.Timestamp;
@@ -1307,6 +1308,55 @@ public class JdbcDataService {
         return "'" + raw.replace("'", "''") + "'";
     }
 
+    public static Object materializeJdbcValue(Object raw) throws SQLException {
+        return switch (raw) {
+            case null -> null;
+            case Clob clob -> {
+                try {
+                    long len = clob.length();
+                    yield len <= 0 ? "" : clob.getSubString(1, (int) Math.min(len, Integer.MAX_VALUE));
+                } finally {
+                    try {
+                        clob.free();
+                    } catch (SQLException | AbstractMethodError | UnsupportedOperationException ignored) {
+                    }
+                }
+            }
+            case Blob blob -> {
+                try {
+                    long len = blob.length();
+                    yield len <= 0 ? new byte[0] : blob.getBytes(1, (int) Math.min(len, Integer.MAX_VALUE));
+                } finally {
+                    try {
+                        blob.free();
+                    } catch (SQLException | AbstractMethodError | UnsupportedOperationException ignored) {
+                    }
+                }
+            }
+            case SQLXML xml -> {
+                try {
+                    yield xml.getString();
+                } finally {
+                    try {
+                        xml.free();
+                    } catch (SQLException | AbstractMethodError | UnsupportedOperationException ignored) {
+                    }
+                }
+            }
+            case Array array -> {
+                try {
+                    yield array.getArray();
+                } finally {
+                    try {
+                        array.free();
+                    } catch (SQLException | AbstractMethodError | UnsupportedOperationException ignored) {
+                    }
+                }
+            }
+            default -> raw;
+        };
+    }
+
     private static QueryResult toQueryResult(ResultSet rs) throws SQLException {
         ResultSetMetaData rsMeta = rs.getMetaData();
         int colCount = rsMeta.getColumnCount();
@@ -1319,7 +1369,7 @@ public class JdbcDataService {
         while (rs.next()) {
             Map<String, Object> row = new LinkedHashMap<>(colCount);
             for (int i = 1; i <= colCount; i++) {
-                row.put(columns.get(i - 1), rs.getObject(i));
+                row.put(columns.get(i - 1), materializeJdbcValue(rs.getObject(i)));
             }
             rows.add(row);
         }

@@ -7,7 +7,7 @@
     <parent>
         <groupId>org.reldb.datasheet</groupId>
         <artifactId>datasheet-parent</artifactId>
-        <version>0.10.0</version>
+        <version>0.11.0</version>
     </parent>
 
     <artifactId>datasheet</artifactId>

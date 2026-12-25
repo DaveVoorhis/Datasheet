@@ -638,21 +638,9 @@ body {
     overflow: hidden;
 }
 
-.workspace.has-workspace-panel .toolbar,
-.workspace.has-workspace-panel #plugin-strip,
-.workspace.has-workspace-panel #params-bar,
-.workspace.has-workspace-panel #grid-bar,
-.workspace.has-workspace-panel #grid-container,
-.workspace.has-workspace-panel #workspace-empty-view,
-.workspace.has-workspace-panel #exposed-resource-view,
-.workspace.has-workspace-panel #hook-detail-view,
-.workspace.has-workspace-panel #update-detail-view,
-.workspace.has-workspace-panel #app-detail-view,
-.workspace.has-workspace-panel #form-runtime-view,
-.workspace.has-workspace-panel #report-viewer-view,
-.workspace.has-workspace-panel #erd-viewer-view,
-.workspace.has-workspace-panel #txt-editor-view,
-.workspace.has-workspace-panel #pagination-bar {
+/* Hide all non-panel workspace chrome/views while a workspace panel is open,
+   leaving only the location bar, any active notification banner, and the open panel. */
+.workspace.has-workspace-panel > :not(.location-bar):not(#banner):not(.workspace-panel) {
     display: none !important;
 }
 

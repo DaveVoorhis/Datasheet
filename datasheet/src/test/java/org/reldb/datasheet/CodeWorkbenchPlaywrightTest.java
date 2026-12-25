@@ -17,6 +17,7 @@ import org.reldb.datasheet.config.CellConfig;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -479,5 +480,176 @@ class CodeWorkbenchPlaywrightTest {
         page.locator("#code-wb-close-btn").click();
 
         assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
+    @Test
+    void codeWorkbenchFillsAreaBelowLocationBarFromEveryDemoView() {
+        // 1. Stored procedure detail view: CalculateFreightQuote
+        Locator calcQuoteNav = page.locator("#sql-nav .nav-item[data-nav-key=\"sql-proc:fulfillment:CalculateFreightQuote\"]");
+        calcQuoteNav.click();
+        assertThat(page.locator("#sql-proc-detail-view")).isVisible();
+
+        page.locator("#open-code-workbench-btn").click();
+        assertThat(page.locator("#sql-proc-detail-view")).isHidden();
+        assertPanelFillsBelowLocationBar(page, "#code-workbench-panel", "CalculateFreightQuote -> Code Edit");
+
+        page.locator("#code-wb-close-btn").click();
+        assertThat(page.locator("#sql-proc-detail-view")).isVisible();
+
+        page.locator("#edit-sql-proc-btn").click();
+        assertThat(page.locator("#sql-proc-detail-view")).isHidden();
+        assertPanelFillsBelowLocationBar(page, "#sql-proc-modal", "CalculateFreightQuote -> Edit Routine");
+
+        page.locator("#sql-proc-modal [data-cm-action=\"workbench\"]").click();
+        assertThat(page.locator("#sql-proc-detail-view")).isHidden();
+        assertPanelFillsBelowLocationBar(page, "#code-workbench-panel", "Edit Routine -> Workbench");
+
+        page.locator("#code-wb-close-btn").click();
+        assertPanelFillsBelowLocationBar(page, "#sql-proc-modal", "Workbench Close -> Edit Routine");
+
+        page.locator("#sql-proc-modal-close").click();
+        assertThat(page.locator("#sql-proc-detail-view")).isVisible();
+
+        // 2. Stored procedure detail view: GetShipmentsByRegion
+        page.locator("#sql-nav .nav-item[data-nav-key=\"sql-proc:fulfillment:GetShipmentsByRegion\"]").click();
+        assertThat(page.locator("#sql-proc-detail-view")).isVisible();
+        page.locator("#code-nav .nav-item").first().click();
+        assertThat(page.locator("#sql-proc-detail-view")).isHidden();
+        assertPanelFillsBelowLocationBar(page, "#code-workbench-panel", "GetShipmentsByRegion -> Code Component");
+        page.locator("#code-wb-close-btn").click();
+
+        // 3. Sweep all other demo view types
+        List<Runnable> views = List.of(
+                () -> page.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory:Inventory\"]").click(),
+                () -> page.locator("#sql-nav .nav-item[data-nav-key=\"sql:fulfillment:ActiveShipments\"]").click(),
+                () -> {
+                    page.locator("#sql-nav .sql-erd-open-btn[data-nav-key=\"erd:fulfillment:ERD\"]").click();
+                    assertThat(page.locator("#erd-viewer-view")).isVisible();
+                },
+                () -> {
+                    page.locator("#file-nav .nav-item[data-nav-key=\"file:dispatch-checklist:dispatch-checklist\"]").click();
+                    page.locator("#txt-mode-text-btn").click();
+                    assertThat(page.locator("#txt-editor-view")).isVisible();
+                },
+                () -> page.locator("#derived-nav .nav-item[data-nav-key=\"views:low-stock-alerts\"]").click(),
+                () -> {
+                    page.locator("#updates-nav .nav-item[data-nav-key=\"updates:log-low-stock-work-notes\"]").click();
+                    assertThat(page.locator("#update-detail-view")).isVisible();
+                },
+                () -> {
+                    page.locator("#forms-nav .nav-item[data-nav-key=\"forms:inventory-manager-cb\"]").click();
+                    assertThat(page.locator("#form-runtime-view")).isVisible();
+                },
+                () -> {
+                    page.locator("#reports-nav .nav-item").first().click();
+                    assertThat(page.locator("#report-viewer-view")).isVisible();
+                },
+                () -> {
+                    page.locator("#apps-nav .nav-item").first().click();
+                    assertThat(page.locator("#app-detail-view")).isVisible();
+                },
+                () -> {
+                    page.locator("#exposed-resources-nav .nav-item").first().click();
+                    assertThat(page.locator("#exposed-resource-view")).isVisible();
+                },
+                () -> page.locator("#endpoints-nav .nav-item[data-nav-key=\"endpoints:cell:system:Endpoints\"]").click(),
+                () -> {
+                    page.locator("#hooks-list .nav-item[data-hook-id=\"hook-price-guard\"]").click();
+                    assertThat(page.locator("#hook-detail-view")).isVisible();
+                },
+                () -> {
+                    page.locator("#loc-home-btn").click();
+                    assertThat(page.locator("#workspace-empty-view")).isVisible();
+                }
+        );
+        List<String> labels = List.of(
+                "SQL table (Inventory)",
+                "SQL view (ActiveShipments)",
+                "ERD viewer (fulfillment)",
+                "Plain text editor (dispatch-checklist)",
+                "Derived view (low-stock-alerts)",
+                "Update detail (log-low-stock-work-notes)",
+                "Form runtime (inventory-manager-cb)",
+                "Report viewer (first report)",
+                "Application detail (first app)",
+                "Shared ds:// detail (first exposed)",
+                "Hosted REST Endpoints",
+                "Hook detail (hook-price-guard)",
+                "Workspace Home (empty view)"
+        );
+
+        for (int i = 0; i < views.size(); i++) {
+            String label = labels.get(i);
+            views.get(i).run();
+            page.locator("#open-code-workbench-btn").click();
+            assertPanelFillsBelowLocationBar(page, "#code-workbench-panel", label);
+            page.locator("#code-wb-close-btn").click();
+        }
+
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void assertPanelFillsBelowLocationBar(Page page, String panelSelector, String contextLabel) {
+        assertThat(page.locator(panelSelector)).isVisible();
+        assertThat(page.locator("#banner")).isHidden();
+
+        Map<String, Object> layout = (Map<String, Object>) page.evaluate("""
+                (sel) => {
+                    const loc = document.querySelector('.location-bar');
+                    const ws = document.querySelector('main.workspace');
+                    const panel = document.querySelector(sel);
+                    const locRect = loc.getBoundingClientRect();
+                    const wsRect = ws.getBoundingClientRect();
+                    const panelRect = panel.getBoundingClientRect();
+                    const visibleUnexpected = [];
+                    for (const child of ws.children) {
+                        if (child.classList.contains('location-bar')
+                                || child.id === 'banner'
+                                || child.classList.contains('workspace-panel')) {
+                            continue;
+                        }
+                        if (getComputedStyle(child).display !== 'none') {
+                            visibleUnexpected.push(child.id || child.className || child.tagName);
+                        }
+                    }
+                    return {
+                        locBottom: locRect.bottom,
+                        locHeight: locRect.height,
+                        wsBottom: wsRect.bottom,
+                        wsHeight: wsRect.height,
+                        panelTop: panelRect.top,
+                        panelBottom: panelRect.bottom,
+                        panelHeight: panelRect.height,
+                        visibleUnexpected
+                    };
+                }
+                """, panelSelector);
+
+        assertNotNull(layout, "Expected layout metrics for [" + contextLabel + "]");
+        double locBottom = requireDouble(layout, "locBottom");
+        double locHeight = requireDouble(layout, "locHeight");
+        double wsBottom = requireDouble(layout, "wsBottom");
+        double wsHeight = requireDouble(layout, "wsHeight");
+        double panelTop = requireDouble(layout, "panelTop");
+        double panelBottom = requireDouble(layout, "panelBottom");
+        double panelHeight = requireDouble(layout, "panelHeight");
+        List<String> visibleUnexpected = (List<String>) layout.get("visibleUnexpected");
+        assertNotNull(visibleUnexpected, "Missing visibleUnexpected list for [" + contextLabel + "]");
+
+        String details = String.format(
+                "[%s] panel=%s locBottom=%.1f locHeight=%.1f wsBottom=%.1f wsHeight=%.1f panelTop=%.1f panelBottom=%.1f panelHeight=%.1f visibleUnexpected=%s",
+                contextLabel, panelSelector, locBottom, locHeight, wsBottom, wsHeight, panelTop, panelBottom, panelHeight, visibleUnexpected);
+
+        assertTrue(visibleUnexpected.isEmpty(), "Unexpected visible workspace siblings " + details);
+        assertTrue(Math.abs(panelTop - locBottom) <= 2.0, "Panel top does not align with location bar bottom " + details);
+        assertTrue(Math.abs(panelBottom - wsBottom) <= 2.0, "Panel bottom does not align with workspace bottom " + details);
+        assertTrue(panelHeight >= wsHeight - locHeight - 2.0, "Panel does not fill area below location bar " + details);
+    }
+
+    private static double requireDouble(Map<String, Object> map, String key) {
+        Object value = map.get(key);
+        assertNotNull(value, "Missing layout metric: " + key);
+        return ((Number) value).doubleValue();
     }
 }

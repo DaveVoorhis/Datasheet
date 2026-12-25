@@ -7,17 +7,12 @@ import {
     canAddColumns,
     canInsertOrDeleteRows,
     ensureTrailingBlankRow,
-    isFullyLoadedLocally,
     isServerPaginatedView,
-    resetPaginationState,
-    scheduleServerFilterReload,
     updatePaginationBar
 } from "./view-state.js";
 import {
     computeVirtualWindow,
     defaultColWidth,
-    findColumnLookup,
-    focusGridCell,
     getColWidth,
     getOrderedColumns,
     getProcessedRows,
@@ -25,30 +20,23 @@ import {
     hasActiveFiltersOrSort,
     hasRowIdentity,
     isColumnResizeActive,
-    isEditableView,
-    isNumericType,
     pruneSelectedRowPks,
-    setActiveCell,
     setColWidth,
     setColumnOrder,
     startColumnResize,
     toggleColumnSort,
     updateFilterBarControls,
     updateGridStats,
+    updateLayoutToggleControls,
     updateRowSelectionControls
 } from "./grid-model.js";
 import { createColumnDragController, createColumnDragHandle } from "./grid-col-dnd.js";
-import {
-    appendCellInputWithOptionalLookup,
-    applyStringValueToCellInput,
-    attachCellTextPopupButton,
-    attachDatalistForLookup,
-    closeLookupDropdown,
-    isStringAttributeColumn
-} from "./grid-lookups.js";
+import { closeLookupDropdown } from "./grid-lookups.js";
+import { createColumnFilterControl, populateExistingValueCell } from "./grid-cells.js";
 import { formatEditorsSummary } from "../shared/row-editing-utils.js";
 import { getFrontendClientId } from "./connection.js";
-import { commitDirtyEdits, deleteRow, renderPendingInsertRow, updateCommitButton } from "./grid-mutations.js";
+import { deleteRow, renderPendingInsertRow } from "./grid-mutations.js";
+import { renderRecordView, renderRecordViewBody } from "./record-view.js";
 
 const mainGridColDnd = createColumnDragController({
     getOrderedColNames: () => getOrderedColumns(state.schema).map(c => c.name),
@@ -66,6 +54,22 @@ export function renderGrid() {
     if (!schema) return;
     ensureTrailingBlankRow();
     els.gridBar.classList.remove("hidden");
+    updateLayoutToggleControls();
+
+    const isRecord = state.gridLayoutMode === "record";
+    if (els.dataGrid) {
+        els.dataGrid.classList.toggle("hidden", isRecord);
+    }
+    if (els.recordView) {
+        els.recordView.classList.toggle("hidden", !isRecord);
+    }
+    if (els.gridContainer) {
+        els.gridContainer.classList.toggle("is-record-mode", isRecord);
+    }
+    if (isRecord) {
+        renderRecordView();
+        return;
+    }
 
     const isEndpoints = state.activeView && state.activeView.kind === "endpoints";
     const isRestOps = state.activeView && state.activeView.kind === "rest-ops";
@@ -245,86 +249,7 @@ export function renderGrid() {
 
         for (const col of orderedColumns) {
             const thF = document.createElement("th");
-            const currentVal = state.colFilters[col.name] ?? "";
-
-            if (col.datasheetType === "BOOLEAN") {
-                const sel = document.createElement("select");
-                sel.className = "col-filter-select";
-                sel.ariaLabel = `Filter ${col.name}`;
-                if (currentVal) sel.classList.add("has-filter");
-                for (const [val, label] of [["", "All"], ["true", "True"], ["false", "False"]]) {
-                    const opt = document.createElement("option");
-                    opt.value = val;
-                    opt.textContent = label;
-                    if (val === currentVal) opt.selected = true;
-                    sel.appendChild(opt);
-                }
-                sel.addEventListener("change", () => {
-                    if (sel.value) state.colFilters[col.name] = sel.value;
-                    else delete state.colFilters[col.name];
-                    state.selectedRowIdx = null;
-                    state.activeCell = null;
-                    sel.classList.toggle("has-filter", Boolean(sel.value));
-                    updateFilterBarControls();
-                    renderGridBody();
-                    if (isServerPaginatedView()) {
-                        scheduleServerFilterReload();
-                    }
-                });
-                thF.appendChild(sel);
-            } else {
-                const fInput = document.createElement("input");
-                fInput.type = "text";
-                fInput.className = "col-filter-input";
-                fInput.dataset.colName = col.name;
-                fInput.ariaLabel = `Filter ${col.name}`;
-                fInput.placeholder = isNumericType(col.datasheetType) ? "e.g. >50, 10..99" : "Filter…";
-                fInput.title = "Filter by substring, !exclude, =null, !null, or > / >= / < / <= / min..max";
-                fInput.value = currentVal;
-                if (currentVal) fInput.classList.add("has-filter");
-                const filterLkp = findColumnLookup(col.name);
-                if (filterLkp) {
-                    attachDatalistForLookup(fInput, col.name, filterLkp, `col-filter-dl-${col.name}`);
-                }
-                fInput.addEventListener("input", () => {
-                    if (fInput.value) state.colFilters[col.name] = fInput.value;
-                    else delete state.colFilters[col.name];
-                    state.selectedRowIdx = null;
-                    state.activeCell = null;
-                    fInput.classList.toggle("has-filter", fInput.value !== "");
-                    updateFilterBarControls();
-                    renderGridBody();
-                    if (isServerPaginatedView()) {
-                        scheduleServerFilterReload();
-                    }
-                });
-                fInput.addEventListener("keydown", (e) => {
-                    if (e.key === "Escape") {
-                        if (fInput.value !== "") {
-                            fInput.value = "";
-                            delete state.colFilters[col.name];
-                            state.selectedRowIdx = null;
-                            state.activeCell = null;
-                            fInput.classList.remove("has-filter");
-                            updateFilterBarControls();
-                            renderGridBody();
-                            if (isServerPaginatedView()) {
-                                scheduleServerFilterReload();
-                            }
-                        } else {
-                            fInput.blur();
-                        }
-                    } else if (e.key === "Enter" && isServerPaginatedView() && !isFullyLoadedLocally()) {
-                        if (state.serverFilterTimer) {
-                            window.clearTimeout(state.serverFilterTimer);
-                            state.serverFilterTimer = null;
-                        }
-                        resetPaginationState();
-                        void appActions.reloadActiveViewRows({ preserveSchema: true, preserveFilterFocus: true });
-                    }
-                });
-                thF.appendChild(fInput);
-            }
+            thF.appendChild(createColumnFilterControl(col, { idPrefix: "col-filter-dl" }));
             trFilter.appendChild(thF);
             mainGridColDnd.attachFilterCell(thF, col.name, { canReorder: canReorderCols });
         }
@@ -351,6 +276,21 @@ export function renderGridBody() {
     const schema = state.schema;
     if (!schema) return;
     ensureTrailingBlankRow();
+
+    const isRecord = state.gridLayoutMode === "record";
+    if (els.dataGrid) {
+        els.dataGrid.classList.toggle("hidden", isRecord);
+    }
+    if (els.recordView) {
+        els.recordView.classList.toggle("hidden", !isRecord);
+    }
+    if (els.gridContainer) {
+        els.gridContainer.classList.toggle("is-record-mode", isRecord);
+    }
+    if (isRecord) {
+        renderRecordViewBody();
+        return;
+    }
 
     const prevActiveEl = document.activeElement;
     const activeNewRow = prevActiveEl && els.gridBody.contains(prevActiveEl) ? prevActiveEl.closest("tr.new-row") : null;
@@ -525,204 +465,21 @@ export function renderGridBody() {
 
         for (const col of orderedColumns) {
             const td = document.createElement("td");
-            if (isNumericType(col.datasheetType)) {
-                td.classList.add("num-cell");
-            } else if (col.datasheetType === "UUID") {
-                td.classList.add("uuid-cell");
-            }
-            const val = row[col.name];
-            const editKey = pkVal !== null ? `${pkVal}::${col.name}` : null;
-            const pendingEdit = editKey ? state.dirtyEdits.get(editKey) : null;
-            const displayVal = pendingEdit ? pendingEdit.value : val;
-            if (pendingEdit) {
-                td.classList.add("dirty");
-                if (isStaleRow) {
-                    td.classList.add("cell-stale");
-                }
-            }
-            if (state.activeCell && !state.activeCell.isNew && state.activeCell.rowIdx === rowIdx && state.activeCell.colName === col.name) {
-                tr.classList.add("is-active-row");
-                td.classList.add("is-active-cell");
-            }
-
-            if (state.activeView.kind === "git" && state.activeView.table === "Source_Files" && col.name === "content") {
-                const pre = document.createElement("div");
-                pre.className = "code-preview";
-                pre.textContent = val ?? "";
-                pre.title = "Click to edit and commit to Git";
-                pre.addEventListener("click", () => appActions.openGitEditor(row.path, val ?? ""));
-                td.appendChild(pre);
-            } else if (col.datasheetType === "JSON") {
-                const chip = document.createElement("div");
-                chip.className = "json-chip";
-                const pretty = displayVal == null ? "{}" : (typeof displayVal === "string" ? displayVal : JSON.stringify(displayVal));
-                chip.textContent = pretty.length > 60 ? pretty.slice(0, 60) + "…" : pretty;
-                chip.title = col.editable && isEditableView() ? "Click to edit JSON cell" : "Click to inspect JSON";
-                chip.addEventListener("click", () => {
-                    setActiveCell(tr, td, rowIdx, col.name, false);
-                    const latest = editKey && state.dirtyEdits.has(editKey) ? state.dirtyEdits.get(editKey).value : val;
-                    appActions.openJsonCellModal(pkVal, col, latest, td, chip);
-                });
-                td.appendChild(chip);
-            } else if (col.datasheetType === "BOOLEAN" && col.editable && isEditableView() && pkVal !== null) {
-                td.classList.add("bool-cell");
-                const cb = document.createElement("input");
-                cb.type = "checkbox";
-                cb.dataset.rowIdx = String(rowIdx);
-                cb.dataset.colName = col.name;
-                const original = Boolean(val);
-                cb.checked = pendingEdit ? Boolean(pendingEdit.value) : original;
-                cb.addEventListener("focus", () => setActiveCell(tr, td, rowIdx, col.name, false));
-                cb.addEventListener("change", () => {
-                    const key = `${pkVal}::${col.name}`;
-                    if (cb.checked === original) {
-                        state.dirtyEdits.delete(key);
-                        td.classList.remove("dirty", "cell-stale");
-                    } else {
-                        state.dirtyEdits.set(key, { pk: pkVal, col: col.name, value: cb.checked, original: val });
-                        td.classList.add("dirty");
-                        if (pkKey !== null && state.staleRows.has(pkKey)) {
-                            td.classList.add("cell-stale");
-                        }
-                    }
-                    updateCommitButton();
-                    updateGridStats(visibleRows);
-                });
-                cb.addEventListener("keydown", (e) => {
-                    if (e.key === "ArrowUp") {
-                        e.preventDefault();
-                        focusGridCell(rowIdx - 1, col.name);
-                    } else if (e.key === "ArrowDown") {
-                        e.preventDefault();
-                        focusGridCell(rowIdx + 1, col.name);
-                    }
-                });
-                td.addEventListener("click", (e) => {
-                    if (e.target !== cb) {
-                        cb.checked = !cb.checked;
-                        cb.dispatchEvent(new Event("change"));
-                        cb.focus();
-                    }
-                });
-                td.appendChild(cb);
-            } else if (col.editable && isEditableView() && pkVal !== null) {
-                const input = document.createElement("input");
-                input.className = "cell-input";
-                input.dataset.rowIdx = String(rowIdx);
-                input.dataset.colName = col.name;
-                if (col.datasheetType === "INTEGER") input.inputMode = "numeric";
-                else if (col.datasheetType === "DECIMAL") input.inputMode = "decimal";
-                else if (col.datasheetType === "UUID") input.spellcheck = false;
-                const customDef = getCustomTypeDef(col.customType);
-                if (customDef?.placeholder) input.placeholder = customDef.placeholder;
-                if (customDef?.inputHint || customDef?.description) {
-                    input.title = customDef.inputHint || customDef.description;
-                }
-                const isStrCol = isStringAttributeColumn(col);
-                const rawOriginal = val == null ? "" : String(val);
-                const rawDisplay = displayVal == null ? "" : String(displayVal);
-                input.dataset.original = rawOriginal;
-                if (isStrCol) {
-                    applyStringValueToCellInput(input, rawDisplay, col);
-                } else {
-                    input.value = rawDisplay;
-                }
-                input.addEventListener("focus", () => setActiveCell(tr, td, rowIdx, col.name, false));
-                input.addEventListener("input", () => {
-                    if (isStrCol && input.readOnly) return;
-                    if (isStrCol) input.dataset.rawValue = input.value;
-                    const key = `${pkVal}::${col.name}`;
-                    if (input.value === input.dataset.original) {
-                        state.dirtyEdits.delete(key);
-                        td.classList.remove("dirty", "cell-stale");
-                    } else {
-                        state.dirtyEdits.set(key, { pk: pkVal, col: col.name, value: input.value, original: val });
-                        td.classList.add("dirty");
-                        if (pkKey !== null && state.staleRows.has(pkKey)) {
-                            td.classList.add("cell-stale");
-                        }
-                    }
-                    updateCommitButton();
-                    updateGridStats(visibleRows);
-                });
-                input.addEventListener("keydown", (e) => {
-                    if (e.key === "Enter" && e.shiftKey) {
-                        e.preventDefault();
-                        focusGridCell(rowIdx + 1, col.name);
-                    } else if (e.key === "Enter") {
-                        void commitDirtyEdits();
-                    } else if (e.key === "ArrowUp") {
-                        e.preventDefault();
-                        focusGridCell(rowIdx - 1, col.name);
-                    } else if (e.key === "ArrowDown") {
-                        e.preventDefault();
-                        focusGridCell(rowIdx + 1, col.name);
-                    } else if (e.key === "Escape") {
-                        const curRaw = isStrCol ? (input.dataset.rawValue ?? input.value) : input.value;
-                        if (curRaw !== input.dataset.original) {
-                            if (isStrCol) {
-                                const key = `${pkVal}::${col.name}`;
-                                state.dirtyEdits.delete(key);
-                                td.classList.remove("dirty");
-                                applyStringValueToCellInput(input, input.dataset.original, col);
-                                updateCommitButton();
-                                updateGridStats(visibleRows);
-                            } else {
-                                input.value = input.dataset.original;
-                                input.dispatchEvent(new Event("input"));
-                            }
-                        } else {
-                            input.blur();
-                        }
-                    }
-                });
-                appendCellInputWithOptionalLookup(td, tr, col, input);
-                if (isStrCol) {
-                    attachCellTextPopupButton(td, col, input, () => {
-                        setActiveCell(tr, td, rowIdx, col.name, false);
-                        const latest = editKey && state.dirtyEdits.has(editKey)
-                            ? state.dirtyEdits.get(editKey).value
-                            : val;
-                        appActions.openTextCellModal({
-                            pkVal,
-                            col,
-                            value: latest == null ? "" : String(latest),
-                            originalValue: rawOriginal,
-                            readOnly: false,
-                            td,
-                            input
-                        });
-                    });
-                }
-            } else if ((isEndpoints || isRestOps) && col.name === "method") {
-                const badge = document.createElement("span");
-                badge.className = `method-badge ${val || "GET"}`;
-                badge.textContent = val || "GET";
-                td.appendChild(badge);
-            } else {
-                td.classList.add("cell-readonly");
-                const text = val == null ? "" : (typeof val === "object" ? JSON.stringify(val) : String(val));
-                td.textContent = text;
-                td.title = isStringAttributeColumn(col)
-                    ? (text ? `${text}\n(Double-click to view in text editor)` : "Double-click to view in text editor")
-                    : text;
-                td.addEventListener("click", () => setActiveCell(tr, td, rowIdx, col.name, false));
-                if (isStringAttributeColumn(col)) {
-                    td.classList.add("cell-readonly-string");
-                    td.addEventListener("dblclick", () => {
-                        setActiveCell(tr, td, rowIdx, col.name, false);
-                        appActions.openTextCellModal({
-                            pkVal,
-                            col,
-                            value: text,
-                            originalValue: text,
-                            readOnly: true,
-                            td,
-                            input: null
-                        });
-                    });
-                }
-            }
+            populateExistingValueCell({
+                td,
+                rowEl: tr,
+                focusTargetRowEl: tr,
+                col,
+                row,
+                rowIdx,
+                pkVal,
+                pkKey,
+                isStaleRow,
+                isEndpoints,
+                isRestOps,
+                visibleRows,
+                jsonTruncateLen: 60
+            });
             tr.appendChild(td);
         }
 

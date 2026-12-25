@@ -11,7 +11,7 @@ const AUTO_SCROLL_MAX_STEP = 16;
  * Adjacent targets always resolve to the side that actually moves the column,
  * eliminating dead-half UX; exact-center drops break ties by drag direction.
  */
-export function resolveDropPosition(clientX, rect, fromIdx, targetIdx) {
+export function resolveDropPosition(clientCoord, rect, fromIdx, targetIdx, axis = "horizontal") {
     if (fromIdx < 0 || targetIdx < 0 || fromIdx === targetIdx || !rect) {
         return null;
     }
@@ -21,11 +21,13 @@ export function resolveDropPosition(clientX, rect, fromIdx, targetIdx) {
     if (targetIdx === fromIdx + 1) {
         return "after";
     }
-    const mid = rect.left + rect.width / 2;
-    if (Math.abs(clientX - mid) <= 1) {
+    const mid = axis === "vertical"
+        ? (rect.top + rect.height / 2)
+        : (rect.left + rect.width / 2);
+    if (Math.abs(clientCoord - mid) <= 1) {
         return fromIdx < targetIdx ? "after" : "before";
     }
-    return clientX < mid ? "before" : "after";
+    return clientCoord < mid ? "before" : "after";
 }
 
 /**
@@ -71,19 +73,36 @@ export function createColumnDragHandle(colName) {
 export function createColumnDragController({
     getOrderedColNames,
     onReorder,
+    axis = "horizontal",
     getScrollContainer = null,
     getLeftStickyWidth = () => 0,
+    getTopStickyHeight = () => 0,
+    dropBeforeClass = null,
+    dropAfterClass = null,
     isResizeActive = () => false,
     onDragStart = null
 }) {
+    const isVertical = axis === "vertical";
+    const beforeCls = dropBeforeClass || (isVertical ? "row-drop-before" : "col-drop-before");
+    const afterCls = dropAfterClass || (isVertical ? "row-drop-after" : "col-drop-after");
     let sourceCol = null;
     let sourceTh = null;
-    let dropTarget = null; // { colName, position, headerTh, filterTh }
+    let dropTarget = null; // { colName, position, headerTh, extraEls }
     let suppressClickUntil = 0;
     let autoScrollRaf = null;
     let autoScrollVelocity = 0;
     const headerThByCol = new Map();
-    const filterThByCol = new Map();
+    const extraElsByCol = new Map();
+
+    function addExtraEl(colName, el) {
+        if (!colName || !el) return;
+        let list = extraElsByCol.get(colName);
+        if (!list) {
+            list = new Set();
+            extraElsByCol.set(colName, list);
+        }
+        list.add(el);
+    }
 
     function stopAutoScroll() {
         autoScrollVelocity = 0;
@@ -104,18 +123,59 @@ export function createColumnDragController({
             autoScrollVelocity = 0;
             return;
         }
-        const prev = container.scrollLeft;
-        container.scrollLeft += autoScrollVelocity;
-        if (container.scrollLeft !== prev) {
-            autoScrollRaf = window.requestAnimationFrame(stepAutoScroll);
+        if (isVertical) {
+            const prev = container.scrollTop;
+            container.scrollTop += autoScrollVelocity;
+            if (container.scrollTop !== prev) {
+                autoScrollRaf = window.requestAnimationFrame(stepAutoScroll);
+            } else {
+                autoScrollVelocity = 0;
+            }
         } else {
-            autoScrollVelocity = 0;
+            const prev = container.scrollLeft;
+            container.scrollLeft += autoScrollVelocity;
+            if (container.scrollLeft !== prev) {
+                autoScrollRaf = window.requestAnimationFrame(stepAutoScroll);
+            } else {
+                autoScrollVelocity = 0;
+            }
         }
     }
 
-    function updateAutoScroll(clientX) {
+    function updateAutoScroll(clientX, clientY) {
         const container = typeof getScrollContainer === "function" ? getScrollContainer() : null;
-        if (!container || container.scrollWidth <= container.clientWidth) {
+        if (!container) {
+            stopAutoScroll();
+            return;
+        }
+        if (isVertical) {
+            if (container.scrollHeight <= container.clientHeight) {
+                stopAutoScroll();
+                return;
+            }
+            const rect = container.getBoundingClientRect();
+            const stickyHeight = Math.max(0, Number(getTopStickyHeight?.() || 0));
+            const topEdge = rect.top + stickyHeight;
+            const bottomEdge = rect.bottom;
+            let nextVelocity = 0;
+            if (clientY > bottomEdge - AUTO_SCROLL_EDGE_PX && clientY <= bottomEdge + AUTO_SCROLL_EDGE_PX) {
+                const ratio = Math.max(0.2, Math.min(1.2, (clientY - (bottomEdge - AUTO_SCROLL_EDGE_PX)) / AUTO_SCROLL_EDGE_PX));
+                nextVelocity = Math.min(AUTO_SCROLL_MAX_STEP, Math.max(4, Math.round(ratio * 12)));
+            } else if (clientY < topEdge + AUTO_SCROLL_EDGE_PX && clientY >= rect.top - AUTO_SCROLL_EDGE_PX) {
+                const ratio = Math.max(0.2, Math.min(1.2, ((topEdge + AUTO_SCROLL_EDGE_PX) - clientY) / AUTO_SCROLL_EDGE_PX));
+                nextVelocity = -Math.min(AUTO_SCROLL_MAX_STEP, Math.max(4, Math.round(ratio * 12)));
+            }
+            if (nextVelocity === 0) {
+                stopAutoScroll();
+                return;
+            }
+            autoScrollVelocity = nextVelocity;
+            if (autoScrollRaf === null) {
+                autoScrollRaf = window.requestAnimationFrame(stepAutoScroll);
+            }
+            return;
+        }
+        if (container.scrollWidth <= container.clientWidth) {
             stopAutoScroll();
             return;
         }
@@ -143,8 +203,12 @@ export function createColumnDragController({
 
     function clearDropIndicator() {
         if (!dropTarget) return;
-        dropTarget.headerTh?.classList.remove("col-drop-before", "col-drop-after");
-        dropTarget.filterTh?.classList.remove("col-drop-before", "col-drop-after");
+        dropTarget.headerTh?.classList.remove(beforeCls, afterCls);
+        if (dropTarget.extraEls) {
+            for (const el of dropTarget.extraEls) {
+                el.classList.remove(beforeCls, afterCls);
+            }
+        }
         dropTarget = null;
     }
 
@@ -154,11 +218,24 @@ export function createColumnDragController({
         }
         clearDropIndicator();
         const headerTh = headerThByCol.get(colName) || null;
-        const filterTh = filterThByCol.get(colName) || null;
-        const cls = position === "after" ? "col-drop-after" : "col-drop-before";
+        const extraEls = extraElsByCol.get(colName) ? Array.from(extraElsByCol.get(colName)) : [];
+        const cls = position === "after" ? afterCls : beforeCls;
         headerTh?.classList.add(cls);
-        filterTh?.classList.add(cls);
-        dropTarget = { colName, position, headerTh, filterTh };
+        for (const el of extraEls) {
+            el.classList.add(cls);
+        }
+        dropTarget = { colName, position, headerTh, extraEls };
+    }
+
+    function isTargetInsideCurrentDrop(relatedTarget) {
+        if (!dropTarget || !relatedTarget) return false;
+        if (dropTarget.headerTh?.contains?.(relatedTarget)) return true;
+        if (dropTarget.extraEls) {
+            for (const el of dropTarget.extraEls) {
+                if (el.contains?.(relatedTarget)) return true;
+            }
+        }
+        return false;
     }
 
     function suppressClickBriefly(ms = 200) {
@@ -178,12 +255,12 @@ export function createColumnDragController({
         sourceCol = null;
         sourceTh = null;
         headerThByCol.clear();
-        filterThByCol.clear();
+        extraElsByCol.clear();
     }
 
     function handleDropTargetDragOver(e, targetCol, rectEl) {
         if (!sourceCol) return;
-        updateAutoScroll(e.clientX);
+        updateAutoScroll(e.clientX, e.clientY);
         if (targetCol === sourceCol) {
             clearDropIndicator();
             return;
@@ -191,7 +268,8 @@ export function createColumnDragController({
         const orderedNames = getOrderedColNames() || [];
         const fromIdx = orderedNames.indexOf(sourceCol);
         const targetIdx = orderedNames.indexOf(targetCol);
-        const pos = resolveDropPosition(e.clientX, rectEl.getBoundingClientRect(), fromIdx, targetIdx);
+        const coord = isVertical ? e.clientY : e.clientX;
+        const pos = resolveDropPosition(coord, rectEl.getBoundingClientRect(), fromIdx, targetIdx, axis);
         if (!pos) {
             clearDropIndicator();
             return;
@@ -224,7 +302,8 @@ export function createColumnDragController({
         if (e.clientX === 0 && e.clientY === 0 && dropTarget?.colName === targetCol) {
             pos = dropTarget.position;
         } else {
-            pos = resolveDropPosition(e.clientX, rectEl.getBoundingClientRect(), fromIdx, targetIdx);
+            const coord = isVertical ? e.clientY : e.clientX;
+            pos = resolveDropPosition(coord, rectEl.getBoundingClientRect(), fromIdx, targetIdx, axis);
         }
 
         if (sourceTh) {
@@ -281,11 +360,7 @@ export function createColumnDragController({
 
         th.addEventListener("dragover", (e) => handleDropTargetDragOver(e, colName, th));
         th.addEventListener("dragleave", (e) => {
-            if (
-                dropTarget?.colName === colName &&
-                !th.contains(e.relatedTarget) &&
-                !dropTarget.filterTh?.contains?.(e.relatedTarget)
-            ) {
+            if (dropTarget?.colName === colName && !isTargetInsideCurrentDrop(e.relatedTarget)) {
                 clearDropIndicator();
             }
         });
@@ -303,26 +378,30 @@ export function createColumnDragController({
         });
     }
 
-    function attachFilterCell(thF, colName, { canReorder = true } = {}) {
-        thF.dataset.colName = colName;
-        filterThByCol.set(colName, thF);
+    function attachDropCell(el, colName, { canReorder = true } = {}) {
+        el.dataset.colName = colName;
+        addExtraEl(colName, el);
         if (!canReorder) return;
 
-        thF.addEventListener("dragover", (e) => {
-            handleDropTargetDragOver(e, colName, headerThByCol.get(colName) || thF);
+        el.addEventListener("dragover", (e) => {
+            handleDropTargetDragOver(e, colName, headerThByCol.get(colName) || el);
         });
-        thF.addEventListener("dragleave", (e) => {
-            if (
-                dropTarget?.colName === colName &&
-                !thF.contains(e.relatedTarget) &&
-                !dropTarget.headerTh?.contains?.(e.relatedTarget)
-            ) {
+        el.addEventListener("dragleave", (e) => {
+            if (dropTarget?.colName === colName && !isTargetInsideCurrentDrop(e.relatedTarget)) {
                 clearDropIndicator();
             }
         });
-        thF.addEventListener("drop", (e) => {
-            handleDropTargetDrop(e, colName, headerThByCol.get(colName) || thF);
+        el.addEventListener("drop", (e) => {
+            handleDropTargetDrop(e, colName, headerThByCol.get(colName) || el);
         });
+    }
+
+    function attachFilterCell(thF, colName, { canReorder = true } = {}) {
+        attachDropCell(thF, colName, { canReorder });
+    }
+
+    function attachRowDropTarget(rowEl, colName, { canReorder = true } = {}) {
+        attachDropCell(rowEl, colName, { canReorder });
     }
 
     const onWindowBlur = () => {
@@ -340,7 +419,9 @@ export function createColumnDragController({
     return {
         reset,
         attachHeaderCell,
+        attachDropCell,
         attachFilterCell,
+        attachRowDropTarget,
         shouldSuppressClick,
         suppressClickBriefly
     };

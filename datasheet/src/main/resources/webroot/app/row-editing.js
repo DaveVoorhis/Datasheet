@@ -4,6 +4,7 @@ import { state } from "./state.js";
 import { apiJson } from "./api.js";
 import { getFrontendClientId } from "./connection.js";
 import { buildEditingMapFromPayload, formatEditorsSummary } from "../shared/row-editing-utils.js";
+import { applyRecordViewRemoteEditingIndicators } from "./record-view.js";
 
 let lastSentEditingSig = "";
 
@@ -221,6 +222,8 @@ export function applyRemoteEditingIndicatorsToDom() {
             }
         });
     }
+
+    applyRecordViewRemoteEditingIndicators(editorsMap, selfId);
 
     if (els.gridEditingPill) {
         if (editorsMap.size === 0) {

@@ -15,6 +15,7 @@ import {
 } from "./view-state.js";
 import { updateRowSelectionControls } from "./grid-model.js";
 import { closeLookupDropdown } from "./grid-lookups.js";
+import { clearRecordView } from "./record-view.js";
 import {
     clearLastDisplayedView,
     markLastViewAsSynced,
@@ -113,6 +114,7 @@ export function clearWorkspaceGrid(options = {}) {
     }
     els.gridHead.innerHTML = "";
     els.gridBody.innerHTML = "";
+    clearRecordView();
     els.gridBar.classList.add("hidden");
     els.paramsBar.classList.add("hidden");
     els.pluginStrip.classList.add("hidden");

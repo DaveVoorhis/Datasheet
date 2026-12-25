@@ -600,6 +600,10 @@
                 <button id="stream-status-pill" class="btn-mini stream-pill" type="button" title="Live WebSocket/SSE grid sync — click to pause/resume">Live: Connecting…</button>
                 <span id="grid-stats" class="grid-stats"></span>
                 <span id="grid-active-cell" class="grid-active-cell"></span>
+                <div id="grid-layout-toggle" class="mode-toggle" role="group" aria-label="Grid layout mode">
+                    <button id="layout-grid-btn" class="mode-btn active" type="button" aria-pressed="true" title="Horizontal record-per-row grid view">Grid</button>
+                    <button id="layout-record-btn" class="mode-btn" type="button" aria-pressed="false" title="Vertical single record-per-screen view">Record</button>
+                </div>
                 <div id="pagination-mode-toggle" class="mode-toggle hidden" role="group" aria-label="Row pagination mode">
                     <button id="mode-pages-btn" class="mode-btn active" type="button" title="Explicit cursor pagination controls (default)">Pages</button>
                     <button id="mode-infinite-btn" class="mode-btn" type="button" title="Virtualized infinite scrolling with invisible cursor prefetching">Infinite</button>
@@ -613,6 +617,7 @@
                 <thead id="grid-head"></thead>
                 <tbody id="grid-body"></tbody>
             </table>
+            <div id="record-view" class="record-view hidden" aria-label="Single record vertical view"></div>
         </div>
 
         <section id="workspace-empty-view" class="workspace-empty-view hidden" aria-label="Workspace Home">

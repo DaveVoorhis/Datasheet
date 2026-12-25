@@ -134,6 +134,10 @@
  * @property {{rowIdx: number, colName: string, isNew?: boolean}|null} activeCell
  * @property {number|null} selectedRowIdx
  * @property {Map<string, any>} selectedRowPks
+ * @property {"grid"|"record"} gridLayoutMode
+ * @property {number} recordViewIndex
+ * @property {number|null} recordViewNewTempId
+ * @property {number} recordLabelWidth
  * @property {"pages"|"infinite"} paginationMode
  * @property {number} pageSize
  * @property {PageInfo|null} pageInfo
@@ -236,10 +240,12 @@
  * @property {(...args: any[]) => any} clearPendingModeSwitch
  * @property {(...args: any[]) => any} closeLiveStream
  * @property {(...args: any[]) => any} connectLiveStream
+ * @property {(...args: any[]) => any} focusRecordNewRowFirstEditable
  * @property {(...args: any[]) => any} getDirtyPendingInserts
  * @property {(...args: any[]) => any} highlightActiveNav
  * @property {(...args: any[]) => any} loadCellInfo
  * @property {(...args: any[]) => any} markConnectionRestored
+ * @property {(...args: any[]) => any} maybePrefetchInfiniteIfUnderfilled
  * @property {(...args: any[]) => any} navigateToDsUri
  * @property {(...args: any[]) => any} openAddColumnModal
  * @property {(...args: any[]) => any} openAuthModal
@@ -279,6 +285,8 @@
  * @property {(...args: any[]) => any} openSqlSessionPanel
  * @property {(...args: any[]) => any} openSqlSessionWithQuery
  * @property {(...args: any[]) => any} openTextCellModal
+ * @property {(...args: any[]) => any} loadNextInfiniteChunk
+ * @property {(...args: any[]) => any} navigatePage
  * @property {(...args: any[]) => any} refreshDerivedDatasource
  * @property {(...args: any[]) => any} reloadActiveViewRows
  * @property {(...args: any[]) => any} renderConnectionModal
@@ -288,7 +296,10 @@
  * @property {(...args: any[]) => any} reportConnectionFailure
  * @property {(...args: any[]) => any} retryConnection
  * @property {(...args: any[]) => any} saveTxtEditorContent
+ * @property {(...args: any[]) => any} setGridLayoutMode
  * @property {(...args: any[]) => any} syncLocationBar
+ * @property {(...args: any[]) => any} syncRecordViewMultiSelectDom
+ * @property {(...args: any[]) => any} syncRecordViewPendingActions
  * @property {(...args: any[]) => any} syncSqlSessionUiFromCellInfo
  * @property {(...args: any[]) => any} updateCommitButton
  * @property {(...args: any[]) => any} updateFilterBarControls

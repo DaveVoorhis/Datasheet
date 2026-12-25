@@ -19,6 +19,7 @@ import {
 import { getDirtyPendingInserts, isTxtEditorDirty } from "./view-state.js";
 import { reloadActiveViewRows } from "./views-loader.js";
 import { clearWorkspaceGrid, loadCellInfo } from "./sidebar.js";
+import { markRecordViewStaleIfMatching } from "./record-view.js";
 
 export function updateAuthUi(iam) {
     if (iam) state.iamStatus = iam;
@@ -302,6 +303,7 @@ export function handleIncomingStreamEvent(evt) {
                     tr.classList.add("row-stale");
                     tr.querySelectorAll("td.dirty").forEach(td => td.classList.add("cell-stale"));
                 }
+                markRecordViewStaleIfMatching(pkKey);
                 showStaleRowBanner(pkKey, eventType === "ROW_DELETED");
             }
         }

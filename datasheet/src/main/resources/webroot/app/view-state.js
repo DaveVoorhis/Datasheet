@@ -524,6 +524,8 @@ export function resetPaginationState() {
     state.virtualStart = 0;
     state.virtualEnd = 0;
     state.selectedRowPks.clear();
+    state.recordViewIndex = 0;
+    state.recordViewNewTempId = null;
     if (els.gridContainer) {
         els.gridContainer.scrollTop = 0;
     }
@@ -537,6 +539,8 @@ export function resetViewGridState() {
     state.activeCell = null;
     state.selectedRowIdx = null;
     state.selectedRowPks.clear();
+    state.recordViewIndex = 0;
+    state.recordViewNewTempId = null;
     resetPaginationState();
     els.gridSearchInput.value = "";
     appActions.updateFilterBarControls();
@@ -563,6 +567,7 @@ export function saveCurrentViewState() {
         activeCell: state.activeCell ? { ...state.activeCell } : null,
         selectedRowIdx: state.selectedRowIdx,
         selectedRowPks: Array.from(state.selectedRowPks.entries()),
+        recordViewIndex: state.recordViewIndex || 0,
         restParamValues: state.activeView?.kind === "rest" ? { ...(state.restParamValues || {}) } : null
     };
 }
@@ -587,6 +592,8 @@ export function restoreViewStateOrDefault(view = state.activeView) {
     state.activeCell = saved.activeCell ? { ...saved.activeCell } : null;
     state.selectedRowIdx = saved.selectedRowIdx ?? null;
     state.selectedRowPks = new Map(Array.isArray(saved.selectedRowPks) ? saved.selectedRowPks : []);
+    state.recordViewIndex = Math.max(0, saved.recordViewIndex || 0);
+    state.recordViewNewTempId = null;
     if (view?.kind === "rest" && saved.restParamValues) {
         state.restParamValues = { ...saved.restParamValues };
     }
@@ -643,20 +650,21 @@ export function updatePaginationBar(visibleRowsCount = null) {
         els.pagePrevBtn.disabled = !Boolean(pi?.hasPrev);
         els.pageNextBtn.disabled = !Boolean(pi?.hasMore);
     } else {
-        els.paginationModeBadge.textContent = "Virtual Scroll";
+        const isRecord = state.gridLayoutMode === "record";
+        els.paginationModeBadge.textContent = isRecord ? "Chunked" : "Virtual Scroll";
         const domCount = Math.max(0, state.virtualEnd - state.virtualStart);
         const shownTotal = visibleRowsCount != null ? visibleRowsCount : loadedCount;
         const loadedPart = totalLabel != null
             ? `Loaded ${loadedCount.toLocaleString()} of ${totalLabel} rows`
             : `Loaded ${loadedCount.toLocaleString()} rows`;
-        const virtualPart = shownTotal > 0 ? ` · ${domCount} DOM rows` : "";
+        const virtualPart = (!isRecord && shownTotal > 0) ? ` · ${domCount} DOM rows` : "";
         els.paginationSummary.textContent = `${loadedPart}${virtualPart}`;
 
         if (state.loadingMore) {
             els.infiniteStatus.textContent = "Loading next chunk…";
             els.infiniteLoadMoreBtn.classList.add("hidden");
         } else if (pi?.hasMore) {
-            els.infiniteStatus.textContent = "Scroll down for more";
+            els.infiniteStatus.textContent = isRecord ? "Click Next or Load More for more" : "Scroll down for more";
             els.infiniteLoadMoreBtn.classList.remove("hidden");
         } else {
             els.infiniteStatus.textContent = loadedCount > 0 ? "All rows loaded" : "No rows";

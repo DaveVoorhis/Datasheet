@@ -8,7 +8,7 @@ import {
     valueToFilterString
 } from "./filter-utils.js";
 import { state } from "./state.js";
-import { writeStorageJson } from "./storage.js";
+import { writeStorage, writeStorageJson } from "./storage.js";
 import {
     canInsertOrDeleteRows,
     formatCount,
@@ -184,7 +184,7 @@ export function setColumnOrder(nextNames, { scrollToStart = false } = {}) {
     appActions.renderGrid();
     if (els.gridContainer) {
         els.gridContainer.scrollTop = prevScrollTop;
-        els.gridContainer.scrollLeft = scrollToStart ? 0 : prevScrollLeft;
+        els.gridContainer.scrollLeft = (scrollToStart || state.gridLayoutMode === "record") ? 0 : prevScrollLeft;
     }
     return true;
 }
@@ -377,6 +377,8 @@ export function toggleColumnSort(colName) {
     }
     state.selectedRowIdx = null;
     state.activeCell = null;
+    state.recordViewIndex = 0;
+    state.recordViewNewTempId = null;
     updateFilterBarControls();
     if (isServerPaginatedView() && !isFullyLoadedLocally()) {
         resetPaginationState();
@@ -393,6 +395,81 @@ export function hasActiveFiltersOrSort() {
     return Object.values(state.colFilters).some(v => String(v ?? "").trim() !== "");
 }
 
+export function updateLayoutToggleControls() {
+    const isRecord = state.gridLayoutMode === "record";
+    if (els.layoutGridBtn) {
+        els.layoutGridBtn.classList.toggle("active", !isRecord);
+        els.layoutGridBtn.setAttribute("aria-pressed", String(!isRecord));
+    }
+    if (els.layoutRecordBtn) {
+        els.layoutRecordBtn.classList.toggle("active", isRecord);
+        els.layoutRecordBtn.setAttribute("aria-pressed", String(isRecord));
+    }
+}
+
+export function setGridLayoutMode(mode) {
+    const normalized = mode === "record" ? "record" : "grid";
+    const prevMode = state.gridLayoutMode;
+    if (prevMode === normalized) {
+        updateLayoutToggleControls();
+        return;
+    }
+
+    const visibleRows = state.schema ? getProcessedRows() : [];
+    if (normalized === "record") {
+        if (state.activeCell?.isNew) {
+            const pendingIdx = state.activeCell.rowIdx - visibleRows.length;
+            const pending = pendingIdx >= 0 ? state.pendingInserts[pendingIdx] : null;
+            if (pending) {
+                state.recordViewNewTempId = pending.tempId;
+            } else {
+                state.recordViewNewTempId = null;
+                state.recordViewIndex = Math.max(0, Math.min(Math.max(0, visibleRows.length - 1), state.recordViewIndex));
+            }
+        } else if (state.activeCell && !state.activeCell.isNew) {
+            state.recordViewNewTempId = null;
+            state.recordViewIndex = Math.max(0, Math.min(Math.max(0, visibleRows.length - 1), state.activeCell.rowIdx));
+        } else if (state.selectedRowIdx != null) {
+            state.recordViewNewTempId = null;
+            state.recordViewIndex = Math.max(0, Math.min(Math.max(0, visibleRows.length - 1), state.selectedRowIdx));
+        } else {
+            state.recordViewNewTempId = null;
+            state.recordViewIndex = Math.max(0, Math.min(Math.max(0, visibleRows.length - 1), state.recordViewIndex));
+        }
+    } else {
+        if (state.recordViewNewTempId == null && visibleRows.length > 0) {
+            state.selectedRowIdx = Math.max(0, Math.min(visibleRows.length - 1, state.recordViewIndex));
+        }
+    }
+
+    state.gridLayoutMode = normalized;
+    writeStorage("datasheet.gridLayoutMode", normalized);
+    updateLayoutToggleControls();
+
+    if (!state.schema) {
+        return;
+    }
+
+    appActions.renderGrid();
+    if (normalized === "record") {
+        if (els.gridContainer) {
+            els.gridContainer.scrollTop = 0;
+            els.gridContainer.scrollLeft = 0;
+        }
+    } else {
+        const scrollTarget = state.recordViewNewTempId != null
+            ? els.gridBody?.querySelector(`tr.new-row[data-temp-id="${CSS.escape(String(state.recordViewNewTempId))}"]`)
+            : els.gridBody?.querySelector("tr.row-selected");
+        if (scrollTarget && typeof scrollTarget.scrollIntoView === "function") {
+            scrollTarget.scrollIntoView({ block: "nearest", inline: "nearest" });
+        }
+        state.recordViewNewTempId = null;
+        if (state.paginationMode === "infinite" && state.pageInfo?.hasMore) {
+            window.requestAnimationFrame(() => appActions.maybePrefetchInfiniteIfUnderfilled?.());
+        }
+    }
+}
+
 export function updateFilterBarControls() {
     if (!els.gridBar) return;
     els.gridSearchClear.classList.toggle("hidden", state.globalFilter === "");
@@ -405,6 +482,7 @@ export function updateFilterBarControls() {
     if (els.resetColOrderBtn) {
         els.resetColOrderBtn.classList.toggle("hidden", !hasCustomColumnOrder());
     }
+    updateLayoutToggleControls();
 }
 
 export function canMultiSelectRows() {
@@ -467,6 +545,7 @@ export function selectAllVisibleRows() {
         const cb = tr.querySelector("input.row-select-cb");
         if (cb) cb.checked = true;
     });
+    appActions.syncRecordViewMultiSelectDom?.();
     updateRowSelectionControls(visibleRows);
 }
 
@@ -476,6 +555,7 @@ export function clearSelectedRows() {
     els.gridBody.querySelectorAll("input.row-select-cb").forEach(cb => {
         cb.checked = false;
     });
+    appActions.syncRecordViewMultiSelectDom?.();
     updateRowSelectionControls();
 }
 
@@ -485,6 +565,8 @@ export function clearAllFilters() {
     state.sortSpecs = [];
     state.selectedRowIdx = null;
     state.activeCell = null;
+    state.recordViewIndex = 0;
+    state.recordViewNewTempId = null;
     const key = fullViewStateKey(state.activeView);
     if (key) delete state.viewStates[key];
     els.gridSearchInput.value = "";
@@ -573,6 +655,10 @@ export function updateGridStats(visibleRows) {
 export function setActiveCell(tr, td, rowIdx, colName, isNew = false) {
     els.gridBody.querySelectorAll("tr.is-active-row").forEach(el => el.classList.remove("is-active-row"));
     els.gridBody.querySelectorAll("td.is-active-cell").forEach(el => el.classList.remove("is-active-cell"));
+    if (els.recordView) {
+        els.recordView.querySelectorAll(".is-active-row").forEach(el => el.classList.remove("is-active-row"));
+        els.recordView.querySelectorAll(".is-active-cell").forEach(el => el.classList.remove("is-active-cell"));
+    }
     if (tr) tr.classList.add("is-active-row");
     if (td) td.classList.add("is-active-cell");
     state.activeCell = { rowIdx, colName, isNew };

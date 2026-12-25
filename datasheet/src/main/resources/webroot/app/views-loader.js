@@ -419,6 +419,9 @@ export function closeViewParamsModal(submitted = false) {
         els.gridBar.classList.remove("hidden");
         els.gridHead.innerHTML = "";
         els.gridBody.innerHTML = `<tr class="grid-empty-row"><td>Enter parameter values above and click Run View.</td></tr>`;
+        if (els.dataGrid) els.dataGrid.classList.remove("hidden");
+        if (els.recordView) els.recordView.classList.add("hidden");
+        if (els.gridContainer) els.gridContainer.classList.remove("is-record-mode");
         els.paginationBar.classList.add("hidden");
     }
 }
@@ -1649,11 +1652,14 @@ export async function reloadActiveViewRows(options = {}) {
     return false;
 }
 
-export async function navigatePage(direction) {
+export async function navigatePage(direction, options = {}) {
     if (!isServerPaginatedView() || state.paginationMode !== "pages") return;
+    const { recordLanding = "first" } = options;
     const pi = state.pageInfo;
     const prevPageIndex = state.currentPageIndex;
     const prevCursor = state.currentCursor;
+    const prevRecordViewIndex = state.recordViewIndex;
+    const prevRecordViewNewTempId = state.recordViewNewTempId;
     let nextPageIndex = prevPageIndex;
     let nextCursor = prevCursor;
 
@@ -1672,17 +1678,31 @@ export async function navigatePage(direction) {
 
     state.currentPageIndex = nextPageIndex;
     state.currentCursor = nextCursor;
+    if (state.gridLayoutMode === "record") {
+        state.recordViewNewTempId = null;
+        state.recordViewIndex = 0;
+    }
     const loaded = await reloadActiveViewRows({ cursor: nextCursor, preserveSchema: true });
     if (!loaded) {
         state.currentPageIndex = prevPageIndex;
         state.currentCursor = prevCursor;
+        state.recordViewIndex = prevRecordViewIndex;
+        state.recordViewNewTempId = prevRecordViewNewTempId;
         if (connectionState.disconnected) {
-            connectionState.pendingRetryFn = () => navigatePage(direction);
+            connectionState.pendingRetryFn = () => navigatePage(direction, options);
         }
         return;
     }
     state.activeCell = null;
     state.selectedRowIdx = null;
+    if (state.gridLayoutMode === "record") {
+        const loadedRows = getProcessedRows();
+        state.recordViewNewTempId = null;
+        state.recordViewIndex = (recordLanding === "last" && loadedRows.length > 0)
+            ? loadedRows.length - 1
+            : 0;
+        renderGridBody();
+    }
     if (els.gridContainer) {
         els.gridContainer.scrollTop = 0;
     }
@@ -1774,6 +1794,7 @@ export async function loadNextInfiniteChunk() {
 }
 
 export function maybePrefetchInfiniteIfUnderfilled() {
+    if (state.gridLayoutMode === "record") return;
     if (!isServerPaginatedView() || state.paginationMode !== "infinite") return;
     if (state.loadingMore || !state.pageInfo?.hasMore) return;
     const el = els.gridContainer;
@@ -1797,6 +1818,7 @@ export async function setPaginationMode(mode) {
 }
 
 export function handleGridContainerScroll() {
+    if (state.gridLayoutMode === "record") return;
     if (!isServerPaginatedView() || state.paginationMode !== "infinite") return;
     if (state.scrollRafId !== null) return;
     state.scrollRafId = window.requestAnimationFrame(() => {

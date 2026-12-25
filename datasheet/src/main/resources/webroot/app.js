@@ -64,6 +64,7 @@ import {
     matchesColumnFilter,
     resetColumnOrder,
     selectAllVisibleRows,
+    setGridLayoutMode,
     updateFilterBarControls,
     valueToFilterString
 } from "./app/grid-model.js";
@@ -76,7 +77,16 @@ import {
 } from "./app/grid-mutations.js";
 import { renderGrid, renderGridBody } from "./app/grid-render.js";
 import {
+    focusRecordNewRowFirstEditable,
+    navigateRecord,
+    syncRecordViewMultiSelectDom,
+    syncRecordViewPendingActions
+} from "./app/record-view.js";
+import {
     closeViewParamsModal,
+    loadNextInfiniteChunk,
+    maybePrefetchInfiniteIfUnderfilled,
+    navigatePage,
     openAppDatasourceTable,
     openAppView,
     openFormDatasourceTable,
@@ -816,6 +826,8 @@ function wireGridBarEvents() {
         state.globalFilter = els.gridSearchInput.value;
         state.selectedRowIdx = null;
         state.activeCell = null;
+        state.recordViewIndex = 0;
+        state.recordViewNewTempId = null;
         updateFilterBarControls();
         if (filterRenderTimer !== null) {
             window.clearTimeout(filterRenderTimer);
@@ -840,6 +852,8 @@ function wireGridBarEvents() {
                 state.globalFilter = "";
                 state.selectedRowIdx = null;
                 state.activeCell = null;
+                state.recordViewIndex = 0;
+                state.recordViewNewTempId = null;
                 updateFilterBarControls();
                 renderGridBody();
                 if (isServerPaginatedView()) {
@@ -862,6 +876,8 @@ function wireGridBarEvents() {
         state.globalFilter = "";
         state.selectedRowIdx = null;
         state.activeCell = null;
+        state.recordViewIndex = 0;
+        state.recordViewNewTempId = null;
         updateFilterBarControls();
         renderGridBody();
         if (isServerPaginatedView() && !isFullyLoadedLocally()) {
@@ -879,6 +895,12 @@ function wireGridBarEvents() {
         renderGrid();
     });
     els.clearFiltersBtn.addEventListener("click", clearAllFilters);
+    if (els.layoutGridBtn) {
+        els.layoutGridBtn.addEventListener("click", () => setGridLayoutMode("grid"));
+    }
+    if (els.layoutRecordBtn) {
+        els.layoutRecordBtn.addEventListener("click", () => setGridLayoutMode("record"));
+    }
     if (els.arrangeSortColsBtn) {
         els.arrangeSortColsBtn.addEventListener("click", arrangeColumnsBySortPrecedence);
     }
@@ -1052,6 +1074,28 @@ function wireGlobalShortcuts({ txtEditor, textCellEditor }) {
                 return;
             }
         }
+        if (state.gridLayoutMode === "record" && !anyModalOpen && !state.activeLookupDropdown && els.gridContainer && !els.gridContainer.classList.contains("hidden")) {
+            if (e.altKey && !e.metaKey && !e.ctrlKey && e.key === "PageUp") {
+                e.preventDefault();
+                void navigateRecord("prev");
+                return;
+            }
+            if (e.altKey && !e.metaKey && !e.ctrlKey && e.key === "PageDown") {
+                e.preventDefault();
+                void navigateRecord("next");
+                return;
+            }
+            if (!inEditable && !e.altKey && !e.metaKey && !e.ctrlKey && e.key === "ArrowLeft") {
+                e.preventDefault();
+                void navigateRecord("prev");
+                return;
+            }
+            if (!inEditable && !e.altKey && !e.metaKey && !e.ctrlKey && e.key === "ArrowRight") {
+                e.preventDefault();
+                void navigateRecord("next");
+                return;
+            }
+        }
         if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey && !inEditable && !anyModalOpen && !els.gridBar.classList.contains("hidden")) {
             e.preventDefault();
             els.gridSearchInput.focus();
@@ -1201,12 +1245,16 @@ registerActions({
     closeLiveStream,
     closeDebugWebSocket,
     connectLiveStream,
+    focusRecordNewRowFirstEditable,
     getDirtyPendingInserts,
     handleCodeStreamEvent,
     handleRowEditingEvent,
     highlightActiveNav,
     loadCellInfo,
+    loadNextInfiniteChunk,
     markConnectionRestored,
+    maybePrefetchInfiniteIfUnderfilled,
+    navigatePage,
     navigateToDsUri,
     openAddColumnModal,
     openAppDatasourceTable,
@@ -1275,11 +1323,14 @@ registerActions({
     retryConnection,
     saveTxtEditorContent,
     sendExternalEditingState,
+    setGridLayoutMode,
     syncDebugFloatingBar,
     syncErdDbSelectFromCellInfo,
     syncLocalGridEditingState,
     syncLocationBar,
     syncMigratorUiFromCellInfo,
+    syncRecordViewMultiSelectDom,
+    syncRecordViewPendingActions,
     syncSqlSessionUiFromCellInfo,
     updateCommitButton,
     updateFilterBarControls

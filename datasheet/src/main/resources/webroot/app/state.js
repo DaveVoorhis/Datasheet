@@ -51,6 +51,11 @@ export const state = {
     activeCell: null, // { rowIdx: number, colName: string, isNew?: boolean }
     selectedRowIdx: null,
     selectedRowPks: new Map(), // String(pk) -> pkVal
+    // Grid layout mode (horizontal record-per-row vs vertical record-per-screen)
+    gridLayoutMode: readStorage("datasheet.gridLayoutMode", "grid") === "record" ? "record" : "grid",
+    recordViewIndex: 0,
+    recordViewNewTempId: null,
+    recordLabelWidth: Math.max(140, Math.min(440, parseInt(readStorage("datasheet.recordLabelWidth", "230"), 10) || 230)),
     // Pagination & virtual scrolling
     paginationMode: readStorage("datasheet.paginationMode", "pages") === "infinite" ? "infinite" : "pages",
     pageSize: Math.max(25, Math.min(500, parseInt(readStorage("datasheet.pageSize", "100"), 10) || 100)),

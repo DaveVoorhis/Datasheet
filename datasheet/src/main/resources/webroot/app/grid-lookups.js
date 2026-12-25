@@ -5,10 +5,16 @@ import { getActiveDatasourceId, getCustomTypeDef } from "./utils.js";
 import { apiJson } from "./api.js";
 import { findColumnLookup } from "./grid-model.js";
 
+export function queryRowValueInputs(rowEl) {
+    if (!rowEl) return [];
+    return Array.from(rowEl.querySelectorAll("input[data-col-name], select[data-col-name], textarea[data-col-name]"))
+        .filter(el => !el.classList.contains("col-filter-input") && !el.classList.contains("col-filter-select"));
+}
+
 export function collectRowContextFromTr(tr) {
     const ctx = {};
     if (!tr) return ctx;
-    tr.querySelectorAll("[data-col-name]").forEach(el => {
+    queryRowValueInputs(tr).forEach(el => {
         const name = el.dataset.colName;
         if (!name) return;
         if (el.type === "checkbox") {
@@ -106,16 +112,27 @@ export function resolveLiveLookupTarget(tr, mainInputEl, rowMeta) {
     if (mainInputEl && mainInputEl.isConnected && (!tr || tr.isConnected)) {
         return { tr, inputEl: mainInputEl };
     }
-    if (!els.gridBody || !rowMeta) {
+    const inRecordMode = state.gridLayoutMode === "record"
+        || Boolean(els.recordView && !els.recordView.classList.contains("hidden"));
+    const scopeRoot = inRecordMode ? els.recordView : els.gridBody;
+    if (!scopeRoot || !rowMeta) {
         return { tr, inputEl: mainInputEl };
     }
     let liveTr = null;
-    if (rowMeta.isNew && rowMeta.tempId != null && rowMeta.tempId !== "") {
-        liveTr = els.gridBody.querySelector(`tr.new-row[data-temp-id="${CSS.escape(String(rowMeta.tempId))}"]`);
+    if (inRecordMode) {
+        if (rowMeta.isNew && rowMeta.tempId != null && rowMeta.tempId !== "") {
+            liveTr = scopeRoot.querySelector(`[data-record-scope="true"].new-row[data-temp-id="${CSS.escape(String(rowMeta.tempId))}"]`);
+        } else if (rowMeta.pkKey != null && rowMeta.pkKey !== "") {
+            liveTr = scopeRoot.querySelector(`[data-record-scope="true"][data-pk-key="${CSS.escape(String(rowMeta.pkKey))}"]`);
+        } else {
+            liveTr = scopeRoot.querySelector(`[data-record-scope="true"]`);
+        }
+    } else if (rowMeta.isNew && rowMeta.tempId != null && rowMeta.tempId !== "") {
+        liveTr = scopeRoot.querySelector(`tr.new-row[data-temp-id="${CSS.escape(String(rowMeta.tempId))}"]`);
     } else if (rowMeta.pkKey != null && rowMeta.pkKey !== "") {
-        liveTr = els.gridBody.querySelector(`tr[data-pk-key="${CSS.escape(String(rowMeta.pkKey))}"]`);
+        liveTr = scopeRoot.querySelector(`tr[data-pk-key="${CSS.escape(String(rowMeta.pkKey))}"]`);
     } else if (rowMeta.rowIdx != null && rowMeta.rowIdx !== "") {
-        const match = els.gridBody.querySelector(
+        const match = scopeRoot.querySelector(
             `[data-row-idx="${CSS.escape(String(rowMeta.rowIdx))}"][data-col-name="${CSS.escape(String(rowMeta.colName))}"]`
         );
         liveTr = match ? match.closest("tr") : null;
@@ -123,7 +140,7 @@ export function resolveLiveLookupTarget(tr, mainInputEl, rowMeta) {
     const targetTr = liveTr || (tr && tr.isConnected ? tr : null) || tr;
     let liveInput = mainInputEl && mainInputEl.isConnected ? mainInputEl : null;
     if (!liveInput && targetTr && rowMeta.colName) {
-        liveInput = Array.from(targetTr.querySelectorAll("[data-col-name]"))
+        liveInput = queryRowValueInputs(targetTr)
             .find(el => el.dataset.colName && el.dataset.colName.toLowerCase() === String(rowMeta.colName).toLowerCase()) || null;
     }
     return { tr: targetTr, inputEl: liveInput || mainInputEl };
@@ -142,7 +159,7 @@ export function applyLookupOptionToRow(opt, tr, mainInputEl, colName, rowMeta = 
     for (const [targetCol, mappedVal] of Object.entries(mapped)) {
         if (!targetCol || targetCol.toLowerCase() === String(colName).toLowerCase()) continue;
         if (!liveTr) continue;
-        const sibling = Array.from(liveTr.querySelectorAll("[data-col-name]"))
+        const sibling = queryRowValueInputs(liveTr)
             .find(el => el.dataset.colName && el.dataset.colName.toLowerCase() === targetCol.toLowerCase());
         if (!sibling) continue;
         if (sibling.type === "checkbox") {

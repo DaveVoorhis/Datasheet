@@ -220,6 +220,7 @@ export function upgradeTextareaToCodeEditor(textareaEl, options = {}) {
     frameEl.className = "cm-inline-frame";
     if (options.compact) frameEl.classList.add("is-compact");
     if (options.tall) frameEl.classList.add("is-tall");
+    if (options.fill) frameEl.classList.add("is-fill");
     if (initiallyHidden) frameEl.classList.add("hidden");
 
     const toolbarEl = document.createElement("div");

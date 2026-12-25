@@ -589,6 +589,277 @@ class CodeWorkbenchPlaywrightTest {
         assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
     }
 
+    @Test
+    void codeEditorsFillContentAreaAcrossWorkspacePanels() {
+        // 1. Edit Routine (#sql-proc-modal on fulfillment.GetShipmentsByRegion)
+        page.locator("#sql-nav .nav-item[data-nav-key=\"sql-proc:fulfillment:GetShipmentsByRegion\"]").click();
+        assertThat(page.locator("#sql-proc-detail-view")).isVisible();
+        page.locator("#edit-sql-proc-btn").click();
+        assertThat(page.locator("#sql-proc-modal")).isVisible();
+        Map<String, Object> procMetrics = measureInlineFillFrame(page, "#sql-proc-modal", "#sql-proc-modal .cm-inline-frame.is-fill");
+        assertTrue(requireDouble(procMetrics, "hostHeight") >= 450.0, "Edit Routine host too short: " + procMetrics);
+        assertTrue(requireDouble(procMetrics, "gapToFooter") <= 24.0, "Edit Routine should fill down to footer: " + procMetrics);
+        assertTrue(Math.abs(requireDouble(procMetrics, "editorHeight") - requireDouble(procMetrics, "hostHeight")) <= 2.0,
+                "Edit Routine cm-editor height mismatch: " + procMetrics);
+
+        StringBuilder manySqlLines = new StringBuilder();
+        for (int i = 1; i <= 200; i++) {
+            manySqlLines.append("-- line ").append(i).append("\n");
+        }
+        page.locator("#sql-proc-sql").fill(manySqlLines.toString());
+        Map<String, Object> procOverflow = measureInlineFillFrame(page, "#sql-proc-modal", "#sql-proc-modal .cm-inline-frame.is-fill");
+        assertTrue(requireDouble(procOverflow, "frameBottom") <= requireDouble(procOverflow, "modalFormBottom") + 2.0,
+                "Edit Routine frame blew out past modal-form: " + procOverflow);
+        assertTrue(requireDouble(procOverflow, "modalFormScrollHeight") <= requireDouble(procOverflow, "modalFormClientHeight") + 2.0,
+                "Edit Routine outer modal-form should not scroll on long document: " + procOverflow);
+        assertTrue(requireDouble(procOverflow, "scrollerScrollHeight") > requireDouble(procOverflow, "scrollerClientHeight"),
+                "Edit Routine cm-scroller should scroll internally: " + procOverflow);
+        page.locator("#sql-proc-modal-close").click();
+
+        // 2. Edit SQL View (#derive-modal on fulfillment.ActiveShipments)
+        page.locator("#sql-nav .nav-item[data-nav-key=\"sql:fulfillment:ActiveShipments\"]").click();
+        assertThat(page.locator("#edit-sql-view-btn")).isVisible();
+        page.locator("#edit-sql-view-btn").click();
+        assertThat(page.locator("#derive-modal")).isVisible();
+        Map<String, Object> sqlViewMetrics = measureInlineFillFrame(page, "#derive-modal", "#derive-pane-sql .cm-inline-frame.is-fill");
+        assertTrue(requireDouble(sqlViewMetrics, "hostHeight") >= 350.0, "Edit SQL View host too short: " + sqlViewMetrics);
+        assertTrue(requireDouble(sqlViewMetrics, "gapToFooter") <= 24.0, "Edit SQL View should fill down to footer: " + sqlViewMetrics);
+        page.locator("#derive-modal-close").click();
+
+        // 3. Edit Derived View (#derive-modal on views:low-stock-alerts)
+        page.locator("#derived-nav .nav-item[data-nav-key=\"views:low-stock-alerts\"]").click();
+        assertThat(page.locator("#edit-derived-btn")).isVisible();
+        page.locator("#edit-derived-btn").click();
+        assertThat(page.locator("#derive-modal")).isVisible();
+        Map<String, Object> derivedMetrics = measureInlineFillFrame(page, "#derive-modal", "#derive-pane-sql .cm-inline-frame.is-fill");
+        assertTrue(requireDouble(derivedMetrics, "hostHeight") >= 180.0, "Edit Derived View host too short: " + derivedMetrics);
+        page.locator("#derive-mode-btn-graph").click();
+        assertThat(page.locator("#derive-pane-graph")).isVisible();
+        assertThat(page.locator("#derive-pane-sql")).isHidden();
+        page.locator("#derive-modal-close").click();
+
+        // 4. Interactive SQL Session (#sql-session-panel)
+        page.locator("#sql-nav .tree-group[data-group-key=\"sql:inventory\"] button.sql-session-open-btn").click();
+        assertThat(page.locator("#sql-session-panel")).isVisible();
+        assertThat(page.locator("#sql-session-grid-container")).isHidden();
+        Map<String, Object> sqlSessionEmpty = evalMetrics(page, """
+                () => {
+                    const body = document.querySelector('#sql-session-panel .sql-session-body');
+                    const host = document.querySelector('#sql-session-editor-host');
+                    const actions = document.querySelector('#sql-session-panel .sql-session-actions');
+                    const bodyStyle = getComputedStyle(body);
+                    const bodyInnerBottom = body.getBoundingClientRect().bottom - parseFloat(bodyStyle.paddingBottom);
+                    const hostRect = host.getBoundingClientRect();
+                    const actionsRect = actions.getBoundingClientRect();
+                    return {
+                        hostHeight: hostRect.height,
+                        gapToBodyBottom: bodyInnerBottom - actionsRect.bottom
+                    };
+                }
+                """, "SQL Session empty layout");
+        assertTrue(requireDouble(sqlSessionEmpty, "hostHeight") >= 450.0,
+                "SQL Session editor should fill panel when no results are shown: " + sqlSessionEmpty);
+        assertTrue(requireDouble(sqlSessionEmpty, "gapToBodyBottom") <= 24.0,
+                "SQL Session actions should sit near panel bottom when no results are shown: " + sqlSessionEmpty);
+
+        page.locator("#sql-session-editor").fill("SELECT * FROM Inventory");
+        page.locator("#sql-session-run-btn").click();
+        assertThat(page.locator("#sql-session-grid-container")).isVisible();
+        assertThat(page.locator("#sql-session-result-body tr").first()).isVisible();
+        Map<String, Object> sqlSessionWithResults = evalMetrics(page, """
+                () => {
+                    const host = document.querySelector('#sql-session-editor-host');
+                    const grid = document.querySelector('#sql-session-grid-container');
+                    return {
+                        hostHeight: host.getBoundingClientRect().height,
+                        gridHeight: grid.getBoundingClientRect().height
+                    };
+                }
+                """, "SQL Session with results layout");
+        double splitHostHeight = requireDouble(sqlSessionWithResults, "hostHeight");
+        assertTrue(splitHostHeight >= 128.0 && splitHostHeight <= 320.0,
+                "SQL Session editor should shrink to split height when results are visible: " + sqlSessionWithResults);
+        assertTrue(requireDouble(sqlSessionWithResults, "gridHeight") >= 200.0,
+                "SQL Session grid should have substantial height: " + sqlSessionWithResults);
+        page.locator("#sql-session-close-btn").click();
+
+        // 5. Form Editor -> JSON Definition (#form-editor-panel)
+        page.locator("#forms-nav .nav-item[data-nav-key=\"forms:inventory-manager-cb\"]").click();
+        assertThat(page.locator("#form-runtime-view")).isVisible();
+        page.locator("#edit-form-btn").click();
+        assertThat(page.locator("#form-editor-panel")).isVisible();
+        assertThat(page.locator("#form-editor-visual-pane")).isVisible();
+        Map<String, Object> visualPaneMetrics = evalMetrics(page, """
+                () => {
+                    const pane = document.querySelector('#form-editor-visual-pane');
+                    const form = document.querySelector('#form-editor-panel .modal-form');
+                    return {
+                        paneHeight: pane.getBoundingClientRect().height,
+                        formHeight: form.getBoundingClientRect().height
+                    };
+                }
+                """, "Form visual designer layout");
+        assertTrue(requireDouble(visualPaneMetrics, "paneHeight") >= requireDouble(visualPaneMetrics, "formHeight") - 40.0,
+                "Form visual designer should fill height: " + visualPaneMetrics);
+
+        page.locator("#form-editor-mode-json-btn").click();
+        assertThat(page.locator("#form-editor-json-pane")).isVisible();
+        Map<String, Object> formJsonMetrics = measureInlineFillFrame(page, "#form-editor-panel", "#form-editor-json-pane .cm-inline-frame.is-fill");
+        assertTrue(requireDouble(formJsonMetrics, "hostHeight") >= 500.0, "Form JSON host too short: " + formJsonMetrics);
+        assertTrue(requireDouble(formJsonMetrics, "gapToFooter") <= 24.0, "Form JSON should fill down to footer: " + formJsonMetrics);
+        StringBuilder manyJsonLines = new StringBuilder("{\n");
+        for (int i = 1; i <= 200; i++) {
+            manyJsonLines.append("  \"k").append(i).append("\": ").append(i).append(",\n");
+        }
+        manyJsonLines.append("  \"end\": true\n}");
+        page.locator("#form-editor-json-textarea").fill(manyJsonLines.toString());
+        Map<String, Object> formJsonOverflow = measureInlineFillFrame(page, "#form-editor-panel", "#form-editor-json-pane .cm-inline-frame.is-fill");
+        assertTrue(requireDouble(formJsonOverflow, "modalFormScrollHeight") <= requireDouble(formJsonOverflow, "modalFormClientHeight") + 2.0,
+                "Form JSON outer modal-form should not scroll on long document: " + formJsonOverflow);
+        assertTrue(requireDouble(formJsonOverflow, "scrollerScrollHeight") > requireDouble(formJsonOverflow, "scrollerClientHeight"),
+                "Form JSON cm-scroller should scroll internally: " + formJsonOverflow);
+        page.locator("#form-editor-close").click();
+
+        // 6. Link External REST API (#rest-modal - OpenAPI & Manual JSON tabs)
+        page.locator("#link-rest-btn").click();
+        assertThat(page.locator("#rest-modal")).isVisible();
+        Map<String, Object> oaMetrics = measureInlineFillFrame(page, "#rest-modal", "#rest-tab-openapi .cm-inline-frame.is-fill");
+        assertTrue(requireDouble(oaMetrics, "hostHeight") >= 250.0, "OpenAPI spec host too short: " + oaMetrics);
+        Map<String, Object> oaBottomCheck = evalMetrics(page, """
+                () => {
+                    const form = document.querySelector('#rest-tab-openapi');
+                    const footer = document.querySelector('#rest-modal .modal-footer');
+                    const children = Array.from(form.children).filter(el => getComputedStyle(el).display !== 'none');
+                    const last = children[children.length - 1];
+                    return {
+                        gapToFooter: footer.getBoundingClientRect().top - last.getBoundingClientRect().bottom
+                    };
+                }
+                """, "OpenAPI tab bottom gap");
+        assertTrue(requireDouble(oaBottomCheck, "gapToFooter") <= 40.0,
+                "OpenAPI tab last visible control should sit near footer: " + oaBottomCheck);
+
+        page.locator("#rest-tab-btn-manual").click();
+        assertThat(page.locator("#rest-tab-manual")).isVisible();
+        Map<String, Object> restManualMetrics = measureInlineFillFrame(page, "#rest-modal", "#rest-tab-manual .cm-inline-frame.is-fill");
+        assertTrue(requireDouble(restManualMetrics, "hostHeight") >= 500.0, "REST Manual JSON host too short: " + restManualMetrics);
+        assertTrue(requireDouble(restManualMetrics, "gapToFooter") <= 24.0, "REST Manual JSON should fill down to footer: " + restManualMetrics);
+        String restContentBorderTop = (String) page.evaluate("() => getComputedStyle(document.getElementById('rest-config-editor')).borderTopWidth");
+        assertEquals("0px", restContentBorderTop, "Stale #rest-config-editor border rule leaked onto CodeMirror content");
+        page.locator("#rest-modal-close").click();
+
+        // 7. Manage Datasheets -> Import / Export JSON (#datasheet-modal)
+        page.locator("#manage-datasheet-btn").click();
+        assertThat(page.locator("#datasheet-modal")).isVisible();
+        page.locator("#ds-ws-tab-btn-import").click();
+        assertThat(page.locator("#ds-ws-tab-import")).isVisible();
+        Map<String, Object> dsImportMetrics = measureInlineFillFrame(page, "#datasheet-modal", "#ds-ws-tab-import .cm-inline-frame.is-fill");
+        assertTrue(requireDouble(dsImportMetrics, "hostHeight") >= 450.0, "Datasheet Import JSON host too short: " + dsImportMetrics);
+        page.locator("#ds-ws-modal-close").click();
+
+        // 8. Mount Programmatic Datasource (#prog-modal)
+        page.locator("#link-prog-btn").click();
+        assertThat(page.locator("#prog-modal")).isVisible();
+        Map<String, Object> progMetrics = measureInlineFillFrame(page, "#prog-modal", "#prog-modal .cm-inline-frame.is-fill");
+        assertTrue(requireDouble(progMetrics, "hostHeight") >= 280.0, "Programmatic config host too short: " + progMetrics);
+        assertTrue(requireDouble(progMetrics, "gapToFooter") <= 24.0, "Programmatic config should fill down to footer: " + progMetrics);
+        page.locator("#prog-modal-close").click();
+
+        // 9. Manage Schema -> Migrations -> Export Clean XML (#schema-modal)
+        page.locator("#sql-nav .tree-group[data-group-key=\"sql:inventory\"] .nav-item[data-nav-key=\"sql:inventory:Inventory\"]").click();
+        page.locator("#manage-schema-btn").click();
+        assertThat(page.locator("#schema-modal")).isVisible();
+        page.locator("#schema-tab-btn-migrations").click();
+        page.locator("#schema-mig-export-btn").click();
+        assertThat(page.locator("#schema-mig-xml-preview")).isVisible();
+        Map<String, Object> migXmlMetrics = measureInlineFillFrame(page, "#schema-modal", "#schema-tab-migrations .cm-inline-frame.is-fill");
+        assertTrue(requireDouble(migXmlMetrics, "hostHeight") >= 180.0, "Migration XML host too short: " + migXmlMetrics);
+        page.locator("#schema-modal-close").click();
+
+        // 10. Short viewport check (1280x560)
+        page.setViewportSize(1280, 560);
+        page.locator("#sql-nav .nav-item[data-nav-key=\"sql-proc:fulfillment:GetShipmentsByRegion\"]").click();
+        page.locator("#edit-sql-proc-btn").click();
+        assertThat(page.locator("#sql-proc-modal")).isVisible();
+        assertShortViewportFillFrame(page, "#sql-proc-modal", "#sql-proc-modal .cm-inline-frame.is-fill", "#sql-proc-name");
+        page.locator("#sql-proc-modal-close").click();
+
+        page.locator("#link-rest-btn").click();
+        assertThat(page.locator("#rest-modal")).isVisible();
+        assertShortViewportFillFrame(page, "#rest-modal", "#rest-tab-openapi .cm-inline-frame.is-fill", "#oa-id");
+        page.locator("#rest-modal-close").click();
+
+        assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> evalMetrics(Page page, String expression, String label) {
+        Map<String, Object> metrics = (Map<String, Object>) page.evaluate(expression);
+        assertNotNull(metrics, "Expected metrics for " + label);
+        return metrics;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> measureInlineFillFrame(Page page, String panelSelector, String frameSelector) {
+        Map<String, Object> metrics = (Map<String, Object>) page.evaluate("""
+                ([panelSel, frameSel]) => {
+                    const panel = document.querySelector(panelSel);
+                    const frame = document.querySelector(frameSel);
+                    const host = frame.querySelector('.cm-inline-host');
+                    const editor = host.querySelector('.cm-editor');
+                    const scroller = host.querySelector('.cm-scroller');
+                    const modalForm = frame.closest('.modal-form');
+                    const footer = panel.querySelector('.modal-footer');
+                    const frameRect = frame.getBoundingClientRect();
+                    const hostRect = host.getBoundingClientRect();
+                    const editorRect = editor.getBoundingClientRect();
+                    const formRect = modalForm.getBoundingClientRect();
+                    const formStyle = getComputedStyle(modalForm);
+                    const formPaddingBottom = parseFloat(formStyle.paddingBottom) || 0;
+                    const footerTop = footer ? footer.getBoundingClientRect().top : formRect.bottom;
+                    return {
+                        frameHeight: frameRect.height,
+                        frameBottom: frameRect.bottom,
+                        hostHeight: hostRect.height,
+                        editorHeight: editorRect.height,
+                        modalFormBottom: formRect.bottom,
+                        modalFormClientHeight: modalForm.clientHeight,
+                        modalFormScrollHeight: modalForm.scrollHeight,
+                        scrollerClientHeight: scroller ? scroller.clientHeight : 0,
+                        scrollerScrollHeight: scroller ? scroller.scrollHeight : 0,
+                        gapToFooter: footerTop - frameRect.bottom - formPaddingBottom
+                    };
+                }
+                """, new Object[]{panelSelector, frameSelector});
+        assertNotNull(metrics, "Expected metrics for " + frameSelector);
+        return metrics;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void assertShortViewportFillFrame(Page page, String panelSelector, String frameSelector, String inputSelector) {
+        Map<String, Object> metrics = (Map<String, Object>) page.evaluate("""
+                ([panelSel, frameSel, inputSel]) => {
+                    const panel = document.querySelector(panelSel);
+                    const frame = document.querySelector(frameSel);
+                    const input = document.querySelector(inputSel);
+                    const footer = panel.querySelector('.modal-footer');
+                    const footerRect = footer.getBoundingClientRect();
+                    return {
+                        frameHeight: frame.getBoundingClientRect().height,
+                        inputHeight: input.getBoundingClientRect().height,
+                        footerTop: footerRect.top,
+                        footerBottom: footerRect.bottom,
+                        viewportHeight: window.innerHeight
+                    };
+                }
+                """, new Object[]{panelSelector, frameSelector, inputSelector});
+        assertNotNull(metrics, "Expected short viewport metrics for " + frameSelector);
+        assertTrue(requireDouble(metrics, "frameHeight") >= 218.0, "Frame below min-height on short viewport: " + metrics);
+        assertTrue(requireDouble(metrics, "inputHeight") >= 28.0, "Sibling input squished on short viewport: " + metrics);
+        assertTrue(requireDouble(metrics, "footerTop") >= 0.0 && requireDouble(metrics, "footerBottom") <= requireDouble(metrics, "viewportHeight") + 1.0,
+                "Modal footer pushed outside short viewport: " + metrics);
+    }
+
     @SuppressWarnings("unchecked")
     private static void assertPanelFillsBelowLocationBar(Page page, String panelSelector, String contextLabel) {
         assertThat(page.locator(panelSelector)).isVisible();

@@ -17,6 +17,7 @@ function ensureProgConfigEditor() {
     progConfigEditor = upgradeTextareaToCodeEditor(els.progConfigJson, {
         language: "json",
         compact: true,
+        fill: true,
         onOpenWorkbench: (ed) => {
             const id = (state.progEditingId || els.progId?.value || "Programmatic DS").trim();
             void appActions.openCodeBufferInWorkbench?.({

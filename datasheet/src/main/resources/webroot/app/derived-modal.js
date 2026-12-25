@@ -35,6 +35,7 @@ function ensureDeriveSqlEditor() {
     if (!els.deriveSql) return null;
     deriveSqlEditor = upgradeTextareaToCodeEditor(els.deriveSql, {
         language: "sql",
+        fill: true,
         onChange: () => {
             if (pendingModeSwitch) {
                 clearPendingModeSwitch();

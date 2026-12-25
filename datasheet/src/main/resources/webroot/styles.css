@@ -1459,15 +1459,17 @@ td.dirty {
     flex-shrink: 0;
 }
 
-.try-raw-pane .cm-inline-frame {
+.try-raw-pane .cm-inline-frame,
+.try-raw-pane .cm-inline-frame.is-fill {
     flex: 1;
-    min-height: 0;
+    height: 0;
+    min-height: 160px;
 }
 
 .try-raw-pane .cm-inline-frame .cm-inline-host {
     flex: 1;
-    height: auto;
-    min-height: 160px;
+    height: 0;
+    min-height: 0;
     resize: none;
 }
 
@@ -1753,6 +1755,7 @@ td.dirty {
     background: var(--panel-alt);
     border-bottom: 1px solid var(--border);
     gap: 10px;
+    flex-shrink: 0;
 }
 
 .modal-footer {
@@ -1771,6 +1774,7 @@ td.dirty {
 
 .modal-form {
     flex: 1;
+    min-height: 0;
     display: flex;
     flex-direction: column;
     padding: 12px 16px;
@@ -1783,7 +1787,7 @@ td.dirty {
     color: var(--muted);
 }
 
-#rest-config-editor {
+textarea#rest-config-editor {
     flex: 1;
     background: var(--bg);
     color: var(--text);
@@ -3675,6 +3679,32 @@ tr.virtual-spacer td {
 
 .iam-section {
     margin-bottom: 18px;
+}
+
+#iam-pane-storage:not(.hidden) {
+    flex: 1 0 auto;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+
+#iam-pane-storage > .iam-section {
+    flex-shrink: 0;
+}
+
+#iam-pane-storage > .iam-section:has(> #iam-snap-json) {
+    flex: 1 0 auto;
+    display: flex;
+    flex-direction: column;
+    margin-bottom: 0;
+    min-height: 0;
+}
+
+#iam-snap-json {
+    width: 100%;
+    margin-top: 8px;
+    flex: 1 0 180px;
+    min-height: 180px;
 }
 
 .iam-section h4 {
@@ -9433,6 +9463,8 @@ a:focus-visible,
     resize: vertical;
     overflow: hidden;
     width: 100%;
+    display: flex;
+    flex-direction: column;
 }
 
 .cm-inline-frame.is-compact .cm-inline-host {
@@ -9446,8 +9478,54 @@ a:focus-visible,
 }
 
 .cm-inline-host .cm-editor {
+    flex: 1;
+    min-height: 0;
     height: 100%;
     width: 100%;
+}
+
+.cm-inline-frame.is-fill {
+    flex: 1 0 220px;
+    height: 0;
+    min-height: 220px;
+}
+
+.cm-inline-frame.is-fill.is-compact {
+    flex: 1 0 140px;
+    min-height: 140px;
+}
+
+.cm-inline-frame.is-fill .cm-inline-host,
+.cm-inline-frame.is-fill.is-compact .cm-inline-host {
+    flex: 1;
+    height: 0;
+    min-height: 0;
+    resize: none;
+}
+
+:where(.modal-form:has(
+    > .cm-inline-frame.is-fill:not(.hidden),
+    > .form-field > .cm-inline-frame.is-fill:not(.hidden),
+    > .subpanel > .cm-inline-frame.is-fill:not(.hidden),
+    > .derive-mode-pane:not(.hidden) > .form-field > .cm-inline-frame.is-fill:not(.hidden),
+    > .form-editor-mode-pane:not(.hidden) > .form-field > .cm-inline-frame.is-fill:not(.hidden)
+) > *) {
+    flex-shrink: 0;
+}
+
+.form-field:has(> .cm-inline-frame.is-fill:not(.hidden)),
+.subpanel:has(> .cm-inline-frame.is-fill:not(.hidden)),
+.derive-mode-pane:not(.hidden):has(> .form-field > .cm-inline-frame.is-fill:not(.hidden)),
+.form-editor-mode-pane:not(.hidden):has(> .form-field > .cm-inline-frame.is-fill:not(.hidden)) {
+    flex: 1 0 auto;
+    min-height: 0;
+}
+
+.form-field:has(> .cm-inline-frame.is-fill:not(.hidden)) > :not(.cm-inline-frame),
+.subpanel:has(> .cm-inline-frame.is-fill:not(.hidden)) > :not(.cm-inline-frame),
+.derive-mode-pane:not(.hidden):has(> .form-field > .cm-inline-frame.is-fill:not(.hidden)) > :not(.form-field:has(> .cm-inline-frame.is-fill:not(.hidden))),
+.form-editor-mode-pane:not(.hidden):has(> .form-field > .cm-inline-frame.is-fill:not(.hidden)) > :not(.form-field:has(> .cm-inline-frame.is-fill:not(.hidden))) {
+    flex-shrink: 0;
 }
 
 .sql-session-editor-frame {
@@ -9465,15 +9543,46 @@ a:focus-visible,
 
 .sql-session-editor-host {
     min-height: 128px;
-    max-height: 280px;
-    height: 156px;
+    max-height: 60vh;
+    height: clamp(150px, 26vh, 280px);
     resize: vertical;
     overflow: hidden;
+    display: flex;
+    flex-direction: column;
 }
 
 .sql-session-editor-host .cm-editor {
+    flex: 1;
+    min-height: 0;
     height: 100%;
     width: 100%;
+}
+
+.sql-session-body > :not(.sql-session-editor-section):not(.sql-session-grid-container) {
+    flex-shrink: 0;
+}
+
+.sql-session-body:has(> #sql-session-grid-container.hidden) .sql-session-editor-section {
+    flex: 1;
+    min-height: 0;
+}
+
+.sql-session-body:has(> #sql-session-grid-container.hidden) .sql-session-tables-strip,
+.sql-session-body:has(> #sql-session-grid-container.hidden) .sql-session-actions {
+    flex-shrink: 0;
+}
+
+.sql-session-body:has(> #sql-session-grid-container.hidden) .sql-session-editor-frame {
+    flex: 1;
+    min-height: 180px;
+}
+
+.sql-session-body:has(> #sql-session-grid-container.hidden) .sql-session-editor-host {
+    flex: 1;
+    height: 0 !important;
+    min-height: 0;
+    max-height: none;
+    resize: none;
 }
 
 /* Deep almost-black dark blue surface for all CodeMirror 6 editors in dark mode */

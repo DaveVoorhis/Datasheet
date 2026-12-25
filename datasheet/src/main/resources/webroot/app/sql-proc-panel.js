@@ -30,6 +30,7 @@ function ensureSqlProcEditor() {
     if (!els.sqlProcSql) return null;
     sqlProcEditor = upgradeTextareaToCodeEditor(els.sqlProcSql, {
         language: "sql",
+        fill: true,
         onOpenWorkbench: (ed) => {
             const label = (els.sqlProcName?.value || state.sqlProcEditing?.name || "routine").trim();
             void appActions.openCodeBufferInWorkbench?.({

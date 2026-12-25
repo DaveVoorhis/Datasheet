@@ -31,6 +31,7 @@ function ensureOaSpecEditor() {
     if (!els.oaSpecText) return null;
     oaSpecEditor = upgradeTextareaToCodeEditor(els.oaSpecText, {
         language: detectSpecLang(els.oaSpecText.value),
+        fill: true,
         onChange: (nextVal) => {
             oaSpecEditor?.setLanguage(detectSpecLang(nextVal));
         },
@@ -73,7 +74,7 @@ function ensureRestConfigCmEditor() {
     if (!els.restConfigEditor) return null;
     restConfigCmEditor = upgradeTextareaToCodeEditor(els.restConfigEditor, {
         language: "json",
-        tall: true,
+        fill: true,
         onOpenWorkbench: (ed) => {
             void appActions.openCodeBufferInWorkbench?.({
                 title: "REST Datasource Config JSON",
@@ -107,6 +108,7 @@ function ensureEditRestResourcesEditor() {
     if (!els.editRestResourcesJson) return null;
     editRestResourcesEditor = upgradeTextareaToCodeEditor(els.editRestResourcesJson, {
         language: "json",
+        fill: true,
         onOpenWorkbench: (ed) => {
             void appActions.openCodeBufferInWorkbench?.({
                 title: `REST Resources JSON · rest:${state.restEditingId || ""}`,

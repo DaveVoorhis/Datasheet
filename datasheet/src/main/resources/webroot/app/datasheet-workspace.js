@@ -17,6 +17,7 @@ function ensureDsWsImportEditor() {
     if (!els.dsWsImportJson) return null;
     dsWsImportEditor = upgradeTextareaToCodeEditor(els.dsWsImportJson, {
         language: "json",
+        fill: true,
         onOpenWorkbench: (ed) => {
             void appActions.openCodeBufferInWorkbench?.({
                 title: "Datasheet Manifest JSON",
@@ -1038,4 +1039,5 @@ export function wireDatasheetWorkspaceEvents() {
         });
     }
     if (els.dsWsTransferSubmitBtn) els.dsWsTransferSubmitBtn.addEventListener("click", () => void submitDatasheetTransfer());
+    ensureDsWsImportEditor();
 }

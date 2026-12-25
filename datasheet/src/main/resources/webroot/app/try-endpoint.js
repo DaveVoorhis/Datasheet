@@ -36,6 +36,7 @@ function ensureTryBodyEditor() {
     if (!els.tryRequestBody) return null;
     tryBodyEditor = upgradeTextareaToCodeEditor(els.tryRequestBody, {
         language: "json",
+        fill: true,
         onOpenWorkbench: (ed) => {
             void appActions.openCodeBufferInWorkbench?.({
                 title: `Request JSON Body · ${state.tryTarget?.method || ""} ${els.tryUrlInput?.value || ""}`.trim(),

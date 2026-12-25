@@ -98,6 +98,7 @@ function ensureSchemaMigXmlEditor() {
     schemaMigXmlEditor = upgradeTextareaToCodeEditor(els.schemaMigXmlPreview, {
         language: "xml",
         readOnly: true,
+        fill: true,
         onOpenWorkbench: (ed) => {
             void appActions.openCodeBufferInWorkbench?.({
                 title: `Liquibase Changelog XML · ${getSchemaContext()?.id || ""}`,

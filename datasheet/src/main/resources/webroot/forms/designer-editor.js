@@ -52,7 +52,7 @@ export class FormDesignerEditor {
         if (!e.formEditorJsonTextarea) return null;
         this.formJsonEditor = upgradeTextareaToCodeEditor(e.formEditorJsonTextarea, {
             language: "json",
-            tall: true,
+            fill: true,
             onOpenWorkbench: typeof this.ctrl.deps.openCodeBufferInWorkbench === "function"
                 ? (ed) => {
                     const fid = this.ctrl.editorState.draft?.id || "New Form";

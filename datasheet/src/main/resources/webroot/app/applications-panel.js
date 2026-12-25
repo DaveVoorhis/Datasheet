@@ -22,6 +22,7 @@ function ensureAppPropsEditor() {
     appPropsEditor = upgradeTextareaToCodeEditor(els.appEditorProps, {
         language: "json",
         compact: true,
+        fill: true,
         onOpenWorkbench: (ed) => {
             const appId = (state.appEditingId || els.appEditorId?.value || "New App").trim();
             void appActions.openCodeBufferInWorkbench?.({

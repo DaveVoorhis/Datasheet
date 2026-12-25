@@ -6,7 +6,7 @@
 
     <groupId>org.reldb.datasheet</groupId>
     <artifactId>datasheet-parent</artifactId>
-    <version>0.6.0</version>
+    <version>0.8.0</version>
     <packaging>pom</packaging>
 
     <name>The Datasheet</name>
@@ -41,7 +41,7 @@
         <commons-lang3.version>3.20.0</commons-lang3.version>
         <opencsv.version>5.12.0</opencsv.version>
         <poi.version>5.4.0</poi.version>
-        <openhtmltopdf.version>1.2.8</openhtmltopdf.version>
+        <openhtmltopdf.version>1.4.1</openhtmltopdf.version>
         <jfreechart.version>1.5.6</jfreechart.version>
         <plotly-webjar.version>4.3.1</plotly-webjar.version>
         <log4j-api.version>2.25.5</log4j-api.version>

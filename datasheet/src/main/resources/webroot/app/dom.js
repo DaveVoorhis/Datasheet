@@ -253,6 +253,7 @@ export const els = {
     systemNav: document.getElementById("system-nav"),
     gridTitle: document.getElementById("grid-title"),
     gridSubtitle: document.getElementById("grid-subtitle"),
+    toolbarActions: document.getElementById("toolbar-actions"),
     gridContainer: document.getElementById("grid-container"),
     workspaceEmptyView: document.getElementById("workspace-empty-view"),
     workspaceEmptyTitle: document.getElementById("workspace-empty-title"),

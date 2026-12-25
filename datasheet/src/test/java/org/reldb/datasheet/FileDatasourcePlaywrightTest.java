@@ -443,16 +443,23 @@ class FileDatasourcePlaywrightTest {
         assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(2);
         assertThat(page.locator("#grid-body input.cell-input[data-col-name='line']").first()).hasValue("Alpha text");
 
-        // 4c. Long datasource/table names must truncate URI chip instead of overlapping toolbar buttons
+        // 4c. Long datasource/table names stack title above toolbar buttons without overlapping or overflowing
         page.locator("#edit-file-btn").click();
         page.locator("#file-table-name").fill("VeryLongTableNameForTestingTopBarButtonOverlapPrevention");
         page.locator("#file-rename-input").fill("VeryLongDatasourceIdForTestingTopBarButtonOverlapPrevention");
         page.locator("#file-rename-btn").click();
         assertThat(page.locator("#grid-title")).containsText("file:VeryLongDatasourceIdForTestingTopBarButtonOverlapPrevention");
-        var uriChipBox = requireBoundingBox(page.locator(".subtitle-uri-chip"));
+        assertThat(page.locator(".subtitle-uri-chip")).hasCount(0);
+        assertThat(page.locator("#ds-location-input")).hasValue(
+                "ds://file-ui-cell/datasheets/default/file:VeryLongDatasourceIdForTestingTopBarButtonOverlapPrevention/notes");
+        var toolbarBox = requireBoundingBox(page.locator("header.toolbar"));
+        var headingBox = requireBoundingBox(page.locator(".toolbar-heading"));
+        var titleBox = requireBoundingBox(page.locator("#grid-title"));
         var toolbarActionsBox = requireBoundingBox(page.locator(".toolbar-actions"));
-        assertTrue(uriChipBox.x + uriChipBox.width <= toolbarActionsBox.x,
-                "Expected URI chip (" + (uriChipBox.x + uriChipBox.width) + ") not to overlap toolbar actions (" + toolbarActionsBox.x + ")");
+        assertTrue(headingBox.y + headingBox.height <= toolbarActionsBox.y + 1.0,
+                "Expected heading row (" + (headingBox.y + headingBox.height) + ") above toolbar actions (" + toolbarActionsBox.y + ")");
+        assertTrue(titleBox.x + titleBox.width <= toolbarBox.x + toolbarBox.width + 1.0,
+                "Expected title (" + (titleBox.x + titleBox.width) + ") not to overflow toolbar (" + (toolbarBox.x + toolbarBox.width) + ")");
 
         // 5. Excel start row & column (single-tab) and per-tab offsets (multi-tab) via UI
         Path singleHeadingXlsx = externalDir.resolve("heading-single.xlsx");

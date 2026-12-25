@@ -39,10 +39,8 @@ import java.util.zip.ZipInputStream;
 import javax.imageio.ImageIO;
 
 import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
+
 import org.reldb.datasheet.server.CellEngineServer;
 
 class ApplicationsIntegrationAndPlaywrightTest {
@@ -775,6 +773,18 @@ class ApplicationsIntegrationAndPlaywrightTest {
                     .hasAttribute("src", Pattern.compile("^data:image/svg\\+xml"));
             page.locator("#apps-nav .nav-item[data-nav-key=\"app:operations-portal\"]").click();
             assertThat(page.locator("#app-detail-view")).isVisible();
+            assertThat(page.locator("#grid-title")).hasText("App: Operations Portal (operations-portal)");
+            assertThat(page.locator("#grid-subtitle")).isHidden();
+            assertThat(page.locator(".subtitle-uri-chip")).hasCount(0);
+            assertThat(page.locator("#ds-location-input")).hasValue(Pattern.compile(".*/apps/operations-portal$"));
+            BoundingBox headingBox = page.locator(".toolbar-heading").boundingBox();
+            BoundingBox actionsBox = page.locator(".toolbar-actions").boundingBox();
+            assertNotNull(headingBox, "Expected .toolbar-heading bounding box");
+            assertNotNull(actionsBox, "Expected .toolbar-actions bounding box");
+            assertTrue(headingBox.y + headingBox.height <= actionsBox.y + 1.0,
+                    "Expected .toolbar-heading (" + (headingBox.y + headingBox.height) + ") above .toolbar-actions (" + actionsBox.y + ")");
+            Boolean titleTruncated = (Boolean) page.locator("#grid-title").evaluate("el => el.scrollWidth > el.clientWidth");
+            assertNotEquals(Boolean.TRUE, titleTruncated, "Expected #grid-title not to be truncated");
             assertThat(page.locator("#app-detail-home-form")).hasText("order-entry-master-detail");
             assertThat(page.locator("#app-detail-badges")).containsText("FORMS & REPORTS");
             assertThat(page.locator("#app-detail-reports-list")).containsText("inventory-executive-summary");

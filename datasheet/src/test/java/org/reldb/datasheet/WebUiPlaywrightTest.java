@@ -627,7 +627,8 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#edit-ds-btn")).isVisible();
         assertThat(page.locator("#grid-title")).hasText("ds:inv-shared / Inventory");
         assertThat(page.locator("#grid-subtitle")).containsText("External ds:// from ui-test-cell");
-        assertThat(page.locator("#grid-subtitle .subtitle-uri-chip")).hasText("ds://ui-test-cell/datasheets/default/resources/inv-shared");
+        assertThat(page.locator("#grid-subtitle .subtitle-uri-chip")).hasCount(0);
+        assertThat(page.locator("#ds-location-input")).hasValue("ds://ui-test-cell/datasheets/default/resources/inv-shared/Inventory");
         assertThat(page.locator("#grid-body tr:not(.new-row):not(.grid-empty-row)")).hasCount(4);
 
         // 4. Remote PriceGuardPlugin 422 rejection propagates to linked ds:// grid
@@ -1065,7 +1066,9 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#derived-nav .btn-icon")).hasCount(0);
         assertThat(page.locator("#derived-nav .share-pill")).hasCount(0);
         assertThat(page.locator("#grid-title")).hasText("View: low-stock");
-        assertThat(page.locator("#grid-subtitle")).containsText("ds://ui-test-cell/datasheets/default/views/low-stock");
+        assertThat(page.locator("#grid-subtitle")).containsText("Materialized");
+        assertThat(page.locator("#grid-subtitle")).containsText("Editable");
+        assertThat(page.locator("#grid-subtitle .subtitle-uri-chip")).hasCount(0);
         assertThat(page.locator("#ds-location-input")).hasValue("ds://ui-test-cell/datasheets/default/views/low-stock");
         assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(2);
         assertThat(page.locator("#refresh-derived-btn")).isVisible();
@@ -2821,14 +2824,17 @@ class WebUiPlaywrightTest {
 
             page.locator("#rest-nav .nav-item[data-nav-key=\"rest-ops:cell-directory:Operations\"]").click();
             assertThat(page.locator("#grid-title")).hasText("rest:cell-directory / Operations");
-            assertThat(page.locator("#grid-subtitle .subtitle-uri-chip")).isVisible();
+            assertThat(page.locator("#grid-subtitle")).isVisible();
+            assertThat(page.locator("#grid-subtitle .subtitle-uri-chip")).hasCount(0);
+            assertThat(page.locator("#ds-location-input")).hasValue(Pattern.compile(".*/rest:cell-directory/Operations$"));
             String opsSubtitle = page.locator("#grid-subtitle").innerText();
             assertTrue(opsSubtitle.contains("http://127.0.0.1:") && opsSubtitle.contains("/api/v1"),
                     "Expected resolved REST baseUrl in subtitle, got: " + opsSubtitle);
             assertFalse(opsSubtitle.contains("${DATASHEET_SELF_URL"),
                     "Expected placeholder to be resolved in subtitle, got: " + opsSubtitle);
             page.locator("#refresh-btn").click();
-            assertThat(page.locator("#grid-subtitle .subtitle-uri-chip")).isVisible();
+            assertThat(page.locator("#grid-subtitle")).isVisible();
+            assertThat(page.locator("#grid-subtitle .subtitle-uri-chip")).hasCount(0);
             String opsSubtitleAfterReload = page.locator("#grid-subtitle").innerText();
             assertTrue(opsSubtitleAfterReload.contains("http://127.0.0.1:") && opsSubtitleAfterReload.contains("/api/v1"),
                     "Expected resolved REST baseUrl after reload, got: " + opsSubtitleAfterReload);

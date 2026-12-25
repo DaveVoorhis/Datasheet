@@ -104,7 +104,7 @@ export function clearWorkspaceGrid(options = {}) {
     const emptyTitle = wsName || "The Datasheet";
     const emptyMessage = "Navigate using the sidebar to find items of interest.";
     els.gridTitle.textContent = emptyTitle;
-    els.gridSubtitle.textContent = emptyMessage;
+    els.gridSubtitle.textContent = "";
     if (els.workspaceEmptyTitle) {
         els.workspaceEmptyTitle.textContent = emptyTitle;
     }

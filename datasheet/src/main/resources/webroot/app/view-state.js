@@ -6,11 +6,9 @@ import { getCurrentDatasheetId } from "./api.js";
 import { recordLastDisplayedView } from "./last-view.js";
 import { state } from "./state.js";
 import {
-    copyText,
     findExposedForDatasource,
     getActiveBindableTarget,
-    getActiveDatasourceId,
-    showBanner
+    getActiveDatasourceId
 } from "./utils.js";
 
 export function canInsertOrDeleteRows() {
@@ -382,6 +380,12 @@ export function updateContextualControls() {
         }
     }
 
+    if (els.toolbarActions) {
+        const hasVisibleAction = Array.from(els.toolbarActions.children)
+            .some(el => !el.classList.contains("hidden"));
+        els.toolbarActions.classList.toggle("hidden", !hasVisibleAction);
+    }
+
     if (!isEndpoints && !isRestOps && !isRest) {
         closeWorkspacePanel(els.tryEndpoint);
     }
@@ -673,274 +677,110 @@ export function scheduleServerFilterReload() {
     }, 260);
 }
 
-export function createSubtitleUriChip(uri, titlePrefix = "Click to copy") {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "subtitle-uri-chip";
-    btn.textContent = uri;
-    btn.title = `${titlePrefix} ${uri}`;
-    btn.addEventListener("click", async () => {
-        await copyText(uri);
-        btn.classList.add("copied");
-        window.setTimeout(() => btn.classList.remove("copied"), 1200);
-        showBanner("ok", `Copied ${uri}`);
-    });
-    return btn;
-}
-
 export function updateActiveSubtitle() {
     if (!state.activeView || !state.cellInfo) return;
-    const { kind, id, table, meta } = state.activeView;
-    const pi = state.pageInfo;
-    const countText = pi && pi.totalCount != null
-        ? `${formatCount(pi.totalCount, pi.totalCountEstimated)} rows`
-        : `${state.rows.length}${pi?.hasMore ? "+" : ""} rows`;
+    const { kind, id, meta } = state.activeView;
 
     els.gridSubtitle.innerHTML = "";
-    const appendText = (text) => {
+    const appendText = (text, title = "") => {
+        if (!text) return;
         const span = document.createElement("span");
         span.textContent = text;
+        if (title) span.title = title;
         els.gridSubtitle.appendChild(span);
     };
+    const appendBadge = (text, extraClass = "") => {
+        if (!text) return;
+        const badge = document.createElement("span");
+        badge.className = extraClass ? `ds-badge ${extraClass}` : "ds-badge";
+        badge.textContent = text;
+        els.gridSubtitle.appendChild(badge);
+    };
 
-    const dsPrefix = `ds://${state.cellInfo.cellId}/datasheets/${encodeURIComponent(getCurrentDatasheetId())}`;
     if (kind === "sql") {
-        const exposed = findExposedForDatasource(id, table).find(r => r.enabled);
-        const directUri = `${dsPrefix}/${id}/${table}`;
-        els.gridSubtitle.appendChild(createSubtitleUriChip(exposed ? `${exposed.resourceUri}/${table}` : directUri));
-        appendText(`· ${countText}`);
         if (String(state.schema?.tableType || "").toUpperCase() === "VIEW") {
-            const viewBadge = document.createElement("span");
-            viewBadge.className = "ds-badge view";
-            viewBadge.textContent = "VIEW";
-            els.gridSubtitle.appendChild(viewBadge);
+            appendBadge("VIEW", "view");
         }
         const ds = (state.cellInfo?.datasources || []).find(d => d.id === id);
         if (ds?.readOnly) {
-            const ro = document.createElement("span");
-            ro.className = "ds-badge ro";
-            ro.textContent = "Read-Only";
-            els.gridSubtitle.appendChild(ro);
-        }
-    } else if (kind === "sql-proc") {
-        const procUri = `${dsPrefix}/${id}/procedures/${encodeURIComponent(table)}`;
-        els.gridSubtitle.appendChild(createSubtitleUriChip(procUri));
-        const rType = String(meta?.routineType || "PROCEDURE").toUpperCase();
-        const badge = document.createElement("span");
-        badge.className = "ds-badge proc";
-        badge.textContent = rType;
-        els.gridSubtitle.appendChild(badge);
-        if (meta?.returnType) {
-            appendText(`· Returns ${meta.returnType}`);
+            appendBadge("Read-Only", "ro");
         }
     } else if (kind === "derived") {
-        const exposed = findExposedForDatasource("views", id).find(r => r.enabled);
-        const directUri = `${dsPrefix}/views/${id}`;
-        els.gridSubtitle.appendChild(createSubtitleUriChip(exposed ? `${exposed.resourceUri}/${id}` : directUri));
-        appendText(`· ${countText}`);
-        const modeBadge = document.createElement("span");
-        modeBadge.className = "ds-badge";
-        modeBadge.textContent = meta?.materialized ? "Materialized" : "Live Virtual";
-        els.gridSubtitle.appendChild(modeBadge);
-        const rwBadge = document.createElement("span");
-        rwBadge.className = `ds-badge ${meta?.readOnly ? "ro" : "ok"}`;
-        rwBadge.textContent = meta?.readOnly ? "Read-Only" : "Editable";
-        els.gridSubtitle.appendChild(rwBadge);
-    } else if (kind === "update") {
-        const directUri = `${dsPrefix}/updates/${id}`;
-        els.gridSubtitle.appendChild(createSubtitleUriChip(directUri));
-        const op = String(meta?.operation || "INSERT").toUpperCase();
-        const opBadge = document.createElement("span");
-        opBadge.className = `ds-badge ${op === "DELETE" ? "ro" : (op === "MERGE" ? "" : "ok")}`;
-        opBadge.textContent = op;
-        els.gridSubtitle.appendChild(opBadge);
-        appendText(`${meta?.sourceDatasourceId || ""}/${meta?.sourceTableName || ""} → ${meta?.targetDatasourceId || ""}/${meta?.targetTableName || ""}`);
+        appendBadge(meta?.materialized ? "Materialized" : "Live Virtual");
+        appendBadge(meta?.readOnly ? "Read-Only" : "Editable", meta?.readOnly ? "ro" : "ok");
     } else if (kind === "rest") {
-        const exposed = findExposedForDatasource(`rest:${id}`, meta.name).find(r => r.enabled);
-        const directUri = `${dsPrefix}/rest:${id}/${meta.name}`;
-        els.gridSubtitle.appendChild(createSubtitleUriChip(exposed ? `${exposed.resourceUri}/${meta.name}` : directUri));
-        appendText(`· ${countText} (${meta.updateMethod || "PATCH"})`);
-    } else if (kind === "rest-ops") {
-        const directUri = `${dsPrefix}/rest:${id}/Operations`;
-        els.gridSubtitle.appendChild(createSubtitleUriChip(directUri));
-        appendText(`· ${meta?.baseUrl || ""} · ${state.rows.length} callable operation(s) (${meta?.authType || "NONE"})`);
-    } else if (kind === "ds") {
-        const sourceUri = meta?.resourceUri || `ds://${id}/${table}`;
-        appendText(`External ds:// from ${meta?.cellId || "peer"}`);
-        els.gridSubtitle.appendChild(createSubtitleUriChip(sourceUri, "Copy source URI"));
-        appendText(`· ${countText}`);
         if (meta?.readOnly) {
-            const ro = document.createElement("span");
-            ro.className = "ds-badge ro";
-            ro.textContent = "Read-Only";
-            els.gridSubtitle.appendChild(ro);
+            appendBadge("Read-Only", "ro");
+        } else {
+            appendBadge(meta?.updateMethod || "PATCH");
+        }
+    } else if (kind === "rest-ops") {
+        if (meta?.baseUrl) {
+            appendText(meta.baseUrl, meta.baseUrl);
+        }
+        if (meta?.authType && meta.authType !== "NONE") {
+            appendBadge(meta.authType);
+        }
+    } else if (kind === "ds") {
+        appendText(`External ds:// from ${meta?.cellId || "peer"}`);
+        if (meta?.readOnly) {
+            appendBadge("Read-Only", "ro");
         }
     } else if (kind === "prog") {
-        const exposed = findExposedForDatasource(`prog:${id}`, table).find(r => r.enabled);
-        const directUri = `${dsPrefix}/prog:${id}/${table}`;
-        els.gridSubtitle.appendChild(createSubtitleUriChip(exposed ? `${exposed.resourceUri}/${table}` : directUri));
-        appendText(`· ${meta?.pluginName || "Plugin"} (${meta?.runtime || "jvm-inprocess"}) · ${countText}`);
-        const rwBadge = document.createElement("span");
-        rwBadge.className = `ds-badge ${meta?.readOnly ? "ro" : "ok"}`;
-        rwBadge.textContent = meta?.readOnly ? "Read-Only" : "Update-able";
-        els.gridSubtitle.appendChild(rwBadge);
+        appendText(`${meta?.pluginName || "Plugin"} (${meta?.runtime || "jvm-inprocess"})`);
+        appendBadge(meta?.readOnly ? "Read-Only" : "Update-able", meta?.readOnly ? "ro" : "ok");
     } else if (kind === "file") {
-        const exposed = findExposedForDatasource(`file:${id}`, table).find(r => r.enabled);
-        const directUri = `${dsPrefix}/file:${id}/${table}`;
-        els.gridSubtitle.appendChild(createSubtitleUriChip(exposed ? `${exposed.resourceUri}/${table}` : directUri));
-        const fileCountText = isTxtEditorActive()
-            ? (() => {
-                const lc = state.txtEditorMeta?.lineCount ?? 0;
-                return `${lc} ${lc === 1 ? "row" : "rows"}`;
-            })()
-            : countText;
-        appendText(`· ${meta?.format || "FILE"} (${meta?.filePath || ""}) · ${fileCountText}`);
-        const rwBadge = document.createElement("span");
-        rwBadge.className = `ds-badge ${meta?.readOnly ? "ro" : "ok"}`;
-        rwBadge.textContent = meta?.readOnly ? "Read-Only" : "Update-able";
-        els.gridSubtitle.appendChild(rwBadge);
-    } else if (kind === "endpoints") {
-        const exposed = findExposedForDatasource("cell:system", "Endpoints").find(r => r.enabled);
-        const directUri = `${dsPrefix}/cell:system/Endpoints`;
-        els.gridSubtitle.appendChild(createSubtitleUriChip(exposed ? `${exposed.resourceUri}/Endpoints` : directUri));
-        appendText(`· ${countText} (hosted REST routes)`);
+        const fileLabel = meta?.filePath
+            ? `${meta?.format || "FILE"} · ${meta.filePath}`
+            : (meta?.format || "FILE");
+        appendText(fileLabel, meta?.filePath || "");
+        appendBadge(meta?.readOnly ? "Read-Only" : "Update-able", meta?.readOnly ? "ro" : "ok");
     } else if (kind === "system") {
-        const exposed = findExposedForDatasource("cell:system", table).find(r => r.enabled);
-        const directUri = `${dsPrefix}/cell:system/${table}`;
-        els.gridSubtitle.appendChild(createSubtitleUriChip(exposed ? `${exposed.resourceUri}/${table}` : directUri));
-        appendText(`· ${countText}`);
         if (meta?.readOnly) {
-            const ro = document.createElement("span");
-            ro.className = "ds-badge ro";
-            ro.textContent = "Read-Only";
-            els.gridSubtitle.appendChild(ro);
+            appendBadge("Read-Only", "ro");
         } else {
-            const sysBadge = document.createElement("span");
-            sysBadge.className = "ds-badge sys";
-            sysBadge.textContent = "System";
-            els.gridSubtitle.appendChild(sysBadge);
+            appendBadge("System", "sys");
         }
     } else if (kind === "git") {
-        const exposed = findExposedForDatasource(`git:${id}`, table).find(r => r.enabled);
-        const directUri = `${dsPrefix}/git:${id}/${table}`;
-        els.gridSubtitle.appendChild(createSubtitleUriChip(exposed ? `${exposed.resourceUri}/${table}` : directUri));
-        appendText(`· Git-as-a-Database · ${state.rows.length} rows`);
-    } else if (kind === "form") {
-        const directUri = `${dsPrefix}/forms/${id}`;
-        els.gridSubtitle.appendChild(createSubtitleUriChip(directUri));
-        const rCount = (meta?.rows || []).length;
-        const cCount = (meta?.columns || []).length;
-        const bindLabel = (meta?.datasourceId && meta?.tableName)
-            ? `· ${meta.datasourceId} / ${meta.tableName}`
-            : "· Unbound Form";
-        appendText(`· ${rCount}×${cCount} Grid ${bindLabel}`);
         if (meta?.readOnly) {
-            const ro = document.createElement("span");
-            ro.className = "ds-badge ro";
-            ro.textContent = "Read-Only";
-            els.gridSubtitle.appendChild(ro);
+            appendBadge("Read-Only", "ro");
+        }
+    } else if (kind === "form") {
+        const bindLabel = (meta?.datasourceId && meta?.tableName)
+            ? `${meta.datasourceId} / ${meta.tableName}`
+            : "Unbound";
+        appendText(bindLabel);
+        if (meta?.readOnly) {
+            appendBadge("Read-Only", "ro");
         }
         if (String(meta?.datasourceId || "").toLowerCase() === "views" && meta?.tableName) {
             const vDef = (state.cellInfo?.derivedDatasources || []).find(
                 d => String(d.id || "").toLowerCase() === String(meta.tableName).toLowerCase()
             );
             if (vDef && Array.isArray(vDef.parameters) && vDef.parameters.length > 0) {
-                const pBadge = document.createElement("span");
-                pBadge.className = "ds-badge";
-                pBadge.textContent = "Parametric View";
-                els.gridSubtitle.appendChild(pBadge);
+                appendBadge("Parametric View");
             }
         }
         const enabledTargets = (meta?.writeTargets || []).filter(t => t && t.enabled !== false);
         if (enabledTargets.length > 0) {
-            const wtBadge = document.createElement("span");
-            wtBadge.className = "ds-badge ok";
-            wtBadge.textContent = `${enabledTargets.length} Write Target${enabledTargets.length === 1 ? "" : "s"}`;
-            els.gridSubtitle.appendChild(wtBadge);
+            appendBadge(`${enabledTargets.length} Write Target${enabledTargets.length === 1 ? "" : "s"}`, "ok");
         }
         if (meta?.codeBehind?.enabled && meta?.codeBehind?.pluginName) {
-            const cbBadge = document.createElement("span");
-            cbBadge.className = "ds-badge";
-            cbBadge.textContent = `Code-Behind: ${meta.codeBehind.pluginName}`;
-            els.gridSubtitle.appendChild(cbBadge);
+            appendBadge(`Code-Behind: ${meta.codeBehind.pluginName}`);
         }
-    } else if (kind === "form-ds") {
-        const directUri = `${dsPrefix}/${id}/${table}`;
-        els.gridSubtitle.appendChild(createSubtitleUriChip(directUri));
-        appendText(`· Form Definition Datasource · ${countText}`);
+    } else if (kind === "form-ds" || kind === "app-ds" || kind === "report-ds") {
         if (meta?.readOnly) {
-            const ro = document.createElement("span");
-            ro.className = "ds-badge ro";
-            ro.textContent = "Read-Only";
-            els.gridSubtitle.appendChild(ro);
+            appendBadge("Read-Only", "ro");
         }
-    } else if (kind === "app") {
-        const directUri = meta?.uri || `${dsPrefix}/apps/${id}`;
-        els.gridSubtitle.appendChild(createSubtitleUriChip(directUri));
-        appendText(`· Standalone/Deployable Form-Only Application · Home: ${meta?.homeFormId || "-"}`);
-        if (meta?.readOnly) {
-            const ro = document.createElement("span");
-            ro.className = "ds-badge ro";
-            ro.textContent = "Read-Only Data";
-            els.gridSubtitle.appendChild(ro);
-        }
-    } else if (kind === "app-ds") {
-        const directUri = `${dsPrefix}/${id}/${table}`;
-        els.gridSubtitle.appendChild(createSubtitleUriChip(directUri));
-        appendText(`· Application Definition Datasource · ${countText}`);
-        if (meta?.readOnly) {
-            const ro = document.createElement("span");
-            ro.className = "ds-badge ro";
-            ro.textContent = "Read-Only";
-            els.gridSubtitle.appendChild(ro);
-        }
-    } else if (kind === "report") {
-        const directUri = meta?.uri || `${dsPrefix}/reports/${id}`;
-        els.gridSubtitle.appendChild(createSubtitleUriChip(directUri));
-        const srcText = meta?.datasourceId ? `${meta.datasourceId}.${meta.tableName}` : "Custom/Unbound";
-        appendText(`· Summary Report · Source: ${srcText} · Charts: ${(meta?.charts || []).length}`);
-    } else if (kind === "report-ds") {
-        const directUri = `${dsPrefix}/${id}/${table}`;
-        els.gridSubtitle.appendChild(createSubtitleUriChip(directUri));
-        appendText(`· Report Definition Datasource · ${countText}`);
-        if (meta?.readOnly) {
-            const ro = document.createElement("span");
-            ro.className = "ds-badge ro";
-            ro.textContent = "Read-Only";
-            els.gridSubtitle.appendChild(ro);
-        }
-    } else if (kind === "exposed") {
-        const res = meta || {};
-        const uri = res.resourceUri || `${dsPrefix}/resources/${id}`;
-        els.gridSubtitle.appendChild(createSubtitleUriChip(uri));
-        appendText(`· ${res.datasourceId || ""} · ${res.sourceKind || "SQL"} · ${res.readOnly ? "RO" : "RW"}`);
-        const statusBadge = document.createElement("span");
-        statusBadge.className = `ds-badge ${res.enabled ? "ok" : "ro"}`;
-        statusBadge.textContent = res.enabled ? "Active" : "Disabled";
-        els.gridSubtitle.appendChild(statusBadge);
     } else if (kind === "erd") {
-        const directUri = `${dsPrefix}/${id}/erd`;
-        els.gridSubtitle.appendChild(createSubtitleUriChip(directUri));
         const ds = (state.cellInfo?.datasources || []).find(d => d.id === id);
-        const product = ds?.databaseProduct || meta?.databaseProduct || "SQL";
-        appendText(`· Entity-Relationship Diagram · ${product}`);
-        if (ds?.readOnly) {
-            const ro = document.createElement("span");
-            ro.className = "ds-badge ro";
-            ro.textContent = "Read-Only";
-            els.gridSubtitle.appendChild(ro);
+        const product = ds?.databaseProduct || meta?.databaseProduct;
+        if (product) {
+            appendBadge(product);
         }
-    } else if (kind === "hook") {
-        const hook = meta || {};
-        const uri = `${dsPrefix}/logic/${id}`;
-        els.gridSubtitle.appendChild(createSubtitleUriChip(uri));
-        const target = `${hook.datasourceId || ""}.${hook.tableName || ""}${hook.columnName ? "." + hook.columnName : ""}`;
-        appendText(`· ${target}`);
-        const runtimeLabel = hook.runtime || state.cellInfo.runtimeMode || "jvm-inprocess";
-        const runtimeBadge = document.createElement("span");
-        runtimeBadge.className = "ds-badge";
-        runtimeBadge.textContent = runtimeLabel;
-        els.gridSubtitle.appendChild(runtimeBadge);
+        if (ds?.readOnly) {
+            appendBadge("Read-Only", "ro");
+        }
     }
     if (typeof appActions.syncLocationBar === "function") {
         appActions.syncLocationBar({ force: false });

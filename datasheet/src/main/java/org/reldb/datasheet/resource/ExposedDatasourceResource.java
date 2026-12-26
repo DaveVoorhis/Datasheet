@@ -3,15 +3,15 @@ package org.reldb.datasheet.resource;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
-import org.reldb.datasheet.sdk.CellUri;
+import org.reldb.datasheet.sdk.SiteUri;
 
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 
 /**
- * Definition of a datasource exposed by this Datasheet Cell as a named {@code ds://} URI resource
- * ({@code ds://<cellId>/resources/<resourceName>}).
+ * Definition of a datasource exposed by this Datasheet Site as a named {@code ds://} URI resource
+ * ({@code ds://<siteId>/resources/<resourceName>}).
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record ExposedDatasourceResource(
@@ -37,8 +37,8 @@ public record ExposedDatasourceResource(
         createdAt = createdAt == null ? Instant.now() : createdAt;
     }
 
-    public String uriForCell(String cellId, String datasheetId) {
-        return CellUri.forResource(cellId, datasheetId, resourceName).toString();
+    public String uriForSite(String siteId, String datasheetId) {
+        return SiteUri.forResource(siteId, datasheetId, resourceName).toString();
     }
 
     public boolean isTableIncluded(String tableName) {

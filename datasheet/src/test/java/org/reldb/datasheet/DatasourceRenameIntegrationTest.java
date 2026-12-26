@@ -5,7 +5,7 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
@@ -24,7 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 /**
  * End-to-end integration tests for renaming all 5 datasource types (SQL, REST, DS, VIEW, GIT),
@@ -46,8 +46,8 @@ class DatasourceRenameIntegrationTest {
         String providerUrl;
 
         try {
-            try (CellEngineServer provider = new CellEngineServer(
-                    new CellConfig("provider-cell", "127.0.0.1", 0, providerDir, true, null));
+            try (SiteEngineServer provider = new SiteEngineServer(
+                    new SiteConfig("provider-cell", "127.0.0.1", 0, providerDir, true, null));
                  HttpClient http = HttpClient.newHttpClient()) {
                 provider.start();
                 providerUrl = "http://127.0.0.1:" + provider.getActualPort();
@@ -317,9 +317,9 @@ class DatasourceRenameIntegrationTest {
                 assertTrue(staleResRpc.path("error").path("message").asText().contains("exec-summary"),
                         staleResRpc.toString());
 
-                // 10. Consumer peer Cell: 410 advisory over ds://, plus DS (ds:) rename on consumer
-                try (CellEngineServer consumer = new CellEngineServer(
-                        new CellConfig("consumer-cell", "127.0.0.1", 0, consumerDir, false, null))) {
+                // 10. Consumer peer Site: 410 advisory over ds://, plus DS (ds:) rename on consumer
+                try (SiteEngineServer consumer = new SiteEngineServer(
+                        new SiteConfig("consumer-cell", "127.0.0.1", 0, consumerDir, false, null))) {
                     consumer.start();
                     String consumerUrl = "http://127.0.0.1:" + consumer.getActualPort();
 
@@ -355,8 +355,8 @@ class DatasourceRenameIntegrationTest {
             }
 
             // 11. Restart provider Cell and verify renames, updated references, and advisories survive restart
-            try (CellEngineServer restarted = new CellEngineServer(
-                    new CellConfig("provider-cell", "127.0.0.1", 0, providerDir, true, null));
+            try (SiteEngineServer restarted = new SiteEngineServer(
+                    new SiteConfig("provider-cell", "127.0.0.1", 0, providerDir, true, null));
                  HttpClient http = HttpClient.newHttpClient()) {
                 restarted.start();
                 String restartedUrl = "http://127.0.0.1:" + restarted.getActualPort();

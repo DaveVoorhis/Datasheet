@@ -5,8 +5,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.api.JsonSupport;
 import org.reldb.datasheet.app.ApplicationDefinition;
-import org.reldb.datasheet.config.CellConfig;
-import org.reldb.datasheet.execution.LocalCellContext;
+import org.reldb.datasheet.config.SiteConfig;
+import org.reldb.datasheet.execution.LocalSiteContext;
 import org.reldb.datasheet.form.FormCell;
 import org.reldb.datasheet.form.FormColumn;
 import org.reldb.datasheet.form.FormDefinition;
@@ -14,7 +14,7 @@ import org.reldb.datasheet.form.FormRow;
 import org.reldb.datasheet.form.FormWidget;
 import org.reldb.datasheet.sdk.SdkVersion;
 import org.reldb.datasheet.sdk.SemanticVersion;
-import org.reldb.datasheet.sdk.http.RestCellContext;
+import org.reldb.datasheet.sdk.http.RestSiteContext;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -29,7 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 import org.reldb.datasheet.server.EngineVersion;
 
 class EngineVersionTest {
@@ -41,11 +41,11 @@ class EngineVersionTest {
         assertNotNull(engineVer);
         assertNotNull(sdkVer);
         assertTrue(EngineVersion.isSdkCompatible());
-        assertEquals("Datasheet Cell Engine " + engineVer + " (SDK " + sdkVer + ")",
+        assertEquals("Datasheet Site Engine " + engineVer + " (SDK " + sdkVer + ")",
                 Datasheet.formatVersionBanner());
 
-        try (CellEngineServer server = new CellEngineServer(
-                new CellConfig("ver-cell", "127.0.0.1", 0, tempDir.resolve("normal"), false, null));
+        try (SiteEngineServer server = new SiteEngineServer(
+                new SiteConfig("ver-cell", "127.0.0.1", 0, tempDir.resolve("normal"), false, null));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -65,7 +65,7 @@ class EngineVersionTest {
             assertEquals(engineVer.patch(), verJson.path("engine").path("patch").asInt());
             assertEquals("datasheet-sdk", verJson.path("sdk").path("component").asText());
 
-            // 2. /api/v1/health and /api/v1/cell/info expose version metadata
+            // 2. /api/v1/health and /api/v1/site/info expose version metadata
             JsonNode healthJson = JsonSupport.MAPPER.readTree(http.send(
                     HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/health")).GET().build(),
                     HttpResponse.BodyHandlers.ofString()).body());
@@ -74,13 +74,13 @@ class EngineVersionTest {
             assertEquals(sdkVer.toString(), healthJson.path("sdkVersion").asText());
 
             JsonNode infoJson = JsonSupport.MAPPER.readTree(http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/cell/info")).GET().build(),
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/site/info")).GET().build(),
                     HttpResponse.BodyHandlers.ofString()).body());
             assertEquals(engineVer.toString(), infoJson.path("engineVersion").asText());
             assertEquals(sdkVer.toString(), infoJson.path("sdkVersion").asText());
             assertTrue(infoJson.path("versions").path("sdkCompatible").asBoolean());
 
-            // 3. MCP initialize serverInfo.version and get_cell_info use EngineVersion / SdkVersion
+            // 3. MCP initialize serverInfo.version and get_site_info use EngineVersion / SdkVersion
             HttpResponse<String> mcpInit = http.send(
                     HttpRequest.newBuilder(URI.create(baseUrl + "/mcp"))
                             .header("Content-Type", "application/json")
@@ -110,7 +110,7 @@ class EngineVersionTest {
                                     "jsonrpc", "2.0",
                                     "id", 2,
                                     "method", "tools/call",
-                                    "params", Map.of("name", "get_cell_info", "arguments", Map.of())))))
+                                    "params", Map.of("name", "get_site_info", "arguments", Map.of())))))
                             .build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, mcpInfo.statusCode());
@@ -119,22 +119,22 @@ class EngineVersionTest {
             assertEquals(engineVer.toString(), mcpCellInfo.path("engineVersion").asText());
             assertEquals(sdkVer.toString(), mcpCellInfo.path("sdkVersion").asText());
 
-            // 4. LocalCellContext and RestCellContext expose SDK and Engine versions
-            LocalCellContext localCtx = new LocalCellContext(
+            // 4. LocalSiteContext and RestSiteContext expose SDK and Engine versions
+            LocalSiteContext localCtx = new LocalSiteContext(
                     "ver-cell", null, server.getDataService(), server.getExternalDsDataService(),
                     server.getProviderRegistry(), null, null);
             assertEquals(sdkVer, localCtx.getSdkVersion());
             assertEquals(Optional.of(engineVer), localCtx.getEngineVersion());
 
-            RestCellContext restCtx = new RestCellContext("ver-cell", baseUrl, null);
+            RestSiteContext restCtx = new RestSiteContext("ver-cell", baseUrl, null);
             assertEquals(sdkVer, restCtx.getSdkVersion());
             assertEquals(Optional.of(engineVer), restCtx.getEngineVersion());
         }
 
-        // 5. Standalone app mode permits /api/v1/version while blocking workbench /api/v1/cell/info
+        // 5. Standalone app mode permits /api/v1/version while blocking workbench /api/v1/site/info
         Path standaloneDir = tempDir.resolve("standalone");
-        try (CellEngineServer setup = new CellEngineServer(
-                new CellConfig("sa-ver-cell", "127.0.0.1", 0, standaloneDir, false, null))) {
+        try (SiteEngineServer setup = new SiteEngineServer(
+                new SiteConfig("sa-ver-cell", "127.0.0.1", 0, standaloneDir, false, null))) {
             setup.start();
             setup.getFormService().saveForm(new FormDefinition(
                     "home", "Home", null, null, null, false,
@@ -144,8 +144,8 @@ class EngineVersionTest {
                     "ver-app", "Ver App", null, "1.0.0", "home", List.of("home"), true, false, Map.of()));
             setup.getDatasheetManager().persistAllLoaded();
         }
-        try (CellEngineServer standalone = new CellEngineServer(
-                CellConfig.from(new String[]{"--app", "ver-app", "--data-dir", standaloneDir.toString(),
+        try (SiteEngineServer standalone = new SiteEngineServer(
+                SiteConfig.from(new String[]{"--app", "ver-app", "--data-dir", standaloneDir.toString(),
                         "--port", "0", "--host", "127.0.0.1", "--no-bootstrap"}, Map.of(), System.getProperties()));
              HttpClient http = HttpClient.newHttpClient()) {
             standalone.start();
@@ -158,7 +158,7 @@ class EngineVersionTest {
                     JsonSupport.MAPPER.readTree(verRes.body()).path("engineVersion").asText());
 
             HttpResponse<String> blockedInfo = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/cell/info")).GET().build(),
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/site/info")).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(403, blockedInfo.statusCode());
             assertFalse(blockedInfo.body().isBlank());

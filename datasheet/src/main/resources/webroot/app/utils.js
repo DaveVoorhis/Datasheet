@@ -38,7 +38,7 @@ export function showDisconnectedBanner(reason = null) {
     els.banner.innerHTML = "";
     const msg = document.createElement("span");
     const suffix = reason ? ` (${reason})` : "";
-    msg.textContent = `Disconnected from Cell Engine${suffix}. Server interactions are unavailable until connection is restored.`;
+    msg.textContent = `Disconnected from Site Engine${suffix}. Server interactions are unavailable until connection is restored.`;
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "btn-mini banner-action-btn";
@@ -95,7 +95,7 @@ export function formatApiErrorMessage(data, fallbackStatus = "") {
 }
 
 export function migrateDatasourceViewStateKeys(kinds, oldId, newId) {
-    const wsId = state.currentDatasheetId || state.cellInfo?.datasheet?.id || state.cellInfo?.datasheetId || "default";
+    const wsId = state.currentDatasheetId || state.siteInfo?.datasheet?.id || state.siteInfo?.datasheetId || "default";
     for (const k of kinds) {
         const prefix = `${wsId}::${k}:${oldId}:`;
         for (const key of Object.keys(state.viewStates || {})) {
@@ -138,14 +138,14 @@ export function getActiveDatasourceId() {
     if (kind === "report") return `report:${id}`;
     if (kind === "report-ds") return id;
     if (kind === "git") return `git:${id}`;
-    if (kind === "endpoints" || kind === "system") return "cell:system";
+    if (kind === "endpoints" || kind === "system") return "site:system";
     return null;
 }
 
 export function findExposedForDatasource(datasourceId, tableName = null) {
     if (!datasourceId) return [];
     const target = datasourceId.toLowerCase();
-    return (state.cellInfo?.exposedResources || []).filter(r => {
+    return (state.siteInfo?.exposedResources || []).filter(r => {
         if (String(r.datasourceId || "").toLowerCase() !== target) return false;
         if (!tableName) return true;
         const included = Array.isArray(r.includedTables) ? r.includedTables : [];

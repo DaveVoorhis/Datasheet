@@ -31,7 +31,7 @@ export function computeVirtualWindow(totalRows) {
 export function isEditableView() {
     if (!state.activeView) return false;
     if (state.activeView.kind === "sql") {
-        const ds = (state.cellInfo?.datasources || []).find(d => d.id === state.activeView.id);
+        const ds = (state.siteInfo?.datasources || []).find(d => d.id === state.activeView.id);
         return !(ds && ds.readOnly);
     }
     if (state.activeView.kind === "derived") {
@@ -55,15 +55,15 @@ export function isEditableView() {
 const COL_ORDERS_STORAGE_KEY = "datasheet.colOrders";
 const MAX_STORED_COL_ORDERS = 200;
 
-export function viewKeyFor(view = state.activeView, cellInfo = state.cellInfo) {
+export function viewKeyFor(view = state.activeView, siteInfo = state.siteInfo) {
     if (!view) return "";
-    const cellKey = cellInfo?.cellDataDir || cellInfo?.cellId || "local";
-    const wsId = cellInfo?.datasheet?.id || cellInfo?.datasheetId || state.currentDatasheetId || "default";
+    const cellKey = siteInfo?.siteDataDir || siteInfo?.siteId || "local";
+    const wsId = siteInfo?.datasheet?.id || siteInfo?.datasheetId || state.currentDatasheetId || "default";
     return `${cellKey}::${wsId}::${view.kind}:${view.id}:${view.table}`;
 }
 
 export function activeViewKey() {
-    return viewKeyFor(state.activeView, state.cellInfo);
+    return viewKeyFor(state.activeView, state.siteInfo);
 }
 
 export {

@@ -11,11 +11,11 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * Response from a cross-Cell invocation via {@link CellContext#callRemoteCell}.
+ * Response from a cross-Site invocation via {@link SiteContext#callRemoteSite}.
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 @JsonIgnoreProperties(ignoreUnknown = true)
-public record CellResponse(
+public record SiteResponse(
         @JsonProperty("statusCode") int statusCode,
         @JsonProperty("success") boolean success,
         @JsonProperty("body") Object body,
@@ -23,31 +23,31 @@ public record CellResponse(
         @JsonProperty("headers") Map<String, String> headers) {
 
     @JsonCreator
-    public CellResponse {
+    public SiteResponse {
         headers = (headers == null || headers.isEmpty())
                 ? null
                 : Collections.unmodifiableMap(new LinkedHashMap<>(headers));
     }
 
-    public CellResponse(int statusCode, boolean success, Object body, String error) {
+    public SiteResponse(int statusCode, boolean success, Object body, String error) {
         this(statusCode, success, body, error, null);
     }
 
-    public static CellResponse ok(Object body) {
-        return new CellResponse(200, true, body, null, null);
+    public static SiteResponse ok(Object body) {
+        return new SiteResponse(200, true, body, null, null);
     }
 
-    public static CellResponse failure(int statusCode, String error) {
-        return new CellResponse(statusCode, false, null, error, null);
+    public static SiteResponse failure(int statusCode, String error) {
+        return new SiteResponse(statusCode, false, null, error, null);
     }
 
-    public static CellResponse notModified(String etag) {
+    public static SiteResponse notModified(String etag) {
         Map<String, String> hdrs = (etag != null && !etag.isBlank()) ? Map.of("ETag", etag) : null;
-        return new CellResponse(304, true, null, null, hdrs);
+        return new SiteResponse(304, true, null, null, hdrs);
     }
 
-    public CellResponse withHeaders(Map<String, String> headers) {
-        return new CellResponse(statusCode, success, body, error, headers);
+    public SiteResponse withHeaders(Map<String, String> headers) {
+        return new SiteResponse(statusCode, success, body, error, headers);
     }
 
     @JsonIgnore

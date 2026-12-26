@@ -13,7 +13,7 @@ import {
     updateTxtEditorControls
 } from "./view-state.js";
 import { openFileTable, reloadActiveViewRows } from "./views-loader.js";
-import { clearWorkspaceGrid, loadCellInfo } from "./sidebar.js";
+import { clearWorkspaceGrid, loadSiteInfo } from "./sidebar.js";
 import { runWithRenameLiveGuard } from "./iam-stream-logic.js";
 
 const fileBrowserState = {
@@ -793,12 +793,12 @@ export async function submitFileModal() {
 
     state.fileUploadPayload = null;
     closeWorkspacePanel(els.fileModal);
-    await loadCellInfo({ autoOpenDefault: false });
+    await loadSiteInfo({ autoOpenDefault: false });
     const createdList = (res.data?.splitSheets && Array.isArray(res.data?.fileDatasources))
         ? res.data.fileDatasources
         : null;
     const targetId = createdList && createdList.length > 0 ? createdList[0].id : (res.data?.id || id);
-    const saved = (state.cellInfo?.fileDatasources || []).find(f => f.id === targetId);
+    const saved = (state.siteInfo?.fileDatasources || []).find(f => f.id === targetId);
     if (saved && Array.isArray(saved.tables) && saved.tables.length > 0) {
         const targetTable = (editingId && state.activeView?.kind === "file" && state.activeView.id === editingId && saved.tables.includes(state.activeView.table))
             ? state.activeView.table
@@ -838,9 +838,9 @@ export async function renameFileDatasource() {
     const finalId = res.data.bareNewId || newId;
     migrateDatasourceViewStateKeys(["file"], id, finalId);
     closeWorkspacePanel(els.fileModal);
-    await loadCellInfo({ autoOpenDefault: !wasActive });
+    await loadSiteInfo({ autoOpenDefault: !wasActive });
     if (wasActive) {
-        const updated = (state.cellInfo?.fileDatasources || []).find(f => f.id === finalId);
+        const updated = (state.siteInfo?.fileDatasources || []).find(f => f.id === finalId);
         if (updated) {
             const targetTable = prevTable || (updated.tables || [])[0];
             if (targetTable) await openFileTable(updated, targetTable);
@@ -872,7 +872,7 @@ export async function deleteFileDatasource() {
     if (wasActive) {
         clearWorkspaceGrid({ clearLastDisplayed: true });
     }
-    await loadCellInfo({ autoOpenDefault: false });
+    await loadSiteInfo({ autoOpenDefault: false });
     showBanner("ok", `Unmounted file datasource file:${id}.`);
 }
 

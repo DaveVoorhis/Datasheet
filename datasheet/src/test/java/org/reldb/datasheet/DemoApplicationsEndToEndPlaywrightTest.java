@@ -14,8 +14,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.config.CellConfig;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.config.SiteConfig;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -57,7 +57,7 @@ class DemoApplicationsEndToEndPlaywrightTest {
         Path hostedDir = tempDir.resolve("ops-hosted");
         Path standaloneDir = tempDir.resolve("ops-standalone");
 
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("ops-hosted-cell", "127.0.0.1", 0, hostedDir, true, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("ops-hosted-cell", "127.0.0.1", 0, hostedDir, true, null));
              BrowserContext context = browser.newContext(new Browser.NewContextOptions().setViewportSize(1440, 960));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
@@ -65,8 +65,8 @@ class DemoApplicationsEndToEndPlaywrightTest {
             exerciseOperationsPortal(context, http, baseUrl, "/datasheets/default/apps/operations-portal", false);
         }
 
-        try (CellEngineServer server = new CellEngineServer(
-                new CellConfig("ops-sa-cell", "127.0.0.1", 0, standaloneDir, true, null).withStandaloneApp("operations-portal"));
+        try (SiteEngineServer server = new SiteEngineServer(
+                new SiteConfig("ops-sa-cell", "127.0.0.1", 0, standaloneDir, true, null).withStandaloneApp("operations-portal"));
              BrowserContext context = browser.newContext(new Browser.NewContextOptions().setViewportSize(1440, 960));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
@@ -345,15 +345,15 @@ class DemoApplicationsEndToEndPlaywrightTest {
         Path hostedDir = tempDir.resolve("fin-hosted");
         Path standaloneDir = tempDir.resolve("fin-standalone");
 
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("fin-hosted-cell", "127.0.0.1", 0, hostedDir, true, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("fin-hosted-cell", "127.0.0.1", 0, hostedDir, true, null));
              BrowserContext context = browser.newContext(new Browser.NewContextOptions().setViewportSize(1440, 960));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             exerciseFinanceConsole(context, http, "http://127.0.0.1:" + server.getActualPort(), "/datasheets/default/apps/finance-console", false);
         }
 
-        try (CellEngineServer server = new CellEngineServer(
-                new CellConfig("fin-sa-cell", "127.0.0.1", 0, standaloneDir, true, null).withStandaloneApp("finance-console"));
+        try (SiteEngineServer server = new SiteEngineServer(
+                new SiteConfig("fin-sa-cell", "127.0.0.1", 0, standaloneDir, true, null).withStandaloneApp("finance-console"));
              BrowserContext context = browser.newContext(new Browser.NewContextOptions().setViewportSize(1440, 960));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
@@ -446,15 +446,15 @@ class DemoApplicationsEndToEndPlaywrightTest {
         Path hostedDir = tempDir.resolve("wk-hosted");
         Path standaloneDir = tempDir.resolve("wk-standalone");
 
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("wk-hosted-cell", "127.0.0.1", 0, hostedDir, true, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("wk-hosted-cell", "127.0.0.1", 0, hostedDir, true, null));
              BrowserContext context = browser.newContext(new Browser.NewContextOptions().setViewportSize(1440, 960));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             exerciseWarehouseKiosk(context, http, "http://127.0.0.1:" + server.getActualPort(), "/datasheets/default/apps/warehouse-kiosk", false);
         }
 
-        try (CellEngineServer server = new CellEngineServer(
-                new CellConfig("wk-sa-cell", "127.0.0.1", 0, standaloneDir, true, null).withStandaloneApp("warehouse-kiosk"));
+        try (SiteEngineServer server = new SiteEngineServer(
+                new SiteConfig("wk-sa-cell", "127.0.0.1", 0, standaloneDir, true, null).withStandaloneApp("warehouse-kiosk"));
              BrowserContext context = browser.newContext(new Browser.NewContextOptions().setViewportSize(1440, 960));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
@@ -573,14 +573,14 @@ class DemoApplicationsEndToEndPlaywrightTest {
         Path hostedDir = tempDir.resolve("qq-hosted");
         Path standaloneDir = tempDir.resolve("qq-standalone");
 
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("qq-hosted-cell", "127.0.0.1", 0, hostedDir, true, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("qq-hosted-cell", "127.0.0.1", 0, hostedDir, true, null));
              BrowserContext context = browser.newContext(new Browser.NewContextOptions().setViewportSize(1440, 960))) {
             server.start();
             exerciseQuoteCalculator(context, "http://127.0.0.1:" + server.getActualPort(), "/datasheets/default/apps/quote-calculator", false);
         }
 
-        try (CellEngineServer server = new CellEngineServer(
-                new CellConfig("qq-sa-cell", "127.0.0.1", 0, standaloneDir, true, null).withStandaloneApp("quote-calculator"));
+        try (SiteEngineServer server = new SiteEngineServer(
+                new SiteConfig("qq-sa-cell", "127.0.0.1", 0, standaloneDir, true, null).withStandaloneApp("quote-calculator"));
              BrowserContext context = browser.newContext(new Browser.NewContextOptions().setViewportSize(1440, 960))) {
             server.start();
             exerciseQuoteCalculator(context, "http://127.0.0.1:" + server.getActualPort(), "/", true);
@@ -635,14 +635,14 @@ class DemoApplicationsEndToEndPlaywrightTest {
         Path hostedDir = tempDir.resolve("wn-hosted");
         Path standaloneDir = tempDir.resolve("wn-standalone");
 
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("wn-hosted-cell", "127.0.0.1", 0, hostedDir, true, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("wn-hosted-cell", "127.0.0.1", 0, hostedDir, true, null));
              BrowserContext context = browser.newContext(new Browser.NewContextOptions().setViewportSize(1440, 960))) {
             server.start();
             exerciseWorkNotesDesk(context, "http://127.0.0.1:" + server.getActualPort(), "/datasheets/default/apps/work-notes-desk", false);
         }
 
-        try (CellEngineServer server = new CellEngineServer(
-                new CellConfig("wn-sa-cell", "127.0.0.1", 0, standaloneDir, true, null).withStandaloneApp("work-notes-desk"));
+        try (SiteEngineServer server = new SiteEngineServer(
+                new SiteConfig("wn-sa-cell", "127.0.0.1", 0, standaloneDir, true, null).withStandaloneApp("work-notes-desk"));
              BrowserContext context = browser.newContext(new Browser.NewContextOptions().setViewportSize(1440, 960))) {
             server.start();
             exerciseWorkNotesDesk(context, "http://127.0.0.1:" + server.getActualPort(), "/", true);

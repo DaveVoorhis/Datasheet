@@ -1757,7 +1757,7 @@ export class ReportGridDesigner {
 
         const content = body.querySelector("#rpt-grid-set-content");
         if (this.settingsTab === "general") {
-            const dsOptions = collectAllDatasources(this.deps.getState().cellInfo, {
+            const dsOptions = collectAllDatasources(this.deps.getState().siteInfo, {
                 includeGit: false, includeSystemChildren: false, includeCountsInViewsLabel: true
             });
             const hasDs = draft.datasourceId && dsOptions.some(d => d.id.toLowerCase() === draft.datasourceId.toLowerCase());

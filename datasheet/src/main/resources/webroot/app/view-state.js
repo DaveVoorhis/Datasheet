@@ -14,7 +14,7 @@ import {
 export function canInsertOrDeleteRows() {
     if (!state.activeView) return false;
     if (state.activeView.kind === "sql") {
-        const ds = (state.cellInfo?.datasources || []).find(d => d.id === state.activeView.id);
+        const ds = (state.siteInfo?.datasources || []).find(d => d.id === state.activeView.id);
         if (ds && ds.readOnly) return false;
         return !(state.schema && String(state.schema.tableType || "").toUpperCase() === "VIEW");
     }
@@ -121,7 +121,7 @@ export function updateContextualControls() {
     const isSql = Boolean(state.activeView && state.activeView.kind === "sql");
     const isSqlView = isSql && String(state.schema?.tableType || "").toUpperCase() === "VIEW";
     const isSqlProc = Boolean(state.activeView && state.activeView.kind === "sql-proc");
-    const sqlDsMeta = isSql ? (state.cellInfo?.datasources || []).find(d => d.id === state.activeView.id) : null;
+    const sqlDsMeta = isSql ? (state.siteInfo?.datasources || []).find(d => d.id === state.activeView.id) : null;
     const isSqlReadOnly = Boolean(sqlDsMeta?.readOnly);
     const hasNoView = !state.activeView;
     const hidesGrid = hasNoView || isExposed || isHook || isUpdate || isTxtEditor || isForm || isApp || isReport || isErd || isSqlProc;
@@ -686,7 +686,7 @@ export function scheduleServerFilterReload() {
 }
 
 export function updateActiveSubtitle() {
-    if (!state.activeView || !state.cellInfo) return;
+    if (!state.activeView || !state.siteInfo) return;
     const { kind, id, meta } = state.activeView;
 
     els.gridSubtitle.innerHTML = "";
@@ -709,7 +709,7 @@ export function updateActiveSubtitle() {
         if (String(state.schema?.tableType || "").toUpperCase() === "VIEW") {
             appendBadge("VIEW", "view");
         }
-        const ds = (state.cellInfo?.datasources || []).find(d => d.id === id);
+        const ds = (state.siteInfo?.datasources || []).find(d => d.id === id);
         if (ds?.readOnly) {
             appendBadge("Read-Only", "ro");
         }
@@ -730,7 +730,7 @@ export function updateActiveSubtitle() {
             appendBadge(meta.authType);
         }
     } else if (kind === "ds") {
-        appendText(`External ds:// from ${meta?.cellId || "peer"}`);
+        appendText(`External ds:// from ${meta?.siteId || meta?.cellId || "peer"}`);
         if (meta?.readOnly) {
             appendBadge("Read-Only", "ro");
         }
@@ -762,7 +762,7 @@ export function updateActiveSubtitle() {
             appendBadge("Read-Only", "ro");
         }
         if (String(meta?.datasourceId || "").toLowerCase() === "views" && meta?.tableName) {
-            const vDef = (state.cellInfo?.derivedDatasources || []).find(
+            const vDef = (state.siteInfo?.derivedDatasources || []).find(
                 d => String(d.id || "").toLowerCase() === String(meta.tableName).toLowerCase()
             );
             if (vDef && Array.isArray(vDef.parameters) && vDef.parameters.length > 0) {
@@ -781,7 +781,7 @@ export function updateActiveSubtitle() {
             appendBadge("Read-Only", "ro");
         }
     } else if (kind === "erd") {
-        const ds = (state.cellInfo?.datasources || []).find(d => d.id === id);
+        const ds = (state.siteInfo?.datasources || []).find(d => d.id === id);
         const product = ds?.databaseProduct || meta?.databaseProduct;
         if (product) {
             appendBadge(product);

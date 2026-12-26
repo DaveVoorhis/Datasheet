@@ -17,7 +17,7 @@ import org.reldb.datasheet.type.DatasheetTypeService;
 import org.reldb.datasheet.util.HttpEtagCache;
 import org.reldb.datasheet.util.InMemoryGridQueryEngine;
 import org.reldb.datasheet.util.UrlPathSupport;
-import org.reldb.datasheet.sdk.CellResponse;
+import org.reldb.datasheet.sdk.SiteResponse;
 import org.reldb.datasheet.sdk.ColumnMetadata;
 import org.reldb.datasheet.sdk.DatasheetType;
 import org.reldb.datasheet.sdk.PluginMetadata;
@@ -390,7 +390,7 @@ public class RestDataService implements AutoCloseable {
         return 1;
     }
 
-    public CellResponse invokeAction(
+    public SiteResponse invokeAction(
             String restId,
             String resourceName,
             String actionName,
@@ -401,7 +401,7 @@ public class RestDataService implements AutoCloseable {
         return invokeAction(restId, resourceName, actionName, pathParams, queryParams, null, payload, txId);
     }
 
-    public CellResponse invokeAction(
+    public SiteResponse invokeAction(
             String restId,
             String resourceName,
             String actionName,
@@ -443,7 +443,7 @@ public class RestDataService implements AutoCloseable {
         return Optional.empty();
     }
 
-    public CellResponse invokeOperation(
+    public SiteResponse invokeOperation(
             String restId,
             String operationName,
             Map<String, String> pathParams,
@@ -473,7 +473,7 @@ public class RestDataService implements AutoCloseable {
         return rawRequest(restId, action.method(), resolvedPath, filteredQuery, headers, payload, txId);
     }
 
-    public CellResponse rawRequest(
+    public SiteResponse rawRequest(
             String restId,
             String method,
             String relativePath,
@@ -493,15 +493,15 @@ public class RestDataService implements AutoCloseable {
             HttpResponse<String> response = send(cfg, upperMethod, normalizedPath, queryParams, headers, payload, txId, false);
             Map<String, String> respHeaders = HttpEtagCache.extractSafeHeaders(response.headers());
             if (response.statusCode() == 304) {
-                return new CellResponse(304, true, null, null, respHeaders);
+                return new SiteResponse(304, true, null, null, respHeaders);
             }
             Object parsed = parseJsonOrString(response.body());
             if (response.statusCode() >= 400) {
-                return new CellResponse(response.statusCode(), false, parsed, response.body(), respHeaders);
+                return new SiteResponse(response.statusCode(), false, parsed, response.body(), respHeaders);
             }
-            return new CellResponse(response.statusCode(), true, parsed, null, respHeaders);
+            return new SiteResponse(response.statusCode(), true, parsed, null, respHeaders);
         } catch (Exception e) {
-            return CellResponse.failure(502, "External REST request failed: " + e.getMessage());
+            return SiteResponse.failure(502, "External REST request failed: " + e.getMessage());
         }
     }
 

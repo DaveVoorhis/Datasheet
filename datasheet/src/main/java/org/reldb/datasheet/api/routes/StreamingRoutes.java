@@ -216,7 +216,7 @@ public class StreamingRoutes implements RouteModule {
         }
         try {
             String connectedJson = JsonSupport.MAPPER.writeValueAsString(Map.of(
-                    "cellId", s.config.cellId(),
+                    "siteId", s.config.siteId(),
                     "datasheetId", dsScope,
                     "status", "CONNECTED"));
             resp.write("event: connected\ndata: " + connectedJson + "\n\n");
@@ -363,7 +363,7 @@ public class StreamingRoutes implements RouteModule {
             }
             sendWsFrame(ws, formatRef.get(), Map.of(
                     "eventType", "CONNECTED",
-                    "cellId", s.config.cellId(),
+                    "siteId", s.config.siteId(),
                     "datasheetId", dsScope,
                     "format", formatRef.get().formatName()));
 
@@ -444,7 +444,7 @@ public class StreamingRoutes implements RouteModule {
                         s.rowEditingRegistry.touchClient(clientId);
                     }
                 }
-                sendWsFrame(ws, formatRef.get(), Map.of("eventType", "PONG", "cellId", s.config.cellId(), "datasheetId", dsScope));
+                sendWsFrame(ws, formatRef.get(), Map.of("eventType", "PONG", "siteId", s.config.siteId(), "datasheetId", dsScope));
             } else if ("editing".equalsIgnoreCase(type)) {
                 if (s.rowEditingRegistry == null) {
                     return;

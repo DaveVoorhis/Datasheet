@@ -13,13 +13,13 @@ import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.sdk.ActionResponse;
 import org.reldb.datasheet.sdk.ColumnMetadata;
 import org.reldb.datasheet.sdk.DatasheetType;
 import org.reldb.datasheet.sdk.QueryResult;
 import org.reldb.datasheet.sdk.TableMetadata;
-import org.reldb.datasheet.sdk.http.RestCellContext;
+import org.reldb.datasheet.sdk.http.RestSiteContext;
 
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -39,7 +39,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 /**
  * End-to-end integration tests for CSV (.csv) and Excel (.xls/.xlsx) datasources:
@@ -50,7 +50,7 @@ import org.reldb.datasheet.server.CellEngineServer;
  *     <li>Synthetic {@code _row} primary key vs explicit/auto-detected {@code id} primary key</li>
  *     <li>Create-if-missing and Base64 file upload</li>
  *     <li>GuardedMutationService hooks (422 REJECTED), Cross-Source Views, {@code ds://} sharing & linking</li>
- *     <li>{@link RestCellContext}, {@code cell:system}, Datasheet save/restart/clone, rename + 410 Gone, and MCP</li>
+ *     <li>{@link RestSiteContext}, {@code site:system}, Datasheet save/restart/clone, rename + 410 Gone, and MCP</li>
  * </ul>
  */
 class FileDatasourceIntegrationTest {
@@ -59,18 +59,18 @@ class FileDatasourceIntegrationTest {
             package org.reldb.datasheet.dynamic;
 
             import org.reldb.datasheet.sdk.ActionResponse;
-            import org.reldb.datasheet.sdk.CellContext;
-            import org.reldb.datasheet.sdk.CellPlugin;
+            import org.reldb.datasheet.sdk.SiteContext;
+            import org.reldb.datasheet.sdk.SitePlugin;
             import org.reldb.datasheet.sdk.TriggerEvent;
 
-            public class NegativePriceGuardPlugin implements CellPlugin {
+            public class NegativePriceGuardPlugin implements SitePlugin {
                 @Override
                 public String getName() {
                     return "NegativePriceGuardPlugin";
                 }
 
                 @Override
-                public void onAttach(CellContext context) {
+                public void onAttach(SiteContext context) {
                 }
 
                 @Override
@@ -126,8 +126,8 @@ class FileDatasourceIntegrationTest {
         Path xlsPath = dataFiles.resolve("legacy.xls");
         createSampleWorkbook(xlsPath, true);
 
-        try (CellEngineServer server = new CellEngineServer(
-                new CellConfig("file-cell", "127.0.0.1", 0, cellDir, false, null));
+        try (SiteEngineServer server = new SiteEngineServer(
+                new SiteConfig("file-cell", "127.0.0.1", 0, cellDir, false, null));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -459,11 +459,11 @@ class FileDatasourceIntegrationTest {
     @Test
     void fileDatasourcesIntegrateWithHooksViewsSharingRestContextSystemRenameMcpAndRestart(
             @TempDir Path tempDir) throws Exception {
-        Path cellADir = tempDir.resolve("cell-a");
-        Path cellBDir = tempDir.resolve("cell-b");
+        Path cellADir = tempDir.resolve("site-a");
+        Path cellBDir = tempDir.resolve("site-b");
 
-        try (CellEngineServer cellA = new CellEngineServer(new CellConfig("file-cell-a", "127.0.0.1", 0, cellADir, true, null));
-             CellEngineServer cellB = new CellEngineServer(new CellConfig("file-cell-b", "127.0.0.1", 0, cellBDir, false, null));
+        try (SiteEngineServer cellA = new SiteEngineServer(new SiteConfig("file-site-a", "127.0.0.1", 0, cellADir, true, null));
+             SiteEngineServer cellB = new SiteEngineServer(new SiteConfig("file-site-b", "127.0.0.1", 0, cellBDir, false, null));
              HttpClient http = HttpClient.newHttpClient()) {
             cellA.start();
             cellB.start();
@@ -532,8 +532,8 @@ class FileDatasourceIntegrationTest {
                     Map.of("price", -5.0));
             assertEquals(422, rej.statusCode(), rej.body());
 
-            // RestCellContext works transparently against file:sheet-prices
-            RestCellContext restCtx = new RestCellContext("file-cell-a", baseA + "/datasheets/default", "file:sheet-prices");
+            // RestSiteContext works transparently against file:sheet-prices
+            RestSiteContext restCtx = new RestSiteContext("file-site-a", baseA + "/datasheets/default", "file:sheet-prices");
             TableMetadata viaCtx = restCtx.getTableMetadata("file:sheet-prices", "Prices");
             assertEquals("Prices", viaCtx.tableName());
             ActionResponse ctxIns = restCtx.insertRow("Prices", Map.of("sku", "SKU-1002", "price", 99.5));
@@ -566,7 +566,7 @@ class FileDatasourceIntegrationTest {
 
             HttpResponse<String> linkRes = sendJson(http, "POST", baseB + "/datasheets/default/api/v1/ds", Map.of(
                     "id", "remote-prices",
-                    "resourceUri", "ds://file-cell-a/datasheets/default/resources/shared-excel-prices",
+                    "resourceUri", "ds://file-site-a/datasheets/default/resources/shared-excel-prices",
                     "peerBaseUrl", baseA,
                     "readOnly", false));
             assertEquals(201, linkRes.statusCode(), linkRes.body());
@@ -577,7 +577,7 @@ class FileDatasourceIntegrationTest {
             // Direct ds:// link to file:csv-notes
             HttpResponse<String> linkDirect = sendJson(http, "POST", baseB + "/datasheets/default/api/v1/ds", Map.of(
                     "id", "direct-csv-notes",
-                    "resourceUri", "ds://file-cell-a/datasheets/default/file:csv-notes/notes",
+                    "resourceUri", "ds://file-site-a/datasheets/default/file:csv-notes/notes",
                     "peerBaseUrl", baseA,
                     "readOnly", false));
             assertEquals(201, linkDirect.statusCode(), linkDirect.body());
@@ -586,7 +586,7 @@ class FileDatasourceIntegrationTest {
                     QueryResult.class);
             assertEquals("Initial note", directRows.getRows().getFirst().get("note"));
 
-            // cell:system Datasources & Datasheets reflect FILE datasources
+            // site:system Datasources & Datasheets reflect FILE datasources
             String sysDsBody = sendGet(http, baseA + "/datasheets/default/api/v1/system/tables/Datasources/rows").body();
             assertTrue(sysDsBody.contains("file:sheet-prices"));
             assertTrue(sysDsBody.contains("\"kind\":\"FILE\""));
@@ -603,9 +603,9 @@ class FileDatasourceIntegrationTest {
 
             // MCP resources/list and resources/read for file:workbook-prices
             JsonNode resList = callMcpMethod(http, baseA, "resources/list", Map.of());
-            assertTrue(resList.toString().contains("ds://file-cell-a/datasheets/default/file:workbook-prices/Prices/rows"));
+            assertTrue(resList.toString().contains("ds://file-site-a/datasheets/default/file:workbook-prices/Prices/rows"));
             JsonNode resRead = callMcpMethod(http, baseA, "resources/read",
-                    Map.of("uri", "ds://file-cell-a/datasheets/default/file:workbook-prices/Prices/rows"));
+                    Map.of("uri", "ds://file-site-a/datasheets/default/file:workbook-prices/Prices/rows"));
             assertTrue(resRead.toString().contains("SKU-1001"));
 
             // MCP add_column on update-able file:csv-notes (no type required)
@@ -629,7 +629,7 @@ class FileDatasourceIntegrationTest {
         }
 
             // Restart cellA and verify persisted file datasources survive restart
-        try (CellEngineServer restarted = new CellEngineServer(new CellConfig("file-cell-a", "127.0.0.1", 0, cellADir, true, null));
+        try (SiteEngineServer restarted = new SiteEngineServer(new SiteConfig("file-site-a", "127.0.0.1", 0, cellADir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             restarted.start();
             String baseUrl = "http://127.0.0.1:" + restarted.getActualPort();
@@ -651,8 +651,8 @@ class FileDatasourceIntegrationTest {
         Path rwTxtPath = dataFiles.resolve("todo-lines.txt");
         Files.writeString(rwTxtPath, "Buy milk\nWrite tests\n", StandardCharsets.UTF_8);
 
-        CellConfig cfg = new CellConfig("txt-cell", "127.0.0.1", 0, cellDir, false, null);
-        try (CellEngineServer server = new CellEngineServer(cfg);
+        SiteConfig cfg = new SiteConfig("txt-cell", "127.0.0.1", 0, cellDir, false, null);
+        try (SiteEngineServer server = new SiteEngineServer(cfg);
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -847,8 +847,8 @@ class FileDatasourceIntegrationTest {
             }
         }
 
-        try (CellEngineServer server = new CellEngineServer(
-                new CellConfig("excel-offset-cell", "127.0.0.1", 0, cellDir, false, null));
+        try (SiteEngineServer server = new SiteEngineServer(
+                new SiteConfig("excel-offset-cell", "127.0.0.1", 0, cellDir, false, null));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -953,8 +953,8 @@ class FileDatasourceIntegrationTest {
         }
 
         // Verify sheetOffsets & startRow/startColumn persist across restart
-        try (CellEngineServer restarted = new CellEngineServer(
-                new CellConfig("excel-offset-cell", "127.0.0.1", 0, cellDir, false, null));
+        try (SiteEngineServer restarted = new SiteEngineServer(
+                new SiteConfig("excel-offset-cell", "127.0.0.1", 0, cellDir, false, null));
              HttpClient http = HttpClient.newHttpClient()) {
             restarted.start();
             String baseUrl = "http://127.0.0.1:" + restarted.getActualPort();
@@ -1003,8 +1003,8 @@ class FileDatasourceIntegrationTest {
             }
         }
 
-        try (CellEngineServer server = new CellEngineServer(
-                new CellConfig("multi-hdr-cell", "127.0.0.1", 0, cellDir, false, null));
+        try (SiteEngineServer server = new SiteEngineServer(
+                new SiteConfig("multi-hdr-cell", "127.0.0.1", 0, cellDir, false, null));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -1135,8 +1135,8 @@ class FileDatasourceIntegrationTest {
             }
         }
 
-        try (CellEngineServer server = new CellEngineServer(
-                new CellConfig("spaces-cell", "127.0.0.1", 0, cellDir, false, null));
+        try (SiteEngineServer server = new SiteEngineServer(
+                new SiteConfig("spaces-cell", "127.0.0.1", 0, cellDir, false, null));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();

@@ -4,7 +4,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.server.SeedDataInitializer;
 import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.store.DatasheetManifest;
 import org.reldb.datasheet.form.FormCatalog;
 import org.reldb.datasheet.form.FormCell;
@@ -101,8 +101,8 @@ class ApplicationModelAndDatasourceTest {
         FormService formService = new FormService(formCatalog);
         ApplicationCatalog appCatalog = new ApplicationCatalog();
         ReportCatalog reportCatalog = new ReportCatalog();
-        ReportService reportService = new ReportService("test-cell", reportCatalog);
-        ApplicationService appService = new ApplicationService("test-cell", appCatalog, formCatalog, reportCatalog);
+        ReportService reportService = new ReportService("test-site", reportCatalog);
+        ApplicationService appService = new ApplicationService("test-site", appCatalog, formCatalog, reportCatalog);
 
         formService.setOnFormRenamed(appService::renameFormReferences);
         formService.setBeforeFormDelete(appService::handleFormDeletion);
@@ -133,10 +133,10 @@ class ApplicationModelAndDatasourceTest {
                                 Map.of("action", "OPEN_FORM", "targetFormId", "customer-popup"), null)),
                         FormCell.widget(1, 0, new FormWidget(FormWidgetType.BUTTON, null, "Direct URI", null, null, null,
                                 false, false, false, true, null, List.of(), null, null,
-                                Map.of("action", "OPEN_URI", "targetUri", "ds://test-cell/datasheets/default/forms/extra-audit"), null)),
+                                Map.of("action", "OPEN_URI", "targetUri", "ds://test-site/datasheets/default/forms/extra-audit"), null)),
                         FormCell.widget(1, 1, new FormWidget(FormWidgetType.BUTTON, null, "Open Summary Report", null, null, null,
                                 false, false, false, true, null, List.of(), null, null,
-                                Map.of("action", "OPEN_URI", "targetUri", "ds://test-cell/datasheets/default/reports/linked-summary"), null)),
+                                Map.of("action", "OPEN_URI", "targetUri", "ds://test-site/datasheets/default/reports/linked-summary"), null)),
                         FormCell.widget(1, 2, FormWidget.runUpdateButton("Run Home Sync", "home-sync")),
                         FormCell.widget(1, 3, new FormWidget(FormWidgetType.BUTTON, null, "Dynamic Sync", null, null, null,
                                 false, false, false, true, null, List.of(), null, null,
@@ -404,27 +404,27 @@ class ApplicationModelAndDatasourceTest {
         props.setProperty("datasheet.standalone.app", "prop-app");
         props.setProperty("datasheet.deploy.app", "/tmp/prop.dsapp.zip");
 
-        CellConfig fromCli = CellConfig.from(
+        SiteConfig fromCli = SiteConfig.from(
                 new String[]{"--app", "cli-app", "--deploy-app", "/tmp/cli.dsapp.zip"},
                 Map.of("DATASHEET_STANDALONE_APP", "env-app"),
                 props);
         assertEquals("cli-app", fromCli.standaloneAppId());
         assertEquals(Path.of("/tmp/cli.dsapp.zip"),
-                CellConfig.resolveDeployAppPath(new String[]{"--deploy-app", "/tmp/cli.dsapp.zip"}, Map.of(), props));
+                SiteConfig.resolveDeployAppPath(new String[]{"--deploy-app", "/tmp/cli.dsapp.zip"}, Map.of(), props));
 
-        CellConfig fromEnv = CellConfig.from(
+        SiteConfig fromEnv = SiteConfig.from(
                 new String[0],
                 Map.of("DATASHEET_STANDALONE_APP", "env-app", "DATASHEET_DEPLOY_APP", "/tmp/env.dsapp.zip"),
                 props);
         assertEquals("env-app", fromEnv.standaloneAppId());
         assertEquals(Path.of("/tmp/env.dsapp.zip"),
-                CellConfig.resolveDeployAppPath(new String[0],
+                SiteConfig.resolveDeployAppPath(new String[0],
                         Map.of("DATASHEET_DEPLOY_APP", "/tmp/env.dsapp.zip"), props));
 
-        CellConfig fromSysProp = CellConfig.from(new String[0], Map.of(), props);
+        SiteConfig fromSysProp = SiteConfig.from(new String[0], Map.of(), props);
         assertEquals("prop-app", fromSysProp.standaloneAppId());
 
-        CellConfig plain = CellConfig.from(new String[0], Map.of(), new Properties());
+        SiteConfig plain = SiteConfig.from(new String[0], Map.of(), new Properties());
         assertNull(plain.standaloneAppId());
         assertEquals("my-app", plain.withStandaloneApp("app:my-app").standaloneAppId());
     }

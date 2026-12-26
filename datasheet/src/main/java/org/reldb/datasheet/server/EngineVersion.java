@@ -10,8 +10,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * Exposes the runtime SemVer 2.0.0 version of the Datasheet Cell Engine ({@code datasheet})
- * together with the loaded Datasheet Cell SDK ({@code datasheet-sdk}) version.
+ * Exposes the runtime SemVer 2.0.0 version of the Datasheet Site Engine ({@code datasheet})
+ * together with the loaded Datasheet SDK ({@code datasheet-sdk}) version.
  */
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 public final class EngineVersion {
@@ -45,7 +45,7 @@ public final class EngineVersion {
     }
 
     /**
-     * Checks SemVer 2.0.0 compatibility between the running Cell Engine and loaded SDK.
+     * Checks SemVer 2.0.0 compatibility between the running Site Engine and loaded SDK.
      */
     public static boolean isSdkCompatible() {
         SemanticVersion engine = CURRENT;

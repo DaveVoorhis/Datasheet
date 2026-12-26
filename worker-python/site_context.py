@@ -1,5 +1,5 @@
 """
-REST/HTTP-backed CellContext membrane client for Python Cell Logic plugins (ds-runtime-python).
+REST/HTTP-backed SiteContext membrane client for Python Datasheet Logic plugins (ds-runtime-python).
 """
 
 import collections
@@ -14,24 +14,26 @@ from typing import Any, Dict, List, Optional, Tuple
 _UNSET: Any = object()
 
 
-class RestCellContext:
+class RestSiteContext:
     def __init__(
         self,
-        cell_id: str,
-        cell_api_base_url: str,
+        site_id: str,
+        site_api_base_url: str,
         default_datasource_id: Optional[str] = None,
         auth_token: Any = _UNSET,
     ):
-        self.cell_id = cell_id
-        self.cell_api_base_url = cell_api_base_url.rstrip("/")
+        self.site_id = site_id
+        self.site_api_base_url = site_api_base_url.rstrip("/")
         self.default_datasource_id = default_datasource_id
         self.auth_token = os.environ.get("DATASHEET_AUTH_TOKEN") if auth_token is _UNSET else auth_token
         self.active_transaction_id: Optional[str] = None
         self._etag_cache: collections.OrderedDict[str, Tuple[str, Any, Dict[str, str]]] = collections.OrderedDict()
         self._max_cache_entries = 256
 
-    def get_cell_id(self) -> str:
-        return self.cell_id
+    def get_site_id(self) -> str:
+        return self.site_id
+
+    get_cell_id = get_site_id
 
     def join_transaction(self, tx_id: Optional[str]) -> None:
         self.active_transaction_id = tx_id
@@ -62,7 +64,7 @@ class RestCellContext:
             path = f"/api/v1/datasources/{self._encode(ds_id)}/query"
         status, data = self._request("POST", path, payload)
         if status >= 400:
-            raise RuntimeError(f"Cell API query failed ({status}): {data}")
+            raise RuntimeError(f"Site API query failed ({status}): {data}")
         return data
 
     def get_table_metadata(
@@ -96,9 +98,9 @@ class RestCellContext:
                 return cached[1]
             status, data, resp_headers = self._request_with_headers("GET", path)
             if status == 304:
-                raise RuntimeError("Cell API schema lookup returned 304 Not Modified without cached representation")
+                raise RuntimeError("Site API schema lookup returned 304 Not Modified without cached representation")
         if status >= 400:
-            raise RuntimeError(f"Cell API schema lookup failed ({status}): {data}")
+            raise RuntimeError(f"Site API schema lookup failed ({status}): {data}")
         etag = self._find_etag(resp_headers)
         if etag and not self._is_no_store(resp_headers):
             self._store_cached(cache_key, etag, data, resp_headers)
@@ -135,14 +137,14 @@ class RestCellContext:
         path = f"{self._row_collection_path(ds_id, table_name)}/{self._encode(str(row_key))}"
         return self._send_guarded_mutation("DELETE", path)
 
-    def call_remote_cell(
+    def call_remote_site(
         self,
-        cell_uri: str,
+        site_uri: str,
         function_name: str,
         payload: Any = None,
     ) -> Dict[str, Any]:
         body: Dict[str, Any] = {
-            "cellUri": cell_uri,
+            "siteUri": site_uri,
             "function": function_name,
             "payload": payload,
         }
@@ -153,17 +155,19 @@ class RestCellContext:
             return data
         return {"statusCode": status, "success": status < 400, "body": data}
 
+    call_remote_cell = call_remote_site
+
     def call_endpoint(
         self,
         method: str,
-        cell_uri: str,
+        site_uri: str,
         query_params: Optional[Dict[str, str]] = None,
         payload: Any = None,
         headers: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         body: Dict[str, Any] = {
             "method": (method or "GET").upper(),
-            "cellUri": cell_uri,
+            "siteUri": site_uri,
         }
         if query_params:
             body["queryParams"] = query_params
@@ -277,7 +281,7 @@ class RestCellContext:
         payload: Any = None,
         extra_headers: Optional[Dict[str, str]] = None,
     ) -> tuple[int, Any, Dict[str, str]]:
-        url = self.cell_api_base_url + path
+        url = self.site_api_base_url + path
         headers = {"Accept": "application/json"}
         data_bytes = None
         if payload is not None:
@@ -313,3 +317,6 @@ class RestCellContext:
     @staticmethod
     def _encode(value: str) -> str:
         return urllib.parse.quote(value, safe="")
+
+
+RestCellContext = RestSiteContext

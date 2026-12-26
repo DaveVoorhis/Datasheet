@@ -3,7 +3,7 @@ import { apiJson, fetchTablesForDatasource, getCurrentDatasheetId } from "./api.
 import { closeAllWorkspacePanels, closeWorkspacePanel, els, openWorkspacePanel } from "./dom.js";
 import { runWithRenameLiveGuard } from "./iam-stream-logic.js";
 import { recordLastDisplayedView } from "./last-view.js";
-import { clearWorkspaceGrid, loadCellInfo, populateGroupDatalist } from "./sidebar.js";
+import { clearWorkspaceGrid, loadSiteInfo, populateGroupDatalist } from "./sidebar.js";
 import { state } from "./state.js";
 import { collectAllDatasources } from "../shared/datasource-meta.js";
 import { renderUpdateOutcomesGridHtml } from "../shared/update-result-renderer.js";
@@ -23,7 +23,7 @@ import {
 import { openViewParamsModal } from "./views-loader.js";
 
 function listAllSourceDatasources() {
-    const all = collectAllDatasources(state.cellInfo, {
+    const all = collectAllDatasources(state.siteInfo, {
         includeGit: true,
         includeSystemChildren: true
     });
@@ -33,8 +33,8 @@ function listAllSourceDatasources() {
     return [...views, ...rest];
 }
 
-export function collectWriteableTargetDatasources(cellInfo, operation = "INSERT") {
-    const info = cellInfo || {};
+export function collectWriteableTargetDatasources(siteInfo, operation = "INSERT") {
+    const info = siteInfo || {};
     const op = String(operation || "INSERT").toUpperCase();
     const out = [];
     const push = (id, label, kind, tables) => {
@@ -53,7 +53,7 @@ export function collectWriteableTargetDatasources(cellInfo, operation = "INSERT"
     for (const ext of info.dsDatasources || info.externalDatasources || []) {
         if (ext.readOnly) continue;
         const id = ext.datasourceId || `ds:${ext.id}`;
-        push(id, `${id} (ds://${ext.cellId ? ` · ${ext.cellId}` : ""})`, "DS", ext.tables || []);
+        push(id, `${id} (ds://${(ext.siteId || ext.cellId) ? ` · ${ext.siteId || ext.cellId}` : ""})`, "DS", ext.tables || []);
     }
     for (const prog of info.programmaticDatasources || []) {
         if (prog.readOnly) continue;
@@ -140,7 +140,7 @@ async function fetchSchemaForDatasourceTable(dsId, tableName) {
     if (!dsId || !tableName) return null;
     const lower = dsId.toLowerCase();
     let url = null;
-    if (lower === "cell:system") url = `/api/v1/system/tables/${encodeURIComponent(tableName)}/schema`;
+    if (lower === "site:system" || lower === "cell:system") url = `/api/v1/system/tables/${encodeURIComponent(tableName)}/schema`;
     else if (lower === "forms") url = `/api/v1/forms/tables/${encodeURIComponent(tableName)}/schema`;
     else if (lower.startsWith("form:")) url = `/api/v1/forms/${encodeURIComponent(dsId.slice(5))}/tables/${encodeURIComponent(tableName)}/schema`;
     else if (lower === "reports") url = `/api/v1/reports/tables/${encodeURIComponent(tableName)}/schema`;
@@ -196,7 +196,7 @@ function collectInheritedViewParams(dsId, tableName) {
     if (String(dsId || "").toLowerCase() !== "views" || !tableName) {
         return [];
     }
-    const views = state.cellInfo?.derivedDatasources || [];
+    const views = state.siteInfo?.derivedDatasources || [];
     const seen = new Set();
     const visited = new Set();
     const out = [];
@@ -383,7 +383,7 @@ async function populateTargetTables(preferredTable = null) {
     if (!els.updateTargetDs || !els.updateTargetTable) return;
     const dsId = els.updateTargetDs.value;
     const op = els.updateOperation?.value || "INSERT";
-    const candidates = collectWriteableTargetDatasources(state.cellInfo, op);
+    const candidates = collectWriteableTargetDatasources(state.siteInfo, op);
     const entry = candidates.find(c => c.id === dsId);
     let tables = entry?.tables || [];
     if (dsId && (!tables || tables.length === 0)) {
@@ -410,7 +410,7 @@ async function populateUpdateTargetDsSelect(preferredDs = null, preferredTable =
     const op = els.updateOperation?.value || "INSERT";
     const prevDs = preferredDs || els.updateTargetDs.value;
     const prevTable = preferredTable || els.updateTargetTable?.value;
-    const targets = collectWriteableTargetDatasources(state.cellInfo, op);
+    const targets = collectWriteableTargetDatasources(state.siteInfo, op);
     els.updateTargetDs.innerHTML = "";
     for (const t of targets) {
         const opt = document.createElement("option");
@@ -640,11 +640,11 @@ function renderUpdateParamsBar(updateSummary) {
     els.paramsBar.appendChild(runBtn);
 }
 
-function buildSourceUri(cellId, updateMeta) {
+function buildSourceUri(siteId, updateMeta) {
     const srcDs = updateMeta?.sourceDatasourceId || "";
     const srcTable = updateMeta?.sourceTableName || "";
-    if (!cellId || !srcDs || !srcTable) return null;
-    const base = `ds://${cellId}/datasheets/${encodeURIComponent(getCurrentDatasheetId())}/${srcDs}/${srcTable}`;
+    if (!siteId || !srcDs || !srcTable) return null;
+    const base = `ds://${siteId}/datasheets/${encodeURIComponent(getCurrentDatasheetId())}/${srcDs}/${srcTable}`;
     if (String(srcDs).toLowerCase() !== "views") return base;
     const qs = new URLSearchParams();
     const merged = { ...(updateMeta.sourceParams || {}), ...(state.updateParamValues[updateMeta.id] || {}) };
@@ -659,8 +659,8 @@ function buildSourceUri(cellId, updateMeta) {
 
 export function renderUpdateDetailView(updateSummary) {
     if (!updateSummary || !els.updateDetailView) return;
-    const cellId = state.cellInfo?.cellId || "local";
-    const uri = updateSummary.uri || `ds://${cellId}/datasheets/${encodeURIComponent(getCurrentDatasheetId())}/updates/${updateSummary.id}`;
+    const siteId = state.siteInfo?.siteId || "local";
+    const uri = updateSummary.uri || `ds://${siteId}/datasheets/${encodeURIComponent(getCurrentDatasheetId())}/updates/${updateSummary.id}`;
     els.gridTitle.textContent = `Update: ${updateSummary.id}`;
     if (els.updateDetailName) els.updateDetailName.textContent = updateSummary.id;
     if (els.updateDetailDesc) {
@@ -693,7 +693,7 @@ export function renderUpdateDetailView(updateSummary) {
     if (els.updateDetailSource) {
         const srcDs = updateSummary.sourceDatasourceId || "";
         const srcTable = updateSummary.sourceTableName || "";
-        const srcUri = buildSourceUri(cellId, updateSummary);
+        const srcUri = buildSourceUri(siteId, updateSummary);
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "table-chip";
@@ -715,7 +715,7 @@ export function renderUpdateDetailView(updateSummary) {
         btn.type = "button";
         btn.className = "table-chip";
         btn.textContent = `${targetDs}/${targetTable}`;
-        const targetUri = `ds://${cellId}/datasheets/${encodeURIComponent(getCurrentDatasheetId())}/${targetDs}/${targetTable}`;
+        const targetUri = `ds://${siteId}/datasheets/${encodeURIComponent(getCurrentDatasheetId())}/${targetDs}/${targetTable}`;
         btn.title = `Open ${targetUri}`;
         btn.addEventListener("click", () => {
             if (targetDs && targetTable) {
@@ -813,7 +813,7 @@ export async function openUpdateView(updateSummary, options = {}) {
 
 export async function executeActiveUpdate(options = {}) {
     if (state.activeView?.kind !== "update") return null;
-    const meta = (state.cellInfo?.updates || []).find(
+    const meta = (state.siteInfo?.updates || []).find(
         u => String(u.id).toLowerCase() === String(state.activeView.id).toLowerCase()
     ) || state.activeView.meta;
     if (!meta) return null;
@@ -890,7 +890,7 @@ export async function executeActiveUpdate(options = {}) {
             showBanner("ok", `Update '${meta.id}' executed: +${res.data.insertedCount} / ~${res.data.updatedCount} / -${res.data.deletedCount}.`);
         }
         if (!dryRun) {
-            await loadCellInfo({ autoOpenDefault: false });
+            await loadSiteInfo({ autoOpenDefault: false });
         }
         return res.data;
     }
@@ -915,7 +915,7 @@ export async function openCreateUpdateModal() {
     if (els.updateOperation) els.updateOperation.value = "INSERT";
     if (els.updateDescription) els.updateDescription.value = "";
     if (els.updateGroup) els.updateGroup.value = "";
-    populateGroupDatalist(els.updatesGroupDatalist, state.cellInfo?.updates || []);
+    populateGroupDatalist(els.updatesGroupDatalist, state.siteInfo?.updates || []);
     if (els.updateKeyColumns) els.updateKeyColumns.value = "";
     if (els.updateContinueOnError) els.updateContinueOnError.checked = false;
     if (els.updatePreviewBox) {
@@ -946,7 +946,7 @@ export async function openEditUpdateModal(updateSummary) {
     if (els.updateOperation) els.updateOperation.value = updateSummary.operation || "INSERT";
     if (els.updateDescription) els.updateDescription.value = updateSummary.description || "";
     if (els.updateGroup) els.updateGroup.value = updateSummary.group || "";
-    populateGroupDatalist(els.updatesGroupDatalist, state.cellInfo?.updates || []);
+    populateGroupDatalist(els.updatesGroupDatalist, state.siteInfo?.updates || []);
     if (els.updateKeyColumns) els.updateKeyColumns.value = (updateSummary.keyColumns || []).join(", ");
     if (els.updateContinueOnError) els.updateContinueOnError.checked = Boolean(updateSummary.continueOnError);
     if (els.updatePreviewBox) {
@@ -1027,8 +1027,8 @@ async function submitUpdate() {
         return;
     }
     closeWorkspacePanel(els.updateModal);
-    await loadCellInfo({ autoOpenDefault: false });
-    const saved = (state.cellInfo?.updates || []).find(
+    await loadSiteInfo({ autoOpenDefault: false });
+    const saved = (state.siteInfo?.updates || []).find(
         u => String(u.id).toLowerCase() === String(res.data.id || payload.id).toLowerCase()
     ) || res.data;
     await openUpdateView(saved);
@@ -1062,8 +1062,8 @@ async function renameUpdate() {
             state.lastUpdateResults[finalId] = state.lastUpdateResults[editingId];
             delete state.lastUpdateResults[editingId];
         }
-        await loadCellInfo({ autoOpenDefault: false });
-        const updated = (state.cellInfo?.updates || []).find(u => u.id === finalId);
+        await loadSiteInfo({ autoOpenDefault: false });
+        const updated = (state.siteInfo?.updates || []).find(u => u.id === finalId);
         if (updated) {
             if (els.updateId) els.updateId.value = finalId;
             if (els.updateModalTitle) els.updateModalTitle.textContent = `Edit Update · ${finalId}`;
@@ -1093,7 +1093,7 @@ export async function deleteUpdate(id) {
     if (state.activeView?.kind === "update" && String(state.activeView.id).toLowerCase() === String(id).toLowerCase()) {
         clearWorkspaceGrid({ clearLastDisplayed: true });
     }
-    await loadCellInfo({ autoOpenDefault: false });
+    await loadSiteInfo({ autoOpenDefault: false });
     showBanner("ok", `Deleted Update '${id}'.`);
     return true;
 }
@@ -1124,7 +1124,7 @@ export function wireUpdateEvents() {
     els.runUpdateBtn?.addEventListener("click", () => void executeActiveUpdate({ dryRun: false }));
     els.openUpdateSourceBtn?.addEventListener("click", () => {
         if (state.activeView?.kind !== "update") return;
-        const srcUri = buildSourceUri(state.cellInfo?.cellId, state.activeView.meta);
+        const srcUri = buildSourceUri(state.siteInfo?.siteId, state.activeView.meta);
         if (srcUri) {
             void appActions.navigateToDsUri?.(srcUri);
         }
@@ -1132,13 +1132,13 @@ export function wireUpdateEvents() {
     els.openUpdateTargetBtn?.addEventListener("click", () => {
         if (state.activeView?.kind !== "update") return;
         const meta = state.activeView.meta;
-        if (meta?.targetDatasourceId && meta?.targetTableName && state.cellInfo?.cellId) {
-            void appActions.navigateToDsUri?.(`ds://${state.cellInfo.cellId}/datasheets/${encodeURIComponent(getCurrentDatasheetId())}/${meta.targetDatasourceId}/${meta.targetTableName}`);
+        if (meta?.targetDatasourceId && meta?.targetTableName && state.siteInfo?.siteId) {
+            void appActions.navigateToDsUri?.(`ds://${state.siteInfo.siteId}/datasheets/${encodeURIComponent(getCurrentDatasheetId())}/${meta.targetDatasourceId}/${meta.targetTableName}`);
         }
     });
     els.editUpdateBtn?.addEventListener("click", () => {
         if (state.activeView?.kind !== "update") return;
-        const current = (state.cellInfo?.updates || []).find(
+        const current = (state.siteInfo?.updates || []).find(
             u => String(u.id).toLowerCase() === String(state.activeView.id).toLowerCase()
         ) || state.activeView.meta;
         if (current) void openEditUpdateModal(current);

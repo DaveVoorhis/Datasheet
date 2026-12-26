@@ -13,12 +13,12 @@ import {
     onHeartbeatPong,
     startHeartbeatLoop,
     stopAuthKeepaliveLoop,
-    updateCellBadgeConnectionState,
+    updateSiteBadgeConnectionState,
     verifyHttpHeartbeatAndReport
 } from "./connection.js";
 import { getDirtyPendingInserts, isTxtEditorDirty } from "./view-state.js";
 import { reloadActiveViewRows } from "./views-loader.js";
-import { clearWorkspaceGrid, loadCellInfo } from "./sidebar.js";
+import { clearWorkspaceGrid, loadSiteInfo } from "./sidebar.js";
 import { markRecordViewStaleIfMatching } from "./record-view.js";
 
 export function updateAuthUi(iam) {
@@ -235,7 +235,7 @@ export function handleIncomingStreamEvent(evt) {
         state.streamRefreshTimer = window.setTimeout(() => {
             state.streamRefreshTimer = null;
             if (!state.renameInFlight) {
-                void loadCellInfo({ autoOpenDefault: false });
+                void loadSiteInfo({ autoOpenDefault: false });
             }
         }, 180);
         return;
@@ -322,7 +322,7 @@ export function handleIncomingStreamEvent(evt) {
 async function runDebouncedStreamRefresh(shouldRefreshMeta, shouldRefreshGrid) {
     if (state.renameInFlight || connectionState.disconnected || state.unloading) return;
     if (shouldRefreshMeta) {
-        await loadCellInfo({ autoOpenDefault: false });
+        await loadSiteInfo({ autoOpenDefault: false });
         if (state.renameInFlight || connectionState.disconnected || state.unloading) return;
     }
     if (state.dirtyEdits.size > 0 || getDirtyPendingInserts().length > 0 || state.activeLookupDropdown || isTxtEditorDirty() || controllers.formsController.isRuntimeDirty()) {
@@ -435,7 +435,7 @@ export function connectLiveStream() {
             heartbeatState.lastMode = "ws";
             state.streamTransport = "ws";
             updateStreamPill();
-            updateCellBadgeConnectionState();
+            updateSiteBadgeConnectionState();
             try {
                 ws.send(JSON.stringify({ type: "subscribe", datasourceId: "*" }));
             } catch {
@@ -542,7 +542,7 @@ export async function refreshLogicModalData() {
                     }
                     await apiJson(`/api/v1/logic/workers/${encodeURIComponent(w.id)}`, { method: "DELETE" });
                     await refreshLogicModalData();
-                    await loadCellInfo();
+                    await loadSiteInfo();
                 });
                 const actions = document.createElement("div");
                 actions.className = "ws-card-actions";
@@ -552,8 +552,8 @@ export async function refreshLogicModalData() {
             }
         }
     }
-    if (els.artifactGitRepo && (state.cellInfo?.gitRepos || []).length > 0 && !els.artifactGitRepo.value.trim()) {
-        const firstRepo = state.cellInfo.gitRepos[0];
+    if (els.artifactGitRepo && (state.siteInfo?.gitRepos || []).length > 0 && !els.artifactGitRepo.value.trim()) {
+        const firstRepo = state.siteInfo.gitRepos[0];
         els.artifactGitRepo.value = typeof firstRepo === "string" ? firstRepo : (firstRepo?.name || "");
     }
 }
@@ -586,11 +586,11 @@ export async function registerWorkerFromUi() {
         els.logicModalStatus.textContent = `Registered ${res.data.runtime} worker ${res.data.id}`;
     }
     await refreshLogicModalData();
-    await loadCellInfo();
+    await loadSiteInfo();
 }
 
 export async function buildArtifactFromUi() {
-    const firstRepo = state.cellInfo?.gitRepos?.[0];
+    const firstRepo = state.siteInfo?.gitRepos?.[0];
     const defaultRepo = typeof firstRepo === "string" ? firstRepo : (firstRepo?.name || "");
     const gitRepo = els.artifactGitRepo?.value?.trim() || defaultRepo;
     if (!gitRepo) {
@@ -620,12 +620,12 @@ export async function buildArtifactFromUi() {
             `Built ${built.artifactKey || gitRepo} (${built.sourceKind || "artifact"}): plugins=[${(built.pluginNames || []).join(", ")}]`;
     }
     await refreshLogicModalData();
-    await loadCellInfo();
+    await loadSiteInfo();
 }
 
 export async function removeLogicHook(hookId) {
     if (!hookId) return false;
-    const hook = (state.cellInfo?.hooks || []).find(
+    const hook = (state.siteInfo?.hooks || []).find(
         h => String(h.hookId || "").toLowerCase() === String(hookId).toLowerCase()
     ) || (state.activeView?.kind === "hook" && String(state.activeView.id || "").toLowerCase() === String(hookId).toLowerCase()
         ? state.activeView.meta
@@ -652,7 +652,7 @@ export async function removeLogicHook(hookId) {
     if (state.activeView?.kind === "hook" && String(state.activeView.id || "").toLowerCase() === String(hookId).toLowerCase()) {
         clearWorkspaceGrid({ clearLastDisplayed: true });
     }
-    await loadCellInfo({ autoOpenDefault: false });
+    await loadSiteInfo({ autoOpenDefault: false });
     showBanner("ok", `Removed logic hook '${label}' (${hookId}).`);
     return true;
 }
@@ -683,7 +683,7 @@ export function wireIamStreamLogicEvents() {
             }
             els.authModal.classList.add("hidden");
             stopAuthKeepaliveLoop();
-            await loadCellInfo();
+            await loadSiteInfo();
             connectLiveStream();
             startHeartbeatLoop();
         });
@@ -712,7 +712,7 @@ export function wireIamStreamLogicEvents() {
                 return;
             }
             await refreshIamStatus();
-            await loadCellInfo();
+            await loadSiteInfo();
         });
     }
     if (els.streamStatusPill) {

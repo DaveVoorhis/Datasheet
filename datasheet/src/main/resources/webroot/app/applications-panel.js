@@ -53,15 +53,15 @@ function setAppPropsValue(val) {
 }
 
 function getAppList() {
-    return state.cellInfo?.applications || [];
+    return state.siteInfo?.applications || [];
 }
 
 function getFormList() {
-    return state.cellInfo?.forms || [];
+    return state.siteInfo?.forms || [];
 }
 
 function getReportList() {
-    return state.cellInfo?.reports || [];
+    return state.siteInfo?.reports || [];
 }
 
 function setAppEditorError(msg) {
@@ -279,13 +279,13 @@ async function generateEditorIcon({ shuffle = false } = {}) {
 
 export function renderAppDetailView(appSummary) {
     if (!els.appDetailView || !appSummary) return;
-    const cellId = state.cellInfo?.cellId || "cell";
+    const siteId = state.siteInfo?.siteId || "site";
     const dsId = getCurrentDatasheetId();
     const launchPath = appSummary.launchPath || dsUrl(`/apps/${encodeURIComponent(appSummary.id)}`, dsId);
     const launchUrl = `${window.location.origin}${launchPath}`;
     const manifestPath = appSummary.manifestPath || dsUrl(`/apps/${encodeURIComponent(appSummary.id)}/manifest.webmanifest`, dsId);
     const manifestUrl = `${window.location.origin}${manifestPath}`;
-    const dsUri = appSummary.uri || `ds://${cellId}/datasheets/${encodeURIComponent(dsId)}/apps/${encodeURIComponent(appSummary.id)}`;
+    const dsUri = appSummary.uri || `ds://${siteId}/datasheets/${encodeURIComponent(dsId)}/apps/${encodeURIComponent(appSummary.id)}`;
 
     if (els.appDetailName) {
         els.appDetailName.textContent = appSummary.name && appSummary.name !== appSummary.id
@@ -694,7 +694,7 @@ async function submitAppEditor() {
     }
     const saved = res.data?.application || payload;
     closeWorkspacePanel(els.appEditorPanel);
-    await appActions.loadCellInfo({ autoOpenDefault: false });
+    await appActions.loadSiteInfo({ autoOpenDefault: false });
     const refreshed = getAppList().find(a => String(a.id).toLowerCase() === String(saved.id).toLowerCase()) || saved;
     if (typeof appActions.openAppView === "function") {
         await appActions.openAppView(refreshed);
@@ -722,7 +722,7 @@ async function renameEditingApp() {
     const renamed = res.data?.application;
     state.appEditingId = renamed?.id || newId;
     closeWorkspacePanel(els.appEditorPanel);
-    await appActions.loadCellInfo({ autoOpenDefault: false });
+    await appActions.loadSiteInfo({ autoOpenDefault: false });
     const refreshed = getAppList().find(a => String(a.id).toLowerCase() === String(state.appEditingId).toLowerCase()) || renamed;
     if (refreshed && typeof appActions.openAppView === "function") {
         await appActions.openAppView(refreshed);
@@ -748,7 +748,7 @@ async function duplicateEditingApp() {
     }
     const dup = res.data?.application;
     closeWorkspacePanel(els.appEditorPanel);
-    await appActions.loadCellInfo({ autoOpenDefault: false });
+    await appActions.loadSiteInfo({ autoOpenDefault: false });
     const refreshed = getAppList().find(a => String(a.id).toLowerCase() === String(dup?.id || newId).toLowerCase()) || dup;
     if (refreshed && typeof appActions.openAppView === "function") {
         await appActions.openAppView(refreshed);
@@ -774,7 +774,7 @@ export async function deleteApplicationById(appId) {
     if (state.activeView?.kind === "app" && String(state.activeView.id).toLowerCase() === String(appId).toLowerCase()) {
         appActions.clearWorkspaceGrid?.({ clearLastDisplayed: true });
     }
-    await appActions.loadCellInfo({ autoOpenDefault: false });
+    await appActions.loadSiteInfo({ autoOpenDefault: false });
     showBanner("ok", `Deleted application '${appId}'.`);
     return true;
 }
@@ -819,7 +819,7 @@ async function downloadArchive(url, fallbackFilename, actionLabel, appId = null)
         window.setTimeout(() => URL.revokeObjectURL(objUrl), 1500);
         const existingApp = appId ? findAppSummary(appId) : null;
         if (appId && (bumpedHeader || (existingApp?.versionBumpMode && existingApp.versionBumpMode !== "manual"))) {
-            await appActions.loadCellInfo({ autoOpenDefault: false });
+            await appActions.loadSiteInfo({ autoOpenDefault: false });
             refreshActiveAppView(appId);
         }
         showBanner("ok", `Downloaded ${fileName}.`);
@@ -957,7 +957,7 @@ async function submitAppRelease() {
     const releasedVer = res.data?.version || res.data?.application?.version || "";
     const prevVer = res.data?.previousVersion || "";
     const bumped = Boolean(res.data?.versionBumped);
-    await appActions.loadCellInfo({ autoOpenDefault: false });
+    await appActions.loadSiteInfo({ autoOpenDefault: false });
     refreshActiveAppView(appId);
     const updated = findAppSummary(appId) || res.data?.application;
     if (updated) {
@@ -1014,12 +1014,12 @@ export function openAppDeployPanel({ tab = "local", appId = null, bump = "auto" 
 
     if (els.appRemotePeerPills) {
         els.appRemotePeerPills.innerHTML = "";
-        const peers = state.cellInfo?.peers || {};
+        const peers = state.siteInfo?.peers || {};
         const entries = Object.entries(peers);
         if (entries.length === 0) {
             const empty = document.createElement("span");
             empty.className = "form-hint";
-            empty.textContent = "No peer Cells registered — enter any Cell URL above.";
+            empty.textContent = "No peer Sites registered — enter any Site URL above.";
             els.appRemotePeerPills.appendChild(empty);
         } else {
             for (const [peerId, baseUrl] of entries) {
@@ -1075,24 +1075,24 @@ async function submitLocalDeploy() {
     }
     setDeployStatus("ok", `Deployed '${res.data?.application?.id || ""}' (mode ${res.data?.mode}).`);
     setDeployResult(res.data);
-    await appActions.loadCellInfo({ autoOpenDefault: false });
+    await appActions.loadSiteInfo({ autoOpenDefault: false });
 }
 
 async function submitRemoteDeploy() {
     setDeployStatus(null, "");
     setDeployResult(null);
     const appId = String(els.appRemoteAppId?.value || "").trim();
-    const targetCellUrl = String(els.appRemoteUrl?.value || "").trim();
+    const targetSiteUrl = String(els.appRemoteUrl?.value || "").trim();
     if (!appId) {
         setDeployStatus("error", "Select an application to push.");
         return;
     }
-    if (!targetCellUrl) {
-        setDeployStatus("error", "Enter a Target Cell Base URL or click a peer Cell.");
+    if (!targetSiteUrl) {
+        setDeployStatus("error", "Enter a Target Site Base URL or click a peer Site.");
         return;
     }
     const payload = {
-        targetCellUrl,
+        targetSiteUrl,
         bearerToken: String(els.appRemoteToken?.value || "").trim() || null,
         mode: els.appRemoteMode?.value || "MERGE_ACTIVE",
         targetDatasheetId: String(els.appRemoteTargetDs?.value || "").trim() || null,
@@ -1106,7 +1106,7 @@ async function submitRemoteDeploy() {
     const res = await apiJson(`/api/v1/applications/${encodeURIComponent(appId)}/deploy-remote`, {
         method: "POST",
         body: JSON.stringify(payload),
-        actionLabel: `Push application ${appId} to ${targetCellUrl}`,
+        actionLabel: `Push application ${appId} to ${targetSiteUrl}`,
         isMutation: true
     });
     if (!res.ok) {
@@ -1114,10 +1114,10 @@ async function submitRemoteDeploy() {
         return;
     }
     if (res.data?.release) {
-        await appActions.loadCellInfo({ autoOpenDefault: false });
+        await appActions.loadSiteInfo({ autoOpenDefault: false });
         refreshActiveAppView(appId);
     }
-    setDeployStatus("ok", `Deployed '${appId}' v${res.data?.version || ""} to ${targetCellUrl}.`);
+    setDeployStatus("ok", `Deployed '${appId}' v${res.data?.version || ""} to ${targetSiteUrl}.`);
     setDeployResult(res.data);
 }
 

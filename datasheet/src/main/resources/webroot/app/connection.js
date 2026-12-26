@@ -90,7 +90,7 @@ export function onHeartbeatPong() {
     clearPendingWsPong();
     heartbeatState.lastOkAt = Date.now();
     heartbeatState.lastMode = "ws";
-    updateCellBadgeConnectionState();
+    updateSiteBadgeConnectionState();
 }
 
 export function stopHeartbeatLoop() {
@@ -130,7 +130,7 @@ export async function probeHeartbeatHttp() {
     }
 }
 
-export async function verifyHttpHeartbeatAndReport(defaultReason = "Cell Engine heartbeat did not respond") {
+export async function verifyHttpHeartbeatAndReport(defaultReason = "Site Engine heartbeat did not respond") {
     if (state.unloading || connectionState.disconnected || heartbeatState.inFlight) {
         return false;
     }
@@ -140,7 +140,7 @@ export async function verifyHttpHeartbeatAndReport(defaultReason = "Cell Engine 
         if (reachable) {
             heartbeatState.lastOkAt = Date.now();
             heartbeatState.lastMode = state.wsConn?.readyState === WebSocket.OPEN ? "ws" : "http";
-            updateCellBadgeConnectionState();
+            updateSiteBadgeConnectionState();
             return true;
         }
         if (!state.unloading && !connectionState.disconnected) {
@@ -177,7 +177,7 @@ export function runHeartbeatCheck() {
             clearPendingWsPong();
         }
     }
-    void verifyHttpHeartbeatAndReport("Cell Engine heartbeat did not respond");
+    void verifyHttpHeartbeatAndReport("Site Engine heartbeat did not respond");
 }
 
 export function startHeartbeatLoop() {
@@ -185,25 +185,25 @@ export function startHeartbeatLoop() {
     heartbeatState.timerId = window.setInterval(runHeartbeatCheck, HEARTBEAT_INTERVAL_MS);
 }
 
-export function updateCellBadgeConnectionState() {
-    if (!els.cellBadge) return;
+export function updateSiteBadgeConnectionState() {
+    if (!els.siteBadge) return;
     if (connectionState.disconnected) {
-        els.cellBadge.textContent = state.cellInfo?.cellId
-            ? `${state.cellInfo.cellId} · Offline`
+        els.siteBadge.textContent = state.siteInfo?.siteId
+            ? `${state.siteInfo.siteId} · Offline`
             : "Server Unreachable";
-        els.cellBadge.classList.add("badge-error", "badge-clickable");
-        els.cellBadge.title = "Connection to Cell Engine lost — click to open retry dialog";
+        els.siteBadge.classList.add("badge-error", "badge-clickable");
+        els.siteBadge.title = "Connection to Site Engine lost — click to open retry dialog";
         return;
     }
-    els.cellBadge.classList.remove("badge-error", "badge-clickable");
-    if (state.cellInfo) {
-        els.cellBadge.textContent = `${state.cellInfo.cellId} · ${state.cellInfo.runtimeMode}`;
-        els.cellBadge.title = heartbeatState.lastOkAt > 0
+    els.siteBadge.classList.remove("badge-error", "badge-clickable");
+    if (state.siteInfo) {
+        els.siteBadge.textContent = `${state.siteInfo.siteId} · ${state.siteInfo.runtimeMode}`;
+        els.siteBadge.title = heartbeatState.lastOkAt > 0
             ? `Connected (heartbeat active via ${heartbeatState.lastMode === "ws" ? "WebSocket" : "HTTP"})`
-            : "Connected to Cell Engine";
+            : "Connected to Site Engine";
     } else {
-        els.cellBadge.textContent = "Connecting…";
-        els.cellBadge.title = "";
+        els.siteBadge.textContent = "Connecting…";
+        els.siteBadge.title = "";
     }
 }
 
@@ -225,18 +225,18 @@ export function startAutoRetryTimer() {
 export function renderConnectionModal() {
     if (!els.connectionModal) return;
     const err = connectionState.lastError || {};
-    const hasConnectedBefore = Boolean(state.cellInfo);
+    const hasConnectedBefore = Boolean(state.siteInfo);
 
     els.connModalTitle.textContent = hasConnectedBefore
-        ? "Connection to Cell Engine Lost"
-        : "Unable to Reach Cell Engine";
+        ? "Connection to Site Engine Lost"
+        : "Unable to Reach Site Engine";
     els.connModalSubtitle.textContent = hasConnectedBefore
-        ? `Cell '${state.cellInfo.cellId}' is not responding.`
-        : "Could not establish a connection to the Cell Engine server.";
+        ? `Site '${state.siteInfo.siteId}' is not responding.`
+        : "Could not establish a connection to the Site Engine server.";
 
     const actionText = err.actionLabel ? `"${err.actionLabel}"` : "the requested action";
     els.connErrorSummary.textContent =
-        `Could not complete ${actionText} because the Cell Engine server did not respond. ` +
+        `Could not complete ${actionText} because the Site Engine server did not respond. ` +
         `Check that the server process is running and reachable, then retry.`;
 
     const pendingGridCount = state.dirtyEdits.size + appActions.getDirtyPendingInserts().length;
@@ -327,10 +327,10 @@ export function markConnectionRestored({ showOkBanner = false } = {}) {
     if (els.connectionModal) {
         els.connectionModal.classList.add("hidden");
     }
-    updateCellBadgeConnectionState();
+    updateSiteBadgeConnectionState();
     clearBanner();
     if (showOkBanner) {
-        showBanner("ok", "Reconnected to Cell Engine.");
+        showBanner("ok", "Reconnected to Site Engine.");
     }
     void notifyFrontendOpened();
     if (state.liveStreamEnabled && !state.wsConn && !state.sseConn) {
@@ -370,7 +370,7 @@ export function reportConnectionFailure({ url, method = "GET", actionLabel = nul
         connectionState.pendingRetryFn = retryFn;
     }
 
-    updateCellBadgeConnectionState();
+    updateSiteBadgeConnectionState();
     showDisconnectedBanner(reason);
     renderConnectionModal();
     openConnectionModal();
@@ -409,11 +409,11 @@ export async function retryConnection() {
     markConnectionRestored({ showOkBanner: true });
     if (retryFn) {
         await retryFn();
-        if (!connectionState.disconnected && !state.cellInfo) {
-            await appActions.loadCellInfo();
+        if (!connectionState.disconnected && !state.siteInfo) {
+            await appActions.loadSiteInfo();
         }
     } else {
-        await appActions.loadCellInfo();
+        await appActions.loadSiteInfo();
         if (!connectionState.disconnected && state.activeView) {
             await appActions.reloadActiveViewRows();
         }
@@ -452,11 +452,11 @@ export async function runBackgroundHealthCheck() {
     markConnectionRestored({ showOkBanner: true });
     if (retryFn) {
         await retryFn();
-        if (!connectionState.disconnected && !state.cellInfo) {
-            await appActions.loadCellInfo();
+        if (!connectionState.disconnected && !state.siteInfo) {
+            await appActions.loadSiteInfo();
         }
-    } else if (!state.cellInfo) {
-        await appActions.loadCellInfo();
+    } else if (!state.siteInfo) {
+        await appActions.loadSiteInfo();
     }
 }
 
@@ -484,8 +484,8 @@ export function wireConnectionEvents() {
             }
         });
     }
-    if (els.cellBadge) {
-        els.cellBadge.addEventListener("click", () => {
+    if (els.siteBadge) {
+        els.siteBadge.addEventListener("click", () => {
             if (!connectionState.disconnected) return;
             renderConnectionModal();
             openConnectionModal();
@@ -532,7 +532,7 @@ export function wireConnectionEvents() {
             frontendClientId = createFrontendClientId();
             frontendCloseBeaconSent = false;
             void notifyFrontendOpened();
-            if (state.cellInfo) {
+            if (state.siteInfo) {
                 appActions.connectLiveStream();
                 startHeartbeatLoop();
             }

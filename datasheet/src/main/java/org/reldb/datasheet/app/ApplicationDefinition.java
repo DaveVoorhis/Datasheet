@@ -7,7 +7,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.reldb.datasheet.form.FormDefinition;
 import org.reldb.datasheet.report.ReportDefinition;
-import org.reldb.datasheet.sdk.CellUri;
+import org.reldb.datasheet.sdk.SiteUri;
 import org.reldb.datasheet.util.GroupPathSupport;
 
 import java.time.Instant;
@@ -186,8 +186,8 @@ public record ApplicationDefinition(
             return "";
         }
         String trimmed = raw.trim();
-        return trimmed.toLowerCase(Locale.ROOT).startsWith(CellUri.APP_PREFIX)
-                ? trimmed.substring(CellUri.APP_PREFIX.length()).trim()
+        return trimmed.toLowerCase(Locale.ROOT).startsWith(SiteUri.APP_PREFIX)
+                ? trimmed.substring(SiteUri.APP_PREFIX.length()).trim()
                 : trimmed;
     }
 
@@ -229,7 +229,7 @@ public record ApplicationDefinition(
 
     @JsonIgnore
     public String fullDatasourceId() {
-        return CellUri.APP_PREFIX + id;
+        return SiteUri.APP_PREFIX + id;
     }
 
     @JsonIgnore

@@ -705,16 +705,16 @@ export async function openExposedResourceView(resourceSummary, options = {}) {
 export function renderHookDetailView(hook) {
     if (!hook) return;
     const displayName = hook.pluginName || hook.hookId || "Logic Hook";
-    const runtimeLabel = hook.runtime || state.cellInfo?.runtimeMode || "jvm-inprocess";
+    const runtimeLabel = hook.runtime || state.siteInfo?.runtimeMode || "jvm-inprocess";
     const hasColumn = Boolean(hook.columnName && String(hook.columnName).trim());
     const targetLabel = `${hook.datasourceId || ""}.${hook.tableName || ""}${hasColumn ? "." + hook.columnName : ""}`;
-    const cellId = state.cellInfo?.cellId || "";
+    const siteId = state.siteInfo?.siteId || "";
     const dsId = getCurrentDatasheetId();
-    const hookUri = `ds://${cellId}/datasheets/${encodeURIComponent(dsId)}/logic/${hook.hookId}`;
+    const hookUri = `ds://${siteId}/datasheets/${encodeURIComponent(dsId)}/logic/${hook.hookId}`;
     const pluginLower = String(hook.pluginName || "").toLowerCase();
     const isLoaded = Boolean(pluginLower && (
-        (state.cellInfo?.plugins || []).some(p => String(p || "").toLowerCase() === pluginLower)
-        || (state.cellInfo?.pluginDescriptors || []).some(d => String(d?.pluginName || "").toLowerCase() === pluginLower)
+        (state.siteInfo?.plugins || []).some(p => String(p || "").toLowerCase() === pluginLower)
+        || (state.siteInfo?.pluginDescriptors || []).some(d => String(d?.pluginName || "").toLowerCase() === pluginLower)
     ));
 
     els.gridTitle.textContent = `Code · ${displayName}`;
@@ -771,7 +771,7 @@ export function renderHookDetailView(hook) {
     if (els.hookDetailClass) {
         els.hookDetailClass.textContent = hook.className || "-";
     }
-    const wsComp = (state.codeWorkspace?.components || state.cellInfo?.codeWorkspace?.components || []).find(
+    const wsComp = (state.codeWorkspace?.components || state.siteInfo?.codeWorkspace?.components || []).find(
         c => c?.relativePath && String(c.pluginName || "").toLowerCase() === pluginLower
     ) || null;
     if (els.hookDetailGitRepo) {
@@ -797,7 +797,7 @@ export function renderHookDetailView(hook) {
         };
 
         if (hook.datasourceId && hook.tableName) {
-            const targetUri = `ds://${cellId}/datasheets/${encodeURIComponent(dsId)}/${hook.datasourceId}/${hook.tableName}`;
+            const targetUri = `ds://${siteId}/datasheets/${encodeURIComponent(dsId)}/${hook.datasourceId}/${hook.tableName}`;
             addLinkChip(`${hook.datasourceId} / ${hook.tableName}`, `Open ${targetUri}`, () => {
                 if (typeof appActions.navigateToDsUri === "function") {
                     void appActions.navigateToDsUri(targetUri);
@@ -816,13 +816,13 @@ export function renderHookDetailView(hook) {
                 void appActions.openCodeWorkbench?.({ filePath: wsComp.relativePath });
             });
         }
-        addLinkChip("cell:system / Hooks", "Inspect all registered hooks", () => {
+        addLinkChip("site:system / Hooks", "Inspect all registered hooks", () => {
             void openSystemTable("Hooks");
         });
-        addLinkChip("cell:system / Plugins", "Inspect available plugins", () => {
+        addLinkChip("site:system / Plugins", "Inspect available plugins", () => {
             void openSystemTable("Plugins");
         });
-        addLinkChip("Runtimes & Artifacts", "Open Cell Logic runtimes, workers, and Git artifact builder", () => {
+        addLinkChip("Runtimes & Artifacts", "Open Datasheet Logic runtimes, workers, and Git artifact builder", () => {
             appActions.openLogicModal?.();
         });
     }
@@ -892,7 +892,7 @@ export async function openFormView(formSummary, options = {}) {
 function resolveSystemTableMeta(dsId, tableName) {
     const lowerDs = String(dsId || "").toLowerCase();
     const lowerTbl = String(tableName || "").toLowerCase();
-    for (const sysDs of state.cellInfo?.systemDatasources || []) {
+    for (const sysDs of state.siteInfo?.systemDatasources || []) {
         if (String(sysDs.id || "").toLowerCase() === lowerDs) {
             const found = (sysDs.tables || []).find(t => String(t.name || "").toLowerCase() === lowerTbl);
             if (found) return found;
@@ -1388,7 +1388,7 @@ export async function reloadActiveViewRows(options = {}) {
         state.virtualStart = 0;
         state.virtualEnd = 0;
         updateContextualControls();
-        els.gridTitle.textContent = "cell:system / Endpoints";
+        els.gridTitle.textContent = "site:system / Endpoints";
         updateActiveSubtitle();
         renderPluginStrip(state.schema.attachedPlugins || []);
         renderAndRestore(preserveFilterFocus);
@@ -1399,10 +1399,10 @@ export async function reloadActiveViewRows(options = {}) {
         return true;
     } else if (kind === "system") {
         const qs = buildServerRowsQuery(cursor, true);
-        const rowsPromise = apiJson(`/api/v1/system/tables/${encodeURIComponent(table)}/rows${qs}`, reqMeta(`Load cell:system / ${table}`));
+        const rowsPromise = apiJson(`/api/v1/system/tables/${encodeURIComponent(table)}/rows${qs}`, reqMeta(`Load site:system / ${table}`));
         const schemaPromise = (preserveSchema && state.schema)
             ? Promise.resolve({ ok: true, data: state.schema })
-            : apiJson(`/api/v1/system/tables/${encodeURIComponent(table)}/schema`, reqMeta(`Load schema for cell:system / ${table}`));
+            : apiJson(`/api/v1/system/tables/${encodeURIComponent(table)}/schema`, reqMeta(`Load schema for site:system / ${table}`));
 
         const [schemaRes, rowsRes] = await Promise.all([schemaPromise, rowsPromise]);
         if (reqSeq !== state.fetchSeq || isEditingBlocked()) return false;
@@ -1424,7 +1424,7 @@ export async function reloadActiveViewRows(options = {}) {
         state.virtualStart = 0;
         state.virtualEnd = 0;
         updateContextualControls();
-        els.gridTitle.textContent = `cell:system / ${table}`;
+        els.gridTitle.textContent = `site:system / ${table}`;
         updateActiveSubtitle();
         renderPluginStrip(state.schema.attachedPlugins || []);
         renderAndRestore(preserveFilterFocus);
@@ -1468,7 +1468,7 @@ export async function reloadActiveViewRows(options = {}) {
         renderAndRestore(false);
         return true;
     } else if (kind === "form") {
-        const latest = (state.cellInfo?.forms || []).find(
+        const latest = (state.siteInfo?.forms || []).find(
             f => String(f.id || "").toLowerCase() === String(id || "").toLowerCase()
         ) || meta;
         if (latest) {
@@ -1524,7 +1524,7 @@ export async function reloadActiveViewRows(options = {}) {
         }
         return true;
     } else if (kind === "app") {
-        const latest = (state.cellInfo?.applications || []).find(
+        const latest = (state.siteInfo?.applications || []).find(
             a => String(a.id || "").toLowerCase() === String(id || "").toLowerCase()
         ) || meta;
         if (latest) {
@@ -1575,7 +1575,7 @@ export async function reloadActiveViewRows(options = {}) {
         }
         return true;
     } else if (kind === "report") {
-        const latest = (state.cellInfo?.reports || []).find(
+        const latest = (state.siteInfo?.reports || []).find(
             r => String(r.id || "").toLowerCase() === String(id || "").toLowerCase()
         ) || meta;
         if (latest) {
@@ -1628,7 +1628,7 @@ export async function reloadActiveViewRows(options = {}) {
         }
         return true;
     } else if (kind === "exposed") {
-        const latest = (state.cellInfo?.exposedResources || []).find(
+        const latest = (state.siteInfo?.exposedResources || []).find(
             r => String(r.resourceName || "").toLowerCase() === String(id || "").toLowerCase()
         ) || meta;
         if (latest) {
@@ -1638,7 +1638,7 @@ export async function reloadActiveViewRows(options = {}) {
         updateActiveSubtitle();
         return true;
     } else if (kind === "hook") {
-        const latest = (state.cellInfo?.hooks || []).find(
+        const latest = (state.siteInfo?.hooks || []).find(
             h => String(h.hookId || "").toLowerCase() === String(id || "").toLowerCase()
         ) || meta;
         if (latest) {
@@ -1940,7 +1940,7 @@ export async function openEndpointsGrid(options = {}) {
     clearBanner();
     state.activeView = {
         kind: "endpoints",
-        id: "cell:system",
+        id: "site:system",
         table: "Endpoints",
         displayUri: options.displayUri || null
     };
@@ -1963,11 +1963,11 @@ export async function openSystemTable(tableName, tableMeta = null, options = {})
     saveCurrentViewState();
     clearBanner();
     const resolvedMeta = tableMeta
-        || (state.cellInfo?.systemDatasource?.tables || []).find(t => t.name === tableName)
+        || (state.siteInfo?.systemDatasource?.tables || []).find(t => t.name === tableName)
         || { name: tableName, readOnly: false };
     state.activeView = {
         kind: "system",
-        id: "cell:system",
+        id: "site:system",
         table: tableName,
         meta: resolvedMeta,
         displayUri: options.displayUri || null
@@ -2012,7 +2012,7 @@ export function renderPluginStrip(plugins) {
     const items = plugins.map(p =>
         `${p.pluginId} on ${p.columnName || "*"} (${p.gitRepo || "local"}@${(p.gitCommitHash || "HEAD").slice(0, 8)})`
     );
-    els.pluginStrip.textContent = `Attached Cell Logic: ${items.join(" | ")}`;
+    els.pluginStrip.textContent = `Attached Datasheet Logic: ${items.join(" | ")}`;
 }
 
 export function wireViewsLoaderEvents() {

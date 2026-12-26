@@ -11,7 +11,7 @@ import io.vertx.ext.web.handler.StaticHandler;
 import lombok.extern.slf4j.Slf4j;
 import org.reldb.datasheet.api.routes.ApplicationAndPwaRoutes;
 import org.reldb.datasheet.api.routes.AuthRoutes;
-import org.reldb.datasheet.api.routes.CellInfoAndDatasheetRoutes;
+import org.reldb.datasheet.api.routes.SiteInfoAndDatasheetRoutes;
 import org.reldb.datasheet.api.routes.CodeDebugRoutes;
 import org.reldb.datasheet.api.routes.CodeWorkspaceRoutes;
 import org.reldb.datasheet.api.routes.DatabaseMigratorRoutes;
@@ -34,7 +34,7 @@ import org.reldb.datasheet.api.routes.UpdateRoutes;
 import org.reldb.datasheet.api.routes.ViewRoutes;
 import org.reldb.datasheet.app.ApplicationDefinition;
 import org.reldb.datasheet.backup.DatasheetBackupService;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.execution.WorkerPoolRegistry;
 import org.reldb.datasheet.iam.IamService;
 import org.reldb.datasheet.mcp.McpHttpTransport;
@@ -48,17 +48,17 @@ import org.reldb.datasheet.tx.TransactionCoordinator;
 import java.nio.charset.StandardCharsets;
 
 /**
- * Central REST Router facade for the Cell Engine ("Cell API").
- * Cell-level routes live at root ({@code /api/v1/...}); all datasheet-scoped routes
+ * Central REST Router facade for the Site Engine ("Site API").
+ * Site-level routes live at root ({@code /api/v1/...}); all datasheet-scoped routes
  * live exclusively under {@code /datasheets/:dsId/...}.
  */
 @Slf4j
-public class CellRouter implements AutoCloseable {
+public class SiteRouter implements AutoCloseable {
 
     private final RouterSupport support;
 
-    public CellRouter(
-            CellConfig config,
+    public SiteRouter(
+            SiteConfig config,
             DatasheetManager datasheetManager,
             DatasheetBackupService datasheetBackupService,
             McpServerService mcpService,
@@ -101,7 +101,7 @@ public class CellRouter implements AutoCloseable {
         new HealthAndSessionRoutes(support).register(router);
         new AuthRoutes(support).register(router);
 
-        // 2. Offline IAM Authentication Middleware for Cell API and datasheet-scoped APIs/endpoints
+        // 2. Offline IAM Authentication Middleware for Site API and datasheet-scoped APIs/endpoints
         Handler<RoutingContext> authPreHandler = support::authenticateRequest;
         router.route("/api/*").handler(authPreHandler);
         router.route(RouterSupport.DS_PREFIX + "/api/*").handler(authPreHandler);
@@ -120,11 +120,11 @@ public class CellRouter implements AutoCloseable {
             router.route("/mcp/*").handler(appRoutes::enforceStandaloneMode);
         }
 
-        // 4. Route Modules (Cell-level at root; datasheet-scoped exclusively under /datasheets/:dsId/...)
+        // 4. Route Modules (Site-level at root; datasheet-scoped exclusively under /datasheets/:dsId/...)
         new IamRoutes(support).register(router);
         new StreamingRoutes(support).register(router);
         new DatasheetBackupRoutes(support).register(router);
-        new CellInfoAndDatasheetRoutes(support).register(router);
+        new SiteInfoAndDatasheetRoutes(support).register(router);
         new SqlDatasourceRoutes(support).register(router);
         new ErdRoutes(support).register(router);
         new DatabaseMigratorRoutes(support).register(router);
@@ -143,7 +143,7 @@ public class CellRouter implements AutoCloseable {
         new CodeDebugRoutes(support).register(router);
         new PeerAndTransactionRoutes(support).register(router);
 
-        // 5. Model Context Protocol (MCP) Server Surface (Cell-level & fixed-datasheet)
+        // 5. Model Context Protocol (MCP) Server Surface (Site-level & fixed-datasheet)
         McpHttpTransport mcpHttp = new McpHttpTransport(support.mcpService);
         mcpHttp.setIamService(support.iamService);
         mcpHttp.setAllowedOrigins(support.config.corsOrigins());

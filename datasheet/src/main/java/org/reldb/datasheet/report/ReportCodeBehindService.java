@@ -9,7 +9,7 @@ import org.reldb.datasheet.execution.GuardedMutationService;
 import org.reldb.datasheet.execution.LogicExecutor;
 import org.reldb.datasheet.git.GitRepositoryManager;
 import org.reldb.datasheet.iam.IamService;
-import org.reldb.datasheet.sdk.CellContext;
+import org.reldb.datasheet.sdk.SiteContext;
 import org.reldb.datasheet.sdk.ReportEventRequest;
 import org.reldb.datasheet.sdk.ReportEventResponse;
 import org.reldb.datasheet.util.GroupPathSupport;
@@ -89,7 +89,7 @@ public class ReportCodeBehindService {
                 .transactionId(rawRequest != null ? rawRequest.getTransactionId() : null)
                 .build();
 
-        CellContext ctx = mutationService.createContext(normalized.getDatasourceId(), normalized.getTransactionId());
+        SiteContext ctx = mutationService.createContext(normalized.getDatasourceId(), normalized.getTransactionId());
         ReportEventResponse response = logicExecutor.executeReportEvent(
                 cb.pluginName(), cb.runtime(), cb.gitRepo(), cb.gitCommitHash(), normalized, ctx);
         return response == null ? ReportEventResponse.ok() : response;
@@ -109,7 +109,7 @@ public class ReportCodeBehindService {
         ReportEventRequest req = ReportEventRequest.builder()
                 .eventType(ReportEventRequest.EventType.DESCRIBE)
                 .build();
-        CellContext ctx = mutationService.createContext(null, null);
+        SiteContext ctx = mutationService.createContext(null, null);
         ReportEventResponse response = logicExecutor.executeReportEvent(
                 pluginName.trim(), runtime, gitRepo, gitCommitHash, req, ctx);
         return response == null ? ReportEventResponse.ok() : response;
@@ -238,14 +238,14 @@ public class ReportCodeBehindService {
         return """
                 package %s;
 
-                import org.reldb.datasheet.sdk.CellContext;
+                import org.reldb.datasheet.sdk.SiteContext;
                 import org.reldb.datasheet.sdk.ReportCodeBehindPlugin;
                 import org.reldb.datasheet.sdk.ReportEventRequest;
                 import org.reldb.datasheet.sdk.ReportEventResponse;
 
                 public class %s implements ReportCodeBehindPlugin {
 
-                    private volatile CellContext ctx;
+                    private volatile SiteContext ctx;
 
                     @Override
                     public String getName() { return "%s"; }
@@ -254,7 +254,7 @@ public class ReportCodeBehindService {
                     public String getDescription() { return "Report code-behind for %s."; }
 
                     @Override
-                    public void onAttach(CellContext context) { this.ctx = context; }
+                    public void onAttach(SiteContext context) { this.ctx = context; }
 
                     @Override
                     public ReportEventResponse onBeforeExecute(ReportEventRequest req) {

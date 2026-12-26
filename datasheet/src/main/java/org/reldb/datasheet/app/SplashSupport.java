@@ -4,7 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import org.reldb.datasheet.server.EngineVersion;
 import org.reldb.datasheet.server.StartupProgress;
 import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 
 import javax.imageio.ImageIO;
 import java.awt.AlphaComposite;
@@ -153,7 +153,7 @@ public final class SplashSupport {
      * {@code manifest.json}, uncompressed {@code seedDir/application.json}, {@code datasheet.app.name},
      * and finally falls back to Datasheet defaults.
      */
-    public static SplashConfig resolvePreStartup(CellConfig config, Path seedDir, Properties sysProps) {
+    public static SplashConfig resolvePreStartup(SiteConfig config, Path seedDir, Properties sysProps) {
         String standaloneAppId = config != null ? config.standaloneAppId() : null;
         if (standaloneAppId != null && !standaloneAppId.isBlank()) {
             String standaloneDsId = config.standaloneDatasheetId();
@@ -520,7 +520,7 @@ public final class SplashSupport {
         if (appName != null) {
             props.setProperty("datasheet.app.name", appName);
         }
-        CellConfig fakeConfig = new CellConfig(
+        SiteConfig fakeConfig = new SiteConfig(
                 "splash-gen", "127.0.0.1", 0, outDir.resolve(".nonexistent-data"), false, null)
                 .withStandaloneApp(appId);
         SplashConfig cfg = resolvePreStartup(fakeConfig, seedDir, props);

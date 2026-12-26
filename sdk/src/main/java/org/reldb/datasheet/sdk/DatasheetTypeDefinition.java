@@ -1,5 +1,6 @@
 package org.reldb.datasheet.sdk;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -33,7 +34,7 @@ public record DatasheetTypeDefinition(
         @JsonProperty("gitCommitHash") String gitCommitHash,
         @JsonProperty("config") Map<String, Object> config,
         @JsonProperty("shareable") boolean shareable,
-        @JsonProperty("sourceCellId") String sourceCellId,
+        @JsonProperty("sourceSiteId") @JsonAlias("sourceCellId") String sourceSiteId,
         @JsonProperty("sourceUri") String sourceUri) {
 
     @JsonCreator
@@ -57,7 +58,7 @@ public record DatasheetTypeDefinition(
         config = config == null || config.isEmpty()
                 ? Collections.emptyMap()
                 : Collections.unmodifiableMap(new LinkedHashMap<>(config));
-        sourceCellId = (sourceCellId == null || sourceCellId.isBlank()) ? null : sourceCellId.trim();
+        sourceSiteId = (sourceSiteId == null || sourceSiteId.isBlank()) ? null : sourceSiteId.trim();
         sourceUri = (sourceUri == null || sourceUri.isBlank()) ? null : sourceUri.trim();
     }
 
@@ -76,10 +77,10 @@ public record DatasheetTypeDefinition(
                 placeholder, inputHint, align, false, true, null, null, null, null, Map.of(), false, null, null);
     }
 
-    public DatasheetTypeDefinition withShareMetadata(boolean isShareable, String cellId, String uri) {
+    public DatasheetTypeDefinition withShareMetadata(boolean isShareable, String siteId, String uri) {
         return new DatasheetTypeDefinition(
                 name, baseType, description, defaultSqlType, maxLength, defaultValue, pattern,
                 placeholder, inputHint, align, builtIn, programmatic, pluginName, runtime,
-                gitRepo, gitCommitHash, config, isShareable, cellId, uri);
+                gitRepo, gitCommitHash, config, isShareable, siteId, uri);
     }
 }

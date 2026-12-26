@@ -14,7 +14,7 @@ import org.reldb.datasheet.execution.PluginHook;
 import org.reldb.datasheet.execution.WorkerPoolRegistry;
 import org.reldb.datasheet.git.GitGridSchemas;
 import org.reldb.datasheet.sdk.ActionResponse;
-import org.reldb.datasheet.sdk.CellContext;
+import org.reldb.datasheet.sdk.SiteContext;
 import org.reldb.datasheet.sdk.TriggerEvent;
 import org.reldb.datasheet.store.DatasheetRuntime;
 
@@ -27,7 +27,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Route module for Cell-level worker pool management and datasheet-scoped
+ * Route module for Site-level worker pool management and datasheet-scoped
  * logic plugins, hooks, artifacts, and Git repositories.
  */
 @RequiredArgsConstructor
@@ -37,7 +37,7 @@ public class LogicAndGitRoutes implements RouteModule {
 
     @Override
     public void register(Router router) {
-        // Cell-level worker pool routes
+        // Site-level worker pool routes
         router.get("/api/v1/logic/workers").blockingHandler(s.blocking(this::handleListWorkers), false);
         router.post("/api/v1/logic/workers").blockingHandler(s.blocking(this::handleRegisterWorker), false);
         router.delete("/api/v1/logic/workers/:id").blockingHandler(s.blocking(this::handleRemoveWorker), false);
@@ -126,13 +126,13 @@ public class LogicAndGitRoutes implements RouteModule {
             eventNode.remove("loadWorkers");
 
             TriggerEvent event = JsonSupport.MAPPER.treeToValue(eventNode, TriggerEvent.class);
-            CellContext cellContext = rt.getMutationService().createContext(event.getDatasourceId(), event.getTransactionId());
+            SiteContext siteContext = rt.getMutationService().createContext(event.getDatasourceId(), event.getTransactionId());
             ActionResponse response;
             if (rt.getLogicExecutor() instanceof CompositeLogicExecutor composite) {
                 response = composite.executeWithRuntime(
-                        requestedRuntime, gitRepo, gitCommitHash, pluginName, event, cellContext);
+                        requestedRuntime, gitRepo, gitCommitHash, pluginName, event, siteContext);
             } else {
-                response = rt.getLogicExecutor().execute(pluginName, event, cellContext);
+                response = rt.getLogicExecutor().execute(pluginName, event, siteContext);
             }
             JsonSupport.sendJson(ctx, 200, response);
         } catch (SecurityException e) {

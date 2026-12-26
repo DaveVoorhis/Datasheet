@@ -24,7 +24,7 @@ import org.reldb.datasheet.programmatic.ProgrammaticDatasourceConfig;
 import org.reldb.datasheet.provider.GridDataProvider;
 import org.reldb.datasheet.report.ReportDefinition;
 import org.reldb.datasheet.report.ReportSchemas;
-import org.reldb.datasheet.sdk.CellUri;
+import org.reldb.datasheet.sdk.SiteUri;
 import org.reldb.datasheet.sdk.SdkVersion;
 
 import java.nio.file.Files;
@@ -43,10 +43,10 @@ import static org.reldb.datasheet.mcp.McpArgs.optText;
 import static org.reldb.datasheet.mcp.McpArgs.requireText;
 
 /**
- * MCP tools for Datasheet workspace management, Cell info, and unified datasource discovery.
+ * MCP tools for Datasheet workspace management, Site info, and unified datasource discovery.
  */
 @RequiredArgsConstructor
-public class DatasheetAndCellTools implements McpToolModule {
+public class DatasheetAndSiteTools implements McpToolModule {
 
     private final McpServerContext ctx;
 
@@ -55,7 +55,7 @@ public class DatasheetAndCellTools implements McpToolModule {
         registrar.accept(new ToolSpec(
                 "list_datasheets",
                 "List Datasheets",
-                "List all persisted Datasheet workspaces in this Cell and see which Datasheet is currently active.",
+                "List all persisted Datasheet workspaces in this Site and see which Datasheet is currently active.",
                 schema(Map.of(), List.of()),
                 readOnlyHints(),
                 this::handleListDatasheets));
@@ -68,7 +68,7 @@ public class DatasheetAndCellTools implements McpToolModule {
                         "id", prop("string", "Unique Datasheet ID (e.g. 'finance-q1', 'sales-ops')"),
                         "name", prop("string", "Human-readable Datasheet name"),
                         "description", prop("string", "Optional description"),
-                        "dataDir", prop("string", "Optional custom directory path for this Datasheet's files (defaults to '<cellDataDir>/datasheets/<id>')"),
+                        "dataDir", prop("string", "Optional custom directory path for this Datasheet's files (defaults to '<siteDataDir>/datasheets/<id>')"),
                         "cloneActive", prop("boolean", "Clone the currently active Datasheet's datasources, local SQLite DBs, Git repos, derived definitions, hooks, and endpoints (default: false)"),
                         "activate", prop("boolean", "Switch to the new Datasheet immediately (default: true)")
                 ), List.of("id")),
@@ -78,10 +78,10 @@ public class DatasheetAndCellTools implements McpToolModule {
         registrar.accept(new ToolSpec(
                 "mount_datasheet",
                 "Mount Existing Datasheet Directory",
-                "Mount an existing Datasheet directory (containing manifest.json) into this Cell and optionally activate it.",
+                "Mount an existing Datasheet directory (containing manifest.json) into this Site and optionally activate it.",
                 schema(Map.of(
                         "dataDir", prop("string", "Path to an existing Datasheet directory containing manifest.json"),
-                        "id", prop("string", "Optional ID override for this Cell (defaults to the manifest ID)"),
+                        "id", prop("string", "Optional ID override for this Site (defaults to the manifest ID)"),
                         "activate", prop("boolean", "Switch to the mounted Datasheet immediately (default: true)")
                 ), List.of("dataDir")),
                 writeHints(false),
@@ -98,17 +98,17 @@ public class DatasheetAndCellTools implements McpToolModule {
                 this::handleSwitchDatasheet));
 
         registrar.accept(new ToolSpec(
-                "get_cell_info",
-                "Get Cell Info",
-                "Inspect this Datasheet Cell's identity, active Datasheet, connected SQL/REST/ds:// datasources, Views, Git repositories, hosted REST endpoints, plugins, hooks, and peer Cells.",
+                "get_site_info",
+                "Get Site Info",
+                "Inspect this Datasheet Site's identity, active Datasheet, connected SQL/REST/ds:// datasources, Views, Git repositories, hosted REST endpoints, plugins, hooks, and peer Sites.",
                 schema(Map.of(), List.of()),
                 readOnlyHints(),
-                this::handleGetCellInfo));
+                this::handleGetSiteInfo));
 
         registrar.accept(new ToolSpec(
                 "list_datasources",
                 "List Datasources",
-                "List all unified datasources in the active Datasheet across SQL (JDBC), Views ('views'), external REST (rest:<id>), programmatic (prog:<id>), files (file:<id>), Git (git:<repo>), linked ds:// resources (ds:<id>), and system datasources ('cell:system', 'forms', 'form:<id>', 'applications', 'app:<id>', 'reports', 'report:<id>').",
+                "List all unified datasources in the active Datasheet across SQL (JDBC), Views ('views'), external REST (rest:<id>), programmatic (prog:<id>), files (file:<id>), Git (git:<repo>), linked ds:// resources (ds:<id>), and system datasources ('site:system', 'forms', 'form:<id>', 'applications', 'app:<id>', 'reports', 'report:<id>').",
                 schema(Map.of(
                         "includeTables", prop("boolean", "Whether to include table/resource names for each datasource (default: true)")
                 ), List.of()),
@@ -136,7 +136,7 @@ public class DatasheetAndCellTools implements McpToolModule {
         registrar.accept(new ToolSpec(
                 "restore_datasheet",
                 "Restore Datasheet Backup",
-                "Restore a .dsbackup.zip archive located inside '<dataDir>/' (e.g. 'exports/default.dsbackup.zip') into this Cell.",
+                "Restore a .dsbackup.zip archive located inside '<dataDir>/' (e.g. 'exports/default.dsbackup.zip') into this Site.",
                 schema(Map.of(
                         "backupPath", prop("string", "Relative path inside '<dataDir>/' pointing to the .dsbackup.zip archive"),
                         "targetDatasheetId", prop("string", "Optional destination datasheet ID override"),
@@ -145,7 +145,7 @@ public class DatasheetAndCellTools implements McpToolModule {
                         "restoreDatabases", prop("boolean", "Restore database files/snapshots (default: true)"),
                         "externalDbStrategy", prop("string", "CONVERT_TO_SQLITE (default), RESTORE_TO_TARGET, or SKIP_DATA"),
                         "preserveExistingSecrets", prop("boolean", "Preserve local secrets when overwriting with a redacted backup (default: true)"),
-                        "rewriteCellReferences", prop("boolean", "Rewrite self-cell ds:// URIs to this Cell (default: true)"),
+                        "rewriteSiteReferences", prop("boolean", "Rewrite self-site ds:// URIs to this Site (default: true; alias: rewriteCellReferences)"),
                         "verifyChecksums", prop("boolean", "Verify SHA-256 entry checksums before restoring (default: true)")
                 ), List.of("backupPath")),
                 writeHints(true),
@@ -153,22 +153,22 @@ public class DatasheetAndCellTools implements McpToolModule {
 
         registrar.accept(new ToolSpec(
                 "transfer_datasheet",
-                "Copy or Migrate Datasheet Between Cells",
-                "Push or pull a whole Datasheet (including databases, code, and definitions) between this Cell and another Cell.",
+                "Copy or Migrate Datasheet Between Sites",
+                "Push or pull a whole Datasheet (including databases, code, and definitions) between this Site and another Site.",
                 schema(Map.ofEntries(
                         Map.entry("direction", prop("string", "PUSH (default) or PULL")),
                         Map.entry("mode", prop("string", "COPY (default) or MIGRATE")),
                         Map.entry("datasheetId", prop("string", "Source datasheet ID (defaults to 'active')")),
-                        Map.entry("remoteCellUrl", prop("string", "Target (for PUSH) or source (for PULL) Cell base URL")),
-                        Map.entry("peerCellId", prop("string", "Registered peer Cell ID (alternative to remoteCellUrl)")),
-                        Map.entry("bearerToken", prop("string", "Optional Bearer JWT or API token for the remote Cell")),
+                        Map.entry("remoteSiteUrl", prop("string", "Target (for PUSH) or source (for PULL) Site base URL (alias: remoteCellUrl)")),
+                        Map.entry("peerSiteId", prop("string", "Registered peer Site ID (alternative to remoteSiteUrl; alias: peerCellId)")),
+                        Map.entry("bearerToken", prop("string", "Optional Bearer JWT or API token for the remote Site")),
                         Map.entry("targetDatasheetId", prop("string", "Optional destination datasheet ID override")),
                         Map.entry("deleteSource", prop("boolean", "Delete source datasheet after verified MIGRATE (default: true for MIGRATE)")),
                         Map.entry("overwrite", prop("boolean", "Overwrite destination if ID exists (default: false)")),
                         Map.entry("activate", prop("boolean", "Activate destination datasheet after transfer (default: false)")),
                         Map.entry("includeSecrets", prop("boolean", "Include unredacted credentials (default: false)")),
                         Map.entry("externalDbStrategy", prop("string", "CONVERT_TO_SQLITE (default), RESTORE_TO_TARGET, or SKIP_DATA")),
-                        Map.entry("rewriteCellReferences", prop("boolean", "Rewrite self-cell ds:// URIs (default: true)"))
+                        Map.entry("rewriteSiteReferences", prop("boolean", "Rewrite self-site ds:// URIs (default: true; alias: rewriteCellReferences)"))
                 ), List.of()),
                 writeHints(true),
                 this::handleTransferDatasheet));
@@ -242,19 +242,19 @@ public class DatasheetAndCellTools implements McpToolModule {
                 "datasheet", target.redactedCopy());
     }
 
-    private Map<String, Object> handleGetCellInfo(JsonNode args) {
+    private Map<String, Object> handleGetSiteInfo(JsonNode args) {
         var config = ctx.getConfig();
         var rt = ctx.getRuntime();
         String dsId = rt.getId();
         Map<String, Object> info = new LinkedHashMap<>();
-        info.put("cellId", config.cellId());
+        info.put("siteId", config.siteId());
         info.put("datasheetId", dsId);
         info.put("defaultDatasheetId", ctx.getDatasheetManager().getDefaultDatasheetId());
         info.put("loadedDatasheetIds", ctx.getDatasheetManager().getLoadedDatasheetIds());
         info.put("engineVersion", EngineVersion.versionString());
         info.put("sdkVersion", SdkVersion.versionString());
         info.put("versions", EngineVersion.toMetadataMap());
-        info.put("cellDataDir", config.dataDir().toAbsolutePath().normalize().toString());
+        info.put("siteDataDir", config.dataDir().toAbsolutePath().normalize().toString());
         info.put("baseUrl", config.selfBaseUrl());
         info.put("runtimeMode", config.workerBaseUrl() == null ? "jvm-inprocess" : "jvm-container");
         info.put("datasheet", rt.getSummary(null, dsId.equals(ctx.getDatasheetManager().getDefaultDatasheetId())));
@@ -262,7 +262,7 @@ public class DatasheetAndCellTools implements McpToolModule {
         info.put("datasources", ctx.getCatalog().listSummaries());
         info.put("restDatasources", ctx.getRestCatalog().listSummaries());
         info.put("derivedDatasources", ctx.getDerivedCatalog().listSummaries());
-        info.put("exposedResources", ctx.getExposedResourceService().listSummaries(config.cellId()));
+        info.put("exposedResources", ctx.getExposedResourceService().listSummaries(config.siteId()));
         info.put("dsDatasources", ctx.getExternalDsCatalog().listSummaries());
         info.put("programmaticDatasources",
                 ctx.getProgrammaticCatalog() != null ? ctx.getProgrammaticCatalog().listSummaries() : List.of());
@@ -284,7 +284,7 @@ public class DatasheetAndCellTools implements McpToolModule {
         info.put("gitRepos", ctx.getGitManager().listRepositories());
         info.put("plugins", ctx.getLogicExecutor().listAvailablePlugins());
         info.put("hooks", ctx.getHookRegistry().listAll());
-        info.put("peers", ctx.getCellRegistry().listPeers());
+        info.put("peers", ctx.getSiteRegistry().listPeers());
         if (ctx.getWorkerPool() != null) {
             info.put("workers", ctx.getWorkerPool().listAll());
         }
@@ -294,9 +294,9 @@ public class DatasheetAndCellTools implements McpToolModule {
     private Map<String, Object> handleListDatasources(JsonNode args) {
         boolean includeTables = !args.has("includeTables") || args.get("includeTables").asBoolean(true);
         List<Map<String, Object>> items = new ArrayList<>();
-        String cellId = ctx.getConfig().cellId();
+        String siteId = ctx.getConfig().siteId();
         String dsId = ctx.getCurrentDatasheetId();
-        String dsUriBase = "ds://" + cellId + "/datasheets/" + org.reldb.datasheet.util.UrlPathSupport.encodePathSegment(dsId);
+        String dsUriBase = "ds://" + siteId + "/datasheets/" + org.reldb.datasheet.util.UrlPathSupport.encodePathSegment(dsId);
 
         for (DatasourceConfig.Summary s : ctx.getCatalog().listSummaries()) {
             Map<String, Object> item = new LinkedHashMap<>();
@@ -523,7 +523,7 @@ public class DatasheetAndCellTools implements McpToolModule {
             reportsItem.put("readOnly", false);
             reportsItem.put("supportsQuery", false);
             reportsItem.put("reportCount", reports.size());
-            reportsItem.put("uri", CellUri.forReports(cellId, dsId).toString());
+            reportsItem.put("uri", SiteUri.forReports(siteId, dsId).toString());
             if (includeTables) {
                 reportsItem.put("tables", ctx.filterReadableTables(
                         ReportSchemas.REPORTS_DATASOURCE_ID, ReportSchemas.catalogTables()));
@@ -540,7 +540,7 @@ public class DatasheetAndCellTools implements McpToolModule {
                 rItem.put("system", true);
                 rItem.put("readOnly", false);
                 rItem.put("supportsQuery", false);
-                rItem.put("uri", CellUri.forReport(cellId, dsId, r.id()).toString());
+                rItem.put("uri", SiteUri.forReport(siteId, dsId, r.id()).toString());
                 if (includeTables) {
                     rItem.put("tables", ctx.filterReadableTables(
                             fullId, ctx.getReportService().listTables(fullId)));
@@ -568,7 +568,7 @@ public class DatasheetAndCellTools implements McpToolModule {
         items.add(sys);
 
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("cellId", cellId);
+        out.put("siteId", siteId);
         out.put("datasheetId", dsId);
         out.put("datasources", items);
         if (ctx.getFormService() != null) {
@@ -654,7 +654,8 @@ public class DatasheetAndCellTools implements McpToolModule {
                     Map.of(),
                     !args.has("preserveExistingSecrets") || args.path("preserveExistingSecrets").asBoolean(true),
                     true,
-                    !args.has("rewriteCellReferences") || args.path("rewriteCellReferences").asBoolean(true),
+                    args.has("rewriteSiteReferences") ? args.path("rewriteSiteReferences").asBoolean(true)
+                            : (!args.has("rewriteCellReferences") || args.path("rewriteCellReferences").asBoolean(true)),
                     !args.has("verifyChecksums") || args.path("verifyChecksums").asBoolean(true));
             DatasheetBackupService.RestoreResult res = svc.restoreBackupFile(tempZip, opts);
             Map<String, Object> out = new LinkedHashMap<>();
@@ -682,8 +683,10 @@ public class DatasheetAndCellTools implements McpToolModule {
         String direction = optText(args, "direction");
         boolean isPull = "PULL".equalsIgnoreCase(direction);
         String dsId = optText(args, "datasheetId");
-        String remoteUrl = optText(args, "remoteCellUrl");
-        String peerCellId = optText(args, "peerCellId");
+        String remoteUrl = optText(args, "remoteSiteUrl");
+        if (remoteUrl == null) remoteUrl = optText(args, "remoteCellUrl");
+        String peerSiteId = optText(args, "peerSiteId");
+        if (peerSiteId == null) peerSiteId = optText(args, "peerCellId");
         String token = optText(args, "bearerToken");
         String mode = optText(args, "mode");
         String targetId = optText(args, "targetDatasheetId");
@@ -692,17 +695,22 @@ public class DatasheetAndCellTools implements McpToolModule {
         Boolean activate = args.has("activate") ? args.path("activate").asBoolean() : null;
         Boolean includeSecrets = args.has("includeSecrets") ? args.path("includeSecrets").asBoolean() : null;
         String extStrategy = optText(args, "externalDbStrategy");
-        Boolean rewriteRefs = args.has("rewriteCellReferences") ? args.path("rewriteCellReferences").asBoolean() : null;
+        Boolean rewriteRefs = null;
+        if (args.has("rewriteSiteReferences")) {
+            rewriteRefs = args.path("rewriteSiteReferences").asBoolean();
+        } else if (args.has("rewriteCellReferences")) {
+            rewriteRefs = args.path("rewriteCellReferences").asBoolean();
+        }
 
         DatasheetBackupService.TransferResult res;
         if (isPull) {
-            res = svc.pullFromRemoteCell(new DatasheetBackupService.PullRequest(
-                    remoteUrl, peerCellId, dsId, token, targetId, mode, deleteSource,
+            res = svc.pullFromRemoteSite(new DatasheetBackupService.PullRequest(
+                    remoteUrl, peerSiteId, dsId, token, targetId, mode, deleteSource,
                     overwrite, activate, includeSecrets, true, true, true,
                     extStrategy, rewriteRefs, Map.of()));
         } else {
-            res = svc.transferToRemoteCell(dsId, new DatasheetBackupService.TransferRequest(
-                    remoteUrl, peerCellId, token, targetId, mode, deleteSource, null,
+            res = svc.transferToRemoteSite(dsId, new DatasheetBackupService.TransferRequest(
+                    remoteUrl, peerSiteId, token, targetId, mode, deleteSource, null,
                     overwrite, activate, includeSecrets, true, true, true,
                     extStrategy, rewriteRefs, Map.of()));
         }
@@ -710,9 +718,9 @@ public class DatasheetAndCellTools implements McpToolModule {
         out.put("status", res.status());
         out.put("direction", res.direction());
         out.put("mode", res.mode());
-        out.put("sourceCellId", res.sourceCellId());
+        out.put("sourceSiteId", res.sourceSiteId());
         out.put("sourceDatasheetId", res.sourceDatasheetId());
-        out.put("targetCellUrl", res.targetCellUrl());
+        out.put("targetSiteUrl", res.targetSiteUrl());
         out.put("targetDatasheetId", res.targetDatasheetId());
         out.put("sourceDeleted", res.sourceDeleted());
         out.put("switchedSourceActiveTo", res.switchedSourceActiveTo());

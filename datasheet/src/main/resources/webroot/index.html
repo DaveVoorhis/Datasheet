@@ -145,7 +145,7 @@
                     <span id="engine-version-badge" class="version-badge hidden" title="Datasheet Engine &amp; SDK version"></span>
                 </div>
                 <div class="brand-badges">
-                    <div id="cell-badge" class="badge">Connecting…</div>
+                    <div id="site-badge" class="badge">Connecting…</div>
                     <button id="auth-status-btn" class="btn-mini auth-pill" type="button" title="View IAM status or sign in with a Bearer JWT token">IAM</button>
                 </div>
             </div>
@@ -334,7 +334,7 @@
                         </button>
                     </h2>
                     <div class="nav-section-actions">
-                        <button id="deploy-app-btn" class="btn-mini" type="button" title="Deploy an application bundle or push to a remote Cell">Deploy</button>
+                        <button id="deploy-app-btn" class="btn-mini" type="button" title="Deploy an application bundle or push to a remote Site">Deploy</button>
                         <button id="add-app-btn" class="btn-mini" type="button" title="Create a new form-only application">+ App</button>
                     </div>
                 </div>
@@ -469,7 +469,7 @@
                        list="ds-location-datalist"
                        aria-label="ds:// URI location"
                        spellcheck="false"
-                       placeholder="ds://<cellId>/datasheets/<id> or ds://<cellId>/datasheets/<id>/<datasource>/<table>">
+                       placeholder="ds://<siteId>/datasheets/<id> or ds://<siteId>/datasheets/<id>/<datasource>/<table>">
                 <datalist id="ds-location-datalist"></datalist>
                 <button id="ds-location-copy-btn" class="btn-mini location-copy-btn" type="button" title="Copy current ds:// URI">Copy</button>
                 <button id="ds-location-go-btn" class="btn-mini location-go-btn" type="submit" title="Navigate to ds:// URI">Go</button>
@@ -529,8 +529,8 @@
                 <button id="edit-app-btn" class="btn btn-secondary hidden" type="button" title="Edit application settings and navigable forms">Edit App</button>
                 <button id="release-app-btn" class="btn btn-secondary hidden" type="button" title="Cut a versioned application release">Release</button>
                 <button id="export-app-bundle-btn" class="btn btn-secondary hidden" type="button" title="Download portable .dsapp.zip deployment bundle">Export Bundle</button>
-                <button id="export-app-standalone-btn" class="btn btn-secondary hidden" type="button" title="Download standalone runnable archive with bundled Cell Engine">Export Standalone</button>
-                <button id="deploy-app-remote-btn" class="btn btn-secondary hidden" type="button" title="Push this application directly to another Cell Engine">Deploy to Cell</button>
+                <button id="export-app-standalone-btn" class="btn btn-secondary hidden" type="button" title="Download standalone runnable archive with bundled Site Engine">Export Standalone</button>
+                <button id="deploy-app-remote-btn" class="btn btn-secondary hidden" type="button" title="Push this application directly to another Site Engine">Deploy to Site</button>
                 <button id="open-apps-ds-btn" class="btn btn-secondary hidden" type="button" title="Inspect application metadata as a queryable datasource">Inspect Datasource</button>
                 <button id="delete-app-btn" class="btn btn-danger hidden" type="button" title="Delete this application definition">Delete App</button>
                 <button id="edit-report-btn" class="btn btn-secondary hidden" type="button" title="Edit summary report structure, sections, and 2D/3D charts">Edit Report</button>
@@ -550,7 +550,7 @@
                 <button id="open-hook-target-btn" class="btn btn-primary hidden" type="button" title="Open the target table in the grid">Open Target</button>
                 <button id="open-hook-code-btn" class="btn btn-secondary hidden" type="button" title="Edit hook plugin in Code Workbench">&lt;/&gt; Edit Code</button>
                 <button id="open-hook-git-btn" class="btn btn-secondary hidden" type="button" title="Browse pinned Git repository source files">Browse Git</button>
-                <button id="open-hooks-ds-btn" class="btn btn-secondary hidden" type="button" title="Inspect all hooks in cell:system / Hooks">Inspect Hooks</button>
+                <button id="open-hooks-ds-btn" class="btn btn-secondary hidden" type="button" title="Inspect all hooks in site:system / Hooks">Inspect Hooks</button>
                 <button id="delete-hook-btn" class="btn btn-danger hidden" type="button" title="Remove this logic hook">Remove Hook</button>
                 <button id="manage-schema-btn" class="btn btn-secondary hidden" title="Rename/drop table or rename/drop columns">Schema</button>
                 <button id="sql-erd-btn" class="btn btn-secondary hidden" type="button" title="View entity-relationship diagram for this database">ERD</button>
@@ -1578,7 +1578,7 @@
             <div class="preset-row">
                 <span class="form-hint">Templates:</span>
                 <button type="button" id="oa-preset-openai" class="btn-mini">OpenAI API Spec (YAML)</button>
-                <button type="button" id="oa-preset-self" class="btn-mini">This Cell's OpenAPI 3.1</button>
+                <button type="button" id="oa-preset-self" class="btn-mini">This Site's OpenAPI 3.1</button>
                 <label class="btn-mini file-upload-label">
                     Load .json/.yaml File
                     <input id="oa-file-input" type="file" accept=".json,.yaml,.yml,application/json,text/yaml" class="hidden">
@@ -1636,7 +1636,7 @@
 
         <!-- Tab 2: Manual JSON Config -->
         <div id="rest-tab-manual" class="modal-form modal-scroll hidden">
-            <p class="form-hint">Paste a <code>RestDatasourceConfig</code> JSON (or point at this Cell's own <code>/datasheets/&lt;id&gt;/endpoints</code> to see REST-as-a-Datasheet live).</p>
+            <p class="form-hint">Paste a <code>RestDatasourceConfig</code> JSON (or point at this Site's own <code>/datasheets/&lt;id&gt;/endpoints</code> to see REST-as-a-Datasheet live).</p>
             <textarea id="rest-config-editor" aria-label="REST datasource configuration JSON" spellcheck="false"></textarea>
         </div>
 
@@ -1669,7 +1669,7 @@
             <div class="form-field">
                 <span>Published ds:// URI</span>
                 <div class="uri-preview-bar">
-                    <code id="expose-uri-preview" class="uri-preview-code">ds://cell/resources/…</code>
+                    <code id="expose-uri-preview" class="uri-preview-code">ds://site/resources/…</code>
                     <button type="button" id="expose-copy-uri-btn" class="btn-mini" title="Copy URI">Copy</button>
                 </div>
                 <div id="expose-scoped-hint" class="form-hint hidden"></div>
@@ -1709,7 +1709,7 @@
         </div>
         <div class="modal-footer">
             <button type="button" id="expose-delete-btn" class="btn btn-danger hidden">Unshare</button>
-            <span id="expose-footer-hint" class="form-hint">Other Datasheet Cells can discover and link this URI.</span>
+            <span id="expose-footer-hint" class="form-hint">Other Datasheet Sites can discover and link this URI.</span>
             <button id="expose-submit" class="btn btn-primary">Share Resource</button>
         </div>
     </div>
@@ -1725,11 +1725,11 @@
         <div class="modal-form modal-scroll">
             <div class="ds-discover-panel">
                 <div class="ds-discover-header">
-                    <span class="ds-section-label">Browse Peer Cell</span>
+                    <span class="ds-section-label">Browse Peer Site</span>
                     <div id="ds-peer-pills" class="peer-pills"></div>
                 </div>
                 <div class="input-action-row">
-                    <input id="ds-discover-input" type="text" aria-label="Peer Cell URL or ID" placeholder="Peer Cell URL (e.g. http://127.0.0.1:8080) or registered cellId">
+                    <input id="ds-discover-input" type="text" aria-label="Peer Site URL or ID" placeholder="Peer Site URL (e.g. http://127.0.0.1:8080) or registered siteId">
                     <button type="button" id="ds-discover-btn" class="btn btn-secondary">Discover</button>
                 </div>
                 <div id="ds-discovered-list" class="discovered-list hidden"></div>
@@ -1738,13 +1738,13 @@
             <div class="form-field">
                 <label for="ds-resource-uri">ds:// Resource URI</label>
                 <div class="input-action-row">
-                    <input id="ds-resource-uri" type="text" placeholder="ds://cell-a/resources/inventory-feed">
+                    <input id="ds-resource-uri" type="text" placeholder="ds://site-a/resources/inventory-feed">
                     <button type="button" id="ds-preview-btn" class="btn btn-secondary">Preview</button>
                 </div>
             </div>
 
             <label class="form-field">
-                <span id="ds-peer-url-label">Peer Cell Base URL (optional if peer cellId is known)</span>
+                <span id="ds-peer-url-label">Peer Site Base URL (optional if peer siteId is known)</span>
                 <input id="ds-peer-base-url" type="text" placeholder="http://127.0.0.1:8080">
             </label>
 
@@ -1772,7 +1772,7 @@
             <div id="ds-error" class="inline-status error hidden"></div>
         </div>
         <div class="modal-footer">
-            <span class="form-hint">Supports <code>ds://cell/resources/name</code>, <code>ds://cell/rest:id</code>, or <code>ds://cell/ds/table</code>.</span>
+            <span class="form-hint">Supports <code>ds://site/resources/name</code>, <code>ds://site/rest:id</code>, or <code>ds://site/ds/table</code>.</span>
             <button id="ds-link-submit" class="btn btn-primary">Link Resource</button>
         </div>
     </div>
@@ -1789,7 +1789,7 @@
             <button type="button" id="ds-ws-tab-btn-workspaces" class="tab-btn active">Workspaces &amp; Active Settings</button>
             <button type="button" id="ds-ws-tab-btn-create" class="tab-btn">+ New / Clone</button>
             <button type="button" id="ds-ws-tab-btn-backup" class="tab-btn">Backup &amp; Restore</button>
-            <button type="button" id="ds-ws-tab-btn-transfer" class="tab-btn">Cell Migration / Copy</button>
+            <button type="button" id="ds-ws-tab-btn-transfer" class="tab-btn">Site Migration / Copy</button>
             <button type="button" id="ds-ws-tab-btn-import" class="tab-btn">Import / Export JSON</button>
         </div>
         <div id="ds-ws-tab-workspaces" class="modal-form modal-scroll">
@@ -1843,7 +1843,7 @@
                 </label>
                 <label class="form-field">
                     <span>Data Directory (optional)</span>
-                    <input id="ds-ws-create-dir" type="text" placeholder="<cellDataDir>/datasheets/<id>">
+                    <input id="ds-ws-create-dir" type="text" placeholder="<siteDataDir>/datasheets/<id>">
                 </label>
             </div>
             <label class="form-field">
@@ -1961,30 +1961,30 @@
             </div>
         </div>
         <div id="ds-ws-tab-transfer" class="modal-form modal-scroll hidden">
-            <div class="mode-toggle" role="tablist" aria-label="Cell transfer direction">
-                <button id="ds-ws-transfer-dir-push" class="mode-btn active" type="button" role="tab" aria-selected="true">Push to Another Cell</button>
-                <button id="ds-ws-transfer-dir-pull" class="mode-btn" type="button" role="tab" aria-selected="false">Pull from Another Cell</button>
+            <div class="mode-toggle" role="tablist" aria-label="Site transfer direction">
+                <button id="ds-ws-transfer-dir-push" class="mode-btn active" type="button" role="tab" aria-selected="true">Push to Another Site</button>
+                <button id="ds-ws-transfer-dir-pull" class="mode-btn" type="button" role="tab" aria-selected="false">Pull from Another Site</button>
             </div>
             <div class="subpanel">
                 <div class="form-field">
-                    <span>Registered Peer Cells</span>
+                    <span>Registered Peer Sites</span>
                     <div id="ds-ws-transfer-peer-pills" class="preset-row"></div>
                 </div>
                 <div class="form-grid">
                     <label class="form-field">
-                        <span>Remote Cell Base URL</span>
+                        <span>Remote Site Base URL</span>
                         <input id="ds-ws-transfer-url" type="text" placeholder="http://127.0.0.1:8081">
                     </label>
                     <label class="form-field">
                         <span>Bearer Token / API Token (optional)</span>
-                        <input id="ds-ws-transfer-token" type="password" placeholder="Required if remote Cell has IAM enabled">
+                        <input id="ds-ws-transfer-token" type="password" placeholder="Required if remote Site has IAM enabled">
                     </label>
                 </div>
             </div>
             <div id="ds-ws-transfer-push-fields" class="subpanel">
                 <div class="form-grid">
                     <label class="form-field">
-                        <span>Source Datasheet (this Cell)</span>
+                        <span>Source Datasheet (this Site)</span>
                         <select id="ds-ws-transfer-source-id"></select>
                     </label>
                     <label class="form-field">
@@ -2008,7 +2008,7 @@
                     </label>
                 </div>
                 <label class="form-field">
-                    <span>Target Datasheet ID (this Cell, optional)</span>
+                    <span>Target Datasheet ID (this Site, optional)</span>
                     <input id="ds-ws-pull-target-id" type="text" placeholder="Same as remote ID">
                 </label>
             </div>
@@ -2037,7 +2037,7 @@
                     </label>
                     <label class="form-check">
                         <input id="ds-ws-transfer-rewrite-refs" type="checkbox" checked>
-                        <span>Rewrite self-cell <code>ds://</code> references</span>
+                        <span>Rewrite self-site <code>ds://</code> references</span>
                     </label>
                     <label class="form-check">
                         <input id="ds-ws-transfer-include-secrets" type="checkbox">
@@ -2053,7 +2053,7 @@
                     </label>
                 </div>
                 <div class="modal-inline-actions">
-                    <button type="button" id="ds-ws-transfer-submit-btn" class="btn btn-primary">Copy to Remote Cell</button>
+                    <button type="button" id="ds-ws-transfer-submit-btn" class="btn btn-primary">Copy to Remote Site</button>
                 </div>
                 <div id="ds-ws-transfer-status" class="inline-status hidden"></div>
                 <div id="ds-ws-transfer-result" class="backup-preview-box hidden"></div>
@@ -2158,7 +2158,7 @@
             <!-- Mode 1: SQL -->
             <div id="derive-pane-sql" class="derive-mode-pane">
                 <label id="derive-single-source-wrap" class="form-field hidden">
-                    <span>Source Datasource (SQL, Views, ds:// with query, or cell:system)</span>
+                    <span>Source Datasource (SQL, Views, ds:// with query, or site:system)</span>
                     <select id="derive-source-ds"></select>
                 </label>
 
@@ -2429,7 +2429,7 @@
                         <select id="schema-lkp-type">
                             <option value="STATIC">STATIC (Fixed Value/Label Pairs)</option>
                             <option value="TABLE">TABLE (SQL / Datasource Query)</option>
-                            <option value="CODE">CODE (CellPlugin / Worker)</option>
+                            <option value="CODE">CODE (SitePlugin / Worker)</option>
                         </select>
                     </label>
                     <label class="form-check" style="align-self:end; padding-bottom:6px;">
@@ -2469,7 +2469,7 @@
                 <div id="schema-lkp-code-wrap" class="hidden">
                     <div class="form-grid">
                         <label class="form-field">
-                            <span>Plugin Name (<code>CellPlugin</code>)</span>
+                            <span>Plugin Name (<code>SitePlugin</code>)</span>
                             <input id="schema-lkp-plugin" type="text" list="schema-lkp-plugins-list" placeholder="InventoryQuotePlugin">
                             <datalist id="schema-lkp-plugins-list"></datalist>
                         </label>
@@ -2973,7 +2973,7 @@
             <select id="code-wb-scaffold-kind" class="form-compact-select" aria-label="Component kind">
                 <option value="FORM">Form Code-Behind</option>
                 <option value="REPORT">Report Code-Behind</option>
-                <option value="HOOK">Cell-Logic Hook</option>
+                <option value="HOOK">Datasheet Logic Hook</option>
                 <option value="ENDPOINT">REST Endpoint</option>
                 <option value="DATASOURCE">Programmatic Datasource</option>
                 <option value="TYPE">Custom Type</option>
@@ -3534,7 +3534,7 @@
 <div id="logic-modal" class="workspace-panel hidden">
     <div class="modal-card modal-card-lg">
         <div class="modal-header">
-            <h3 id="logic-modal-title">Cell Logic Runtimes, Workers &amp; Git Artifacts</h3>
+            <h3 id="logic-modal-title">Datasheet Logic Runtimes, Workers &amp; Git Artifacts</h3>
             <button id="logic-modal-close" class="btn btn-secondary" type="button">Close</button>
         </div>
         <div class="modal-form modal-scroll">
@@ -3692,12 +3692,12 @@
                     <hr class="divider-line">
                     <span class="ds-section-label">Discover &amp; Link Shared Peer Type (ds://)</span>
                     <div class="input-action-row">
-                        <input id="type-peer-url" type="text" aria-label="Peer Cell URL" placeholder="http://peer-cell:8080">
+                        <input id="type-peer-url" type="text" aria-label="Peer Site URL" placeholder="http://peer-site:8080">
                         <button type="button" id="type-discover-peer-btn" class="btn btn-secondary">Discover</button>
                     </div>
                     <div id="type-peer-discovered" class="types-peer-list"></div>
                     <div class="input-action-row">
-                        <input id="type-link-uri" type="text" aria-label="Remote type ds:// URI" placeholder="ds://peer-cell/types/EMAIL">
+                        <input id="type-link-uri" type="text" aria-label="Remote type ds:// URI" placeholder="ds://peer-site/types/EMAIL">
                         <input id="type-link-local-name" type="text" aria-label="Local type alias" placeholder="Local alias (optional)">
                         <button type="button" id="type-link-btn" class="btn btn-secondary">Link Type</button>
                     </div>
@@ -3998,7 +3998,7 @@
         <div class="modal-form modal-scroll">
             <div class="mode-toggle" role="tablist" aria-label="Deployment direction">
                 <button id="app-deploy-tab-local-btn" class="mode-btn active" type="button" role="tab" aria-selected="true">Deploy Bundle Here</button>
-                <button id="app-deploy-tab-remote-btn" class="mode-btn" type="button" role="tab" aria-selected="false">Push to Remote Cell</button>
+                <button id="app-deploy-tab-remote-btn" class="mode-btn" type="button" role="tab" aria-selected="false">Push to Remote Site</button>
             </div>
 
             <div id="app-deploy-pane-local">
@@ -4042,7 +4042,7 @@
                     </div>
                 </div>
                 <div class="modal-footer-actions" style="justify-content: flex-end;">
-                    <button id="app-deploy-local-submit" class="btn btn-primary" type="button">Deploy Into This Cell</button>
+                    <button id="app-deploy-local-submit" class="btn btn-primary" type="button">Deploy Into This Site</button>
                 </div>
             </div>
 
@@ -4053,12 +4053,12 @@
                         <select id="app-remote-app-id"></select>
                     </label>
                     <label class="form-field">
-                        <span>Target Cell Base URL</span>
+                        <span>Target Site Base URL</span>
                         <input id="app-remote-url" type="text" placeholder="http://127.0.0.1:8081" spellcheck="false">
                     </label>
                 </div>
                 <div class="form-field">
-                    <span>Known Peer Cells (click to select)</span>
+                    <span>Known Peer Sites (click to select)</span>
                     <div id="app-remote-peer-pills" class="table-chips"></div>
                 </div>
                 <div class="form-grid">
@@ -4071,7 +4071,7 @@
                     </label>
                     <label class="form-field">
                         <span>Bearer JWT Token (optional)</span>
-                        <input id="app-remote-token" type="password" placeholder="Optional IAM token for remote Cell" spellcheck="false">
+                        <input id="app-remote-token" type="password" placeholder="Optional IAM token for remote Site" spellcheck="false">
                     </label>
                 </div>
                 <div class="form-grid">
@@ -4099,7 +4099,7 @@
                 <div class="form-grid">
                     <label class="form-check">
                         <input id="app-remote-overwrite" type="checkbox">
-                        <span>Overwrite on remote Cell</span>
+                        <span>Overwrite on remote Site</span>
                     </label>
                     <label class="form-check">
                         <input id="app-remote-activate" type="checkbox" checked>
@@ -4111,7 +4111,7 @@
                     </label>
                 </div>
                 <div class="modal-footer-actions" style="justify-content: flex-end;">
-                    <button id="app-deploy-remote-submit" class="btn btn-primary" type="button">Push to Remote Cell</button>
+                    <button id="app-deploy-remote-submit" class="btn btn-primary" type="button">Push to Remote Site</button>
                 </div>
             </div>
 
@@ -4171,7 +4171,7 @@
                 <div class="modal-footer-actions">
                     <button id="app-release-download-bundle-btn" class="btn btn-secondary btn-mini" type="button">Download .dsapp.zip</button>
                     <button id="app-release-download-standalone-btn" class="btn btn-secondary btn-mini" type="button">Download Standalone ZIP</button>
-                    <button id="app-release-push-remote-btn" class="btn btn-secondary btn-mini" type="button">Push to Remote Cell…</button>
+                    <button id="app-release-push-remote-btn" class="btn btn-secondary btn-mini" type="button">Push to Remote Site…</button>
                 </div>
             </div>
             <div class="form-field">
@@ -4538,7 +4538,7 @@
             <div class="conn-title-wrap">
                 <span class="conn-indicator" aria-hidden="true">!</span>
                 <div>
-                    <h3 id="conn-modal-title">Connection to Cell Engine Lost</h3>
+                    <h3 id="conn-modal-title">Connection to Site Engine Lost</h3>
                     <div id="conn-modal-subtitle" class="conn-subtitle">The server could not be reached.</div>
                 </div>
             </div>

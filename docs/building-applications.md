@@ -1,10 +1,10 @@
-[Home](index.md) · [Getting Started](getting-started.md) · **Building Applications** · [Local Setup](local-setup.md) · [Hosted Setup](hosted-setup.md) · [Cell Logic & APIs](cell-logic-and-apis.md) · [Reference](reference.md)
+[Home](index.md) · [Getting Started](getting-started.md) · **Building Applications** · [Local Setup](local-setup.md) · [Hosted Setup](hosted-setup.md) · [Logic & APIs](logic-and-apis.md) · [Reference](reference.md)
 
 # Tutorial: Building an Application
 
 In this tutorial, you will build a complete **Equipment Lending Tracker** (`equipment-tracker`) from an empty workspace — starting with relational tables, adding lookups and a View, designing a master-detail Form with a subform, creating a Summary Report, packaging everything into a versioned **Application**, and distributing it as a PWA, portable bundle, or native desktop/server installer.
 
-Make sure you have a running local Cell first (see [Getting Started and First Tour](getting-started.md)).
+Make sure you have a running local Site first (see [Getting Started and First Tour](getting-started.md)).
 
 ---
 
@@ -82,7 +82,7 @@ WHERE l.returned = 0
 ORDER BY l.due_on ASC
 ```
 
-If you want users to filter dynamically at runtime, add a typed `:category` parameter (for example `AND e.category = :category`). You can then open the View via `ds://local-cell/datasheets/equipment-lab/views/checked-out-equipment?category=Audio` or bind a Form directly to the parameterized View. Assign slash-separated **Groups** (such as `Operations/Equipment`) to Views, Updates, Forms, Reports, and Applications to keep large workspaces organized into collapsible sidebar trees.
+If you want users to filter dynamically at runtime, add a typed `:category` parameter (for example `AND e.category = :category`). You can then open the View via `ds://local-site/datasheets/equipment-lab/views/checked-out-equipment?category=Audio` or bind a Form directly to the parameterized View. Assign slash-separated **Groups** (such as `Operations/Equipment`) to Views, Updates, Forms, Reports, and Applications to keep large workspaces organized into collapsible sidebar trees.
 
 ![Visual Relational Graph View editor for orders-pipeline](assets/screenshots/view-graph-editor.png)
 
@@ -127,8 +127,8 @@ equipment_id == $parent.id && returned == false
 
 ### Optional: Code-Behind and Endpoint-Calling Forms
 
-- **Form Code-Behind:** Click **`</> Code`** on any form to scaffold a Java, Python, or Node.js handler in the workspace `code/` repository. Handlers can respond to form open/load, record navigation, field changes, button clicks, parameter updates, and before/after save or delete events. See [Cell Logic, Plugins and Hosted APIs](cell-logic-and-apis.md) for examples.
-- **Endpoint-Calling Forms:** You can also generate a form directly from any hosted REST endpoint or external REST operation using **Try Endpoint** (or via the Cell API and MCP), with its submit button pre-wired to call the endpoint.
+- **Form Code-Behind:** Click **`</> Code`** on any form to scaffold a Java, Python, or Node.js handler in the workspace `code/` repository. Handlers can respond to form open/load, record navigation, field changes, button clicks, parameter updates, and before/after save or delete events. See [Datasheet Logic, Plugins and Hosted APIs](logic-and-apis.md) for examples.
+- **Endpoint-Calling Forms:** You can also generate a form directly from any hosted REST endpoint or external REST operation using **Try Endpoint** (or via the Site API and MCP), with its submit button pre-wired to call the endpoint.
 
 ---
 
@@ -179,33 +179,33 @@ Choose the packaging method that matches how your users will run the app.
 
 ### 1. Portable Bundle (`.dsapp.zip`)
 
-Click **Export Bundle** in the Application toolbar (or fetch it from the Cell API):
+Click **Export Bundle** in the Application toolbar (or fetch it from the Site API):
 
 ```bash
 curl -fL "http://127.0.0.1:8080/datasheets/equipment-lab/api/v1/applications/equipment-tracker/package/bundle" \
   -o equipment-tracker.dsapp.zip
 ```
 
-Install the bundle onto any other Cell in one of three ways:
+Install the bundle onto any other Site in one of three ways:
 
-- Click **Deploy** in the target Cell's **Applications** sidebar section.
+- Click **Deploy** in the target Site's **Applications** sidebar section.
 - Upload via HTTP:
 
 ```bash
-curl -X POST "http://target-cell.example.com/api/v1/applications/deploy?mode=MERGE_ACTIVE" \
+curl -X POST "http://target-site.example.com/api/v1/applications/deploy?mode=MERGE_ACTIVE" \
   -H "Content-Type: application/zip" \
   --data-binary @equipment-tracker.dsapp.zip
 ```
 
 - Auto-deploy on server startup with `--deploy-app equipment-tracker.dsapp.zip`.
 
-### 2. Push Directly to Another Cell
+### 2. Push Directly to Another Site
 
-Click **Deploy to Cell** in the Application toolbar to push the application over HTTP directly into a remote hosted Cell (see [Setting Up a Hosted Datasheet](hosted-setup.md)).
+Click **Deploy to Site** in the Application toolbar to push the application over HTTP directly into a remote hosted Site (see [Setting Up a Hosted Datasheet](hosted-setup.md)).
 
 ### 3. Standalone Runnable Archive
 
-Click **Export Standalone** to download a self-contained runnable ZIP archive bundling the Cell Engine and your application.
+Click **Export Standalone** to download a self-contained runnable ZIP archive bundling the Site Engine and your application.
 
 ### 4. Native Desktop and Server Installers
 
@@ -258,5 +258,5 @@ Switch back to the `default` workspace at any time to study the six seeded demo 
 ## Next Steps
 
 - Learn how to manage local databases, files, secrets, and AI/MCP clients in [Setting Up a Local Datasheet](local-setup.md).
-- Learn how to add custom validation hooks, endpoints, and form code-behind in [Cell Logic, Plugins and Hosted APIs](cell-logic-and-apis.md).
+- Learn how to add custom validation hooks, endpoints, and form code-behind in [Datasheet Logic, Plugins and Hosted APIs](logic-and-apis.md).
 - Deploy your application securely for a team with [Setting Up a Hosted Datasheet](hosted-setup.md).

@@ -15,7 +15,7 @@ import org.reldb.datasheet.app.ApplicationIconSupport;
 import org.reldb.datasheet.app.ApplicationSchemas;
 import org.reldb.datasheet.app.ApplicationVersionSupport;
 import org.reldb.datasheet.backup.DatasheetBackupService;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.derived.DerivedDatasourceConfig;
 import org.reldb.datasheet.derived.MissingViewParametersException;
 import org.reldb.datasheet.execution.GuardedMutationService;
@@ -37,8 +37,8 @@ import org.reldb.datasheet.provider.GridDataProvider;
 import org.reldb.datasheet.report.ReportDefinition;
 import org.reldb.datasheet.report.ReportSchemas;
 import org.reldb.datasheet.resource.RemoteRejectionException;
-import org.reldb.datasheet.sdk.CellResponse;
-import org.reldb.datasheet.sdk.CellUri;
+import org.reldb.datasheet.sdk.SiteResponse;
+import org.reldb.datasheet.sdk.SiteUri;
 import org.reldb.datasheet.sdk.QueryResult;
 import org.reldb.datasheet.sdk.TableMetadata;
 import org.reldb.datasheet.server.FrontendSessionTracker;
@@ -69,7 +69,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Shared Cell-level service registry, security middleware, exception mapping,
+ * Shared Site-level service registry, security middleware, exception mapping,
  * {@link DatasheetRuntime} route scoping, and grid CRUD helpers used across all
  * {@link org.reldb.datasheet.api.routes.RouteModule} classes.
  */
@@ -89,7 +89,7 @@ public class RouterSupport implements AutoCloseable {
     public record StaticAssetEtagEntry(long mtimeMillis, String etag) {
     }
 
-    public final CellConfig config;
+    public final SiteConfig config;
     public final DatasheetManager datasheetManager;
     public final DatasheetBackupService datasheetBackupService;
     public final McpServerService mcpService;
@@ -152,7 +152,7 @@ public class RouterSupport implements AutoCloseable {
                         "Content-Type", "Authorization", "X-Datasheet-Tx", "X-API-Key", "X-Datasheet-Csrf",
                         "Accept", "If-None-Match", "If-Match",
                         "Mcp-Session-Id", "MCP-Protocol-Version", "Last-Event-ID",
-                        "X-Plugin-Artifact", "X-Cell-Api-Url"))
+                        "X-Plugin-Artifact", "X-Site-Api-Url", "X-Cell-Api-Url"))
                 .exposedHeader("Mcp-Session-Id")
                 .exposedHeader("ETag");
         boolean allowAll = false;
@@ -467,7 +467,7 @@ public class RouterSupport implements AutoCloseable {
         sys.put("kind", "SYSTEM");
         sys.put("badge", "SYS");
         sys.put("system", true);
-        sys.put("description", "Internal Cell system structures");
+        sys.put("description", "Internal Site system structures");
         sys.put("tables", tableMeta);
         return sys;
     }
@@ -543,7 +543,7 @@ public class RouterSupport implements AutoCloseable {
         reportsSys.put("kind", "REPORT");
         reportsSys.put("badge", "RPT");
         reportsSys.put("system", true);
-        reportsSys.put("uri", CellUri.forReports(config.cellId(), rt.getId()).toString());
+        reportsSys.put("uri", SiteUri.forReports(config.siteId(), rt.getId()).toString());
         reportsSys.put("description", "Summary report definitions virtual datasource");
         reportsSys.put("tables", ReportSchemas.catalogTables().stream()
                 .map(t -> systemTableEntry(t, false))
@@ -563,7 +563,7 @@ public class RouterSupport implements AutoCloseable {
             child.put("kind", "REPORT");
             child.put("badge", "RPT");
             child.put("system", true);
-            child.put("uri", CellUri.forReport(config.cellId(), rt.getId(), r.id()).toString());
+            child.put("uri", SiteUri.forReport(config.siteId(), rt.getId(), r.id()).toString());
             String srcLabel = r.datasourceId() != null ? r.datasourceId() + "." + r.tableName() : "unbound";
             child.put("description", "Report '" + r.title() + "' (" + srcLabel + ")");
             child.put("tables", perReportTables);
@@ -1131,7 +1131,7 @@ public class RouterSupport implements AutoCloseable {
         item.put("launchPath", appBase);
         item.put("manifestPath", appBase + "/manifest.webmanifest");
         item.put("serviceWorkerPath", appBase + "/sw.js");
-        item.put("uri", CellUri.forApp(config.cellId(), rt.getId(), app.id()).toString());
+        item.put("uri", SiteUri.forApp(config.siteId(), rt.getId(), app.id()).toString());
         item.put("hasIcon", app.hasIcon());
         item.put("iconUrl", app.hasIcon()
                 ? "/datasheets/" + encDs + "/api/v1/applications/" + encApp + "/icon?v=" + ApplicationIconSupport.shortHash(app.icon())
@@ -1144,7 +1144,7 @@ public class RouterSupport implements AutoCloseable {
         return item;
     }
 
-    public static void sendCellResponseEnvelope(RoutingContext ctx, CellResponse response) {
+    public static void sendSiteResponseEnvelope(RoutingContext ctx, SiteResponse response) {
         if (response == null) {
             JsonSupport.sendError(ctx, 502, "Empty response");
             return;
@@ -1202,7 +1202,7 @@ public class RouterSupport implements AutoCloseable {
     public Map<String, Object> toReportSummary(DatasheetRuntime rt, ReportDefinition report) {
         Map<String, Object> item = JsonSupport.MAPPER.convertValue(report, new TypeReference<>() {});
         item.put("datasheetId", rt.getId());
-        item.put("uri", CellUri.forReport(config.cellId(), rt.getId(), report.id()).toString());
+        item.put("uri", SiteUri.forReport(config.siteId(), rt.getId(), report.id()).toString());
         item.put("reportDatasourceId", report.fullDatasourceId());
         item.put("columnCount", report.columns().size());
         item.put("breakpointCount", report.breakpoints().size());

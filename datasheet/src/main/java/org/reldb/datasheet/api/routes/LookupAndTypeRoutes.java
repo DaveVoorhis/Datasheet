@@ -59,9 +59,7 @@ public class LookupAndTypeRoutes implements RouteModule {
         String tableFilter = ctx.queryParams().get("tableName");
         try {
             List<ColumnLookupConfig> list;
-            if (rt.getLookupRegistry() == null) {
-                list = List.of();
-            } else if (dsFilter != null && !dsFilter.isBlank() && tableFilter != null && !tableFilter.isBlank()) {
+            if (dsFilter != null && !dsFilter.isBlank() && tableFilter != null && !tableFilter.isBlank()) {
                 list = rt.getLookupRegistry().findForTable(dsFilter, tableFilter);
             } else if (dsFilter != null && !dsFilter.isBlank()) {
                 String norm = dsFilter.trim();
@@ -80,10 +78,6 @@ public class LookupAndTypeRoutes implements RouteModule {
     private void handleUpsertLookup(RoutingContext ctx, DatasheetRuntime rt) {
         s.iamService.requireAdmin();
         try {
-            if (rt.getLookupRegistry() == null) {
-                JsonSupport.sendError(ctx, 500, "Lookup registry is not initialized");
-                return;
-            }
             ColumnLookupConfig cfg = JsonSupport.readBody(ctx, ColumnLookupConfig.class);
             ColumnLookupConfig saved = rt.getLookupRegistry().register(cfg);
             rt.persist();
@@ -104,10 +98,6 @@ public class LookupAndTypeRoutes implements RouteModule {
     private void handleDeleteLookup(RoutingContext ctx, DatasheetRuntime rt) {
         s.iamService.requireAdmin();
         try {
-            if (rt.getLookupRegistry() == null) {
-                JsonSupport.sendError(ctx, 500, "Lookup registry is not initialized");
-                return;
-            }
             String ds = ctx.queryParams().get("datasourceId");
             String tbl = ctx.queryParams().get("tableName");
             String col = ctx.queryParams().get("columnName");
@@ -143,10 +133,6 @@ public class LookupAndTypeRoutes implements RouteModule {
 
     private void handleResolveLookupOptions(RoutingContext ctx, DatasheetRuntime rt) {
         try {
-            if (rt.getLookupService() == null) {
-                JsonSupport.sendError(ctx, 500, "Lookup service is not initialized");
-                return;
-            }
             String ds = ctx.queryParams().get("datasourceId");
             String tbl = ctx.queryParams().get("tableName");
             String col = ctx.queryParams().get("columnName");
@@ -208,20 +194,16 @@ public class LookupAndTypeRoutes implements RouteModule {
     }
 
     private void handleListTypes(RoutingContext ctx, DatasheetRuntime rt) {
-        List<DatasheetTypeDefinition> types = rt.getTypeService() != null ? rt.getTypeService().listAllTypes() : List.of();
+        List<DatasheetTypeDefinition> types = rt.getTypeService().listAllTypes();
         JsonSupport.sendJsonWithEtag(ctx, 200, Map.of("types", types), "no-cache");
     }
 
     private void handleListSharedTypes(RoutingContext ctx, DatasheetRuntime rt) {
-        List<DatasheetTypeDefinition> types = rt.getTypeService() != null ? rt.getTypeService().listSharedTypes() : List.of();
-        JsonSupport.sendJsonWithEtag(ctx, 200, Map.of("cellId", s.config.cellId(), "types", types), "no-cache");
+        List<DatasheetTypeDefinition> types = rt.getTypeService().listSharedTypes();
+        JsonSupport.sendJsonWithEtag(ctx, 200, Map.of("siteId", s.config.siteId(), "types", types), "no-cache");
     }
 
     private void handleGetType(RoutingContext ctx, DatasheetRuntime rt) {
-        if (rt.getTypeService() == null) {
-            JsonSupport.sendError(ctx, 503, "DatasheetTypeService unavailable");
-            return;
-        }
         String name = URLDecoder.decode(ctx.pathParam("name"), StandardCharsets.UTF_8);
         Optional<DatasheetTypeDefinition> def = rt.getTypeService().findType(name);
         if (def.isEmpty()) {
@@ -233,15 +215,11 @@ public class LookupAndTypeRoutes implements RouteModule {
 
     private void handleRegisterType(RoutingContext ctx, DatasheetRuntime rt) {
         s.iamService.requireAdmin();
-        if (rt.getTypeService() == null) {
-            JsonSupport.sendError(ctx, 503, "DatasheetTypeService unavailable");
-            return;
-        }
         try {
             CustomDatasheetTypeConfig cfg = JsonSupport.readBody(ctx, CustomDatasheetTypeConfig.class);
             CustomDatasheetTypeConfig saved = rt.getTypeService().registerCustomType(cfg);
             rt.persist();
-            DatasheetTypeDefinition def = saved.toDefinition(s.config.cellId(), rt.getId());
+            DatasheetTypeDefinition def = saved.toDefinition(s.config.siteId(), rt.getId());
             s.eventBus.publishForDatasheet(rt.getId(), "TYPE_REGISTERED", null, def.name());
             JsonSupport.sendJson(ctx, 201, Map.of("status", "registered", "type", def));
         } catch (IllegalArgumentException e) {
@@ -253,17 +231,13 @@ public class LookupAndTypeRoutes implements RouteModule {
 
     private void handleShareType(RoutingContext ctx, DatasheetRuntime rt) {
         s.iamService.requireAdmin();
-        if (rt.getTypeService() == null) {
-            JsonSupport.sendError(ctx, 503, "DatasheetTypeService unavailable");
-            return;
-        }
         String name = URLDecoder.decode(ctx.pathParam("name"), StandardCharsets.UTF_8);
         try {
             JsonNode body = JsonSupport.readBodyTree(ctx);
             boolean shareable = !body.has("shareable") || body.get("shareable").asBoolean(true);
             CustomDatasheetTypeConfig updated = rt.getTypeService().setShareable(name, shareable);
             rt.persist();
-            JsonSupport.sendJson(ctx, 200, Map.of("status", "updated", "type", updated.toDefinition(s.config.cellId(), rt.getId())));
+            JsonSupport.sendJson(ctx, 200, Map.of("status", "updated", "type", updated.toDefinition(s.config.siteId(), rt.getId())));
         } catch (IllegalArgumentException e) {
             JsonSupport.sendError(ctx, 400, e.getMessage());
         } catch (Exception e) {
@@ -273,10 +247,6 @@ public class LookupAndTypeRoutes implements RouteModule {
 
     private void handleDeleteType(RoutingContext ctx, DatasheetRuntime rt) {
         s.iamService.requireAdmin();
-        if (rt.getTypeService() == null) {
-            JsonSupport.sendError(ctx, 503, "DatasheetTypeService unavailable");
-            return;
-        }
         String name = URLDecoder.decode(ctx.pathParam("name"), StandardCharsets.UTF_8);
         try {
             boolean removed = rt.getTypeService().unregisterCustomType(name);
@@ -295,15 +265,11 @@ public class LookupAndTypeRoutes implements RouteModule {
 
     private void handleDiscoverPeerTypes(RoutingContext ctx, DatasheetRuntime rt) {
         s.iamService.requireAdmin();
-        if (rt.getTypeService() == null) {
-            JsonSupport.sendError(ctx, 503, "DatasheetTypeService unavailable");
-            return;
-        }
         try {
             JsonNode body = JsonSupport.readBodyTree(ctx);
-            String target = RouterSupport.firstText(body, "peerBaseUrl", "baseUrl", "cellId", "peer", "typeUri", "uri");
+            String target = RouterSupport.firstText(body, "peerBaseUrl", "baseUrl", "siteId", "cellId", "peer", "typeUri", "uri");
             if (target == null || target.isBlank()) {
-                JsonSupport.sendError(ctx, 400, "Provide 'peerBaseUrl', 'cellId', or 'typeUri'");
+                JsonSupport.sendError(ctx, 400, "Provide 'peerBaseUrl', 'siteId', or 'typeUri'");
                 return;
             }
             List<DatasheetTypeDefinition> shared = rt.getTypeService().discoverPeerSharedTypes(target);
@@ -317,10 +283,6 @@ public class LookupAndTypeRoutes implements RouteModule {
 
     private void handleLinkRemoteType(RoutingContext ctx, DatasheetRuntime rt) {
         s.iamService.requireAdmin();
-        if (rt.getTypeService() == null) {
-            JsonSupport.sendError(ctx, 503, "DatasheetTypeService unavailable");
-            return;
-        }
         try {
             JsonNode body = JsonSupport.readBodyTree(ctx);
             String uri = RouterSupport.firstText(body, "typeUri", "uri", "sourceUri");
@@ -332,7 +294,7 @@ public class LookupAndTypeRoutes implements RouteModule {
             String localName = RouterSupport.firstText(body, "localName", "name");
             CustomDatasheetTypeConfig linked = rt.getTypeService().linkRemoteType(uri, peerBaseUrl, localName);
             rt.persist();
-            JsonSupport.sendJson(ctx, 201, Map.of("status", "linked", "type", linked.toDefinition(s.config.cellId(), rt.getId())));
+            JsonSupport.sendJson(ctx, 201, Map.of("status", "linked", "type", linked.toDefinition(s.config.siteId(), rt.getId())));
         } catch (IllegalArgumentException e) {
             JsonSupport.sendError(ctx, 400, e.getMessage());
         } catch (Exception e) {
@@ -342,10 +304,6 @@ public class LookupAndTypeRoutes implements RouteModule {
 
     private void handleAssignColumnType(RoutingContext ctx, DatasheetRuntime rt) {
         s.iamService.requireAdmin();
-        if (rt.getTypeService() == null) {
-            JsonSupport.sendError(ctx, 503, "DatasheetTypeService unavailable");
-            return;
-        }
         try {
             JsonNode body = JsonSupport.readBodyTree(ctx);
             String dsId = RouterSupport.textOrNull(body, "datasourceId");
@@ -371,10 +329,6 @@ public class LookupAndTypeRoutes implements RouteModule {
 
     private void handleClearColumnType(RoutingContext ctx, DatasheetRuntime rt) {
         s.iamService.requireAdmin();
-        if (rt.getTypeService() == null) {
-            JsonSupport.sendError(ctx, 503, "DatasheetTypeService unavailable");
-            return;
-        }
         try {
             String dsId = ctx.queryParams().get("datasourceId");
             String table = ctx.queryParams().get("tableName");
@@ -399,10 +353,6 @@ public class LookupAndTypeRoutes implements RouteModule {
     }
 
     private void handleValidateTypeValue(RoutingContext ctx, DatasheetRuntime rt) {
-        if (rt.getTypeService() == null) {
-            JsonSupport.sendError(ctx, 503, "DatasheetTypeService unavailable");
-            return;
-        }
         String name = URLDecoder.decode(ctx.pathParam("name"), StandardCharsets.UTF_8);
         try {
             Map<String, Object> body = RouterSupport.readOptionalJsonMap(ctx);
@@ -421,10 +371,6 @@ public class LookupAndTypeRoutes implements RouteModule {
     }
 
     private void handleFormatTypeValue(RoutingContext ctx, DatasheetRuntime rt) {
-        if (rt.getTypeService() == null) {
-            JsonSupport.sendError(ctx, 503, "DatasheetTypeService unavailable");
-            return;
-        }
         String name = URLDecoder.decode(ctx.pathParam("name"), StandardCharsets.UTF_8);
         try {
             Map<String, Object> body = RouterSupport.readOptionalJsonMap(ctx);

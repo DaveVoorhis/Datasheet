@@ -1,7 +1,7 @@
 "use strict";
 
 /**
- * Sample JavaScript Cell Logic plugins for ds-runtime-js.
+ * Sample JavaScript Datasheet Logic plugins for ds-runtime-js.
  */
 
 class JsSkuGuardPlugin {
@@ -53,7 +53,7 @@ class JsCatalogStatsPlugin {
             headers: { "X-Datasheet-Runtime": "js" },
             body: {
                 runtime: "js",
-                cellId: this.ctx.getCellId(),
+                siteId: this.ctx.getSiteId(),
                 stats
             }
         };

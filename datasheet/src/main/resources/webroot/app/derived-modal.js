@@ -21,7 +21,7 @@ import {
     openViewParamsModal,
     reloadActiveViewRows
 } from "./views-loader.js";
-import { clearWorkspaceGrid, loadCellInfo, populateGroupDatalist } from "./sidebar.js";
+import { clearWorkspaceGrid, loadSiteInfo, populateGroupDatalist } from "./sidebar.js";
 import { openSqlTable } from "./views-loader.js";
 import { runWithRenameLiveGuard } from "./iam-stream-logic.js";
 import { actions as appActions } from "./actions.js";
@@ -81,14 +81,14 @@ function setDeriveSqlValue(val) {
 export function listAllDatasourcesForDerivation(excludeDerivedId = null) {
     if (state.deriveTarget?.kind === "SQL_VIEW" && state.deriveTarget.datasourceId) {
         const targetId = state.deriveTarget.datasourceId;
-        const matched = (state.cellInfo?.datasources || []).find(d => d.id === targetId);
+        const matched = (state.siteInfo?.datasources || []).find(d => d.id === targetId);
         return [{
             id: targetId,
             label: `${targetId} (SQL${matched?.databaseProduct ? ` · ${matched.databaseProduct}` : ""})`,
             queryable: true
         }];
     }
-    return collectAllDatasources(state.cellInfo, {
+    return collectAllDatasources(state.siteInfo, {
         includeGit: true,
         includeSystemChildren: true,
         excludeDerivedId
@@ -230,7 +230,7 @@ export async function fetchColumnsForDatasourceTable(datasourceId, tableName) {
 
     const lower = datasourceId.toLowerCase();
     let url = null;
-    if (lower === "cell:system") {
+    if (lower === "site:system" || lower === "cell:system") {
         url = `/api/v1/system/tables/${encodeURIComponent(tableName)}/schema`;
     } else if (lower === "views") {
         url = `/api/v1/views/${encodeURIComponent(tableName)}/schema`;
@@ -736,7 +736,7 @@ export async function openCreateSqlViewModal(datasourceId) {
     els.deriveKind.value = "SQL_QUERY";
     populateDeriveSingleSourceSelect(datasourceId);
     els.deriveSourceDs.value = datasourceId;
-    const dsMeta = (state.cellInfo?.datasources || []).find(d => d.id === datasourceId);
+    const dsMeta = (state.siteInfo?.datasources || []).find(d => d.id === datasourceId);
     const firstTable = (dsMeta?.tables || []).find(t => String(dsMeta?.tableTypes?.[t] || "TABLE").toUpperCase() !== "VIEW") || dsMeta?.tables?.[0] || "table_name";
     setDeriveSqlValue(`SELECT * FROM "${firstTable}"`);
     els.deriveSubmit.textContent = "Create SQL View";
@@ -809,7 +809,7 @@ export async function openCreateDerivedModal() {
     populateDeriveSingleSourceSelect(getActiveDatasourceId() || null);
     els.deriveInputsList.innerHTML = "";
 
-    const defaultDs = getActiveDatasourceId() || (state.cellInfo?.datasources?.[0]?.id || "");
+    const defaultDs = getActiveDatasourceId() || (state.siteInfo?.datasources?.[0]?.id || "");
     const defaultTable = state.activeView?.table || null;
     if (defaultDs) {
         const rawAlias = (defaultTable || "src").toLowerCase().replace(/[^a-z0-9_]+/g, "_");
@@ -826,7 +826,7 @@ export async function openCreateDerivedModal() {
     if (els.deriveParamsList) els.deriveParamsList.innerHTML = "";
     els.derivePk.value = "";
     if (els.deriveGroup) els.deriveGroup.value = "";
-    populateGroupDatalist(els.viewsGroupDatalist, state.cellInfo?.derivedDatasources || []);
+    populateGroupDatalist(els.viewsGroupDatalist, state.siteInfo?.derivedDatasources || []);
     els.deriveDescription.value = "";
     els.deriveMaterialized.checked = false;
     els.deriveEditable.checked = false;
@@ -877,7 +877,7 @@ export async function openEditDerivedModal(derivedSummary) {
     }
     els.derivePk.value = derivedSummary.primaryKeyColumn || "";
     if (els.deriveGroup) els.deriveGroup.value = derivedSummary.group || "";
-    populateGroupDatalist(els.viewsGroupDatalist, state.cellInfo?.derivedDatasources || []);
+    populateGroupDatalist(els.viewsGroupDatalist, state.siteInfo?.derivedDatasources || []);
     els.deriveDescription.value = derivedSummary.description || "";
     els.deriveMaterialized.checked = Boolean(derivedSummary.materialized);
     els.deriveReadonly.checked = Boolean(derivedSummary.configuredReadOnly);
@@ -930,8 +930,8 @@ export async function renameDerivedView() {
     const finalId = res.data.bareNewId || newId;
     migrateDatasourceViewStateKeys(["derived"], editingId, finalId);
     closeWorkspacePanel(els.deriveModal);
-    await loadCellInfo({ autoOpenDefault: !wasActive });
-    const saved = (state.cellInfo?.derivedDatasources || []).find(d => d.id === finalId);
+    await loadSiteInfo({ autoOpenDefault: !wasActive });
+    const saved = (state.siteInfo?.derivedDatasources || []).find(d => d.id === finalId);
     if (saved && (wasActive || !state.activeView)) {
         await openDerivedTable(saved);
     }
@@ -1238,7 +1238,7 @@ export async function submitDerivedDatasource() {
         const savedName = res.data?.viewName || viewName;
         clearPendingModeSwitch();
         closeWorkspacePanel(els.deriveModal);
-        await loadCellInfo({ autoOpenDefault: false });
+        await loadSiteInfo({ autoOpenDefault: false });
         await openSqlTable(dsId, savedName);
         showBanner("ok", `${editingView ? "Updated" : "Created"} SQL view '${dsId}.${savedName}' via Liquibase.`);
         return;
@@ -1277,8 +1277,8 @@ export async function submitDerivedDatasource() {
     }
     clearPendingModeSwitch();
     closeWorkspacePanel(els.deriveModal);
-    await loadCellInfo();
-    const saved = (state.cellInfo?.derivedDatasources || []).find(d => d.id === res.data.id);
+    await loadSiteInfo();
+    const saved = (state.siteInfo?.derivedDatasources || []).find(d => d.id === res.data.id);
     if (saved) {
         await openDerivedTable(saved);
     }
@@ -1288,7 +1288,7 @@ export async function submitDerivedDatasource() {
 }
 
 export async function refreshDerivedDatasource(id, options = {}) {
-    const derivedSummary = (state.cellInfo?.derivedDatasources || []).find(d => d.id === id)
+    const derivedSummary = (state.siteInfo?.derivedDatasources || []).find(d => d.id === id)
         || (state.activeView?.kind === "derived" && state.activeView.id === id ? state.activeView.meta : null);
     const viewParams = getEffectiveViewParameters(derivedSummary);
     let paramValues = options.paramValues || null;
@@ -1316,9 +1316,9 @@ export async function refreshDerivedDatasource(id, options = {}) {
         }
         return false;
     }
-    await loadCellInfo();
+    await loadSiteInfo();
     if (state.activeView && state.activeView.kind === "derived" && state.activeView.id === id) {
-        const updated = (state.cellInfo?.derivedDatasources || []).find(d => d.id === id);
+        const updated = (state.siteInfo?.derivedDatasources || []).find(d => d.id === id);
         if (updated) {
             state.activeView.meta = updated;
             state.activeView.table = updated.id;
@@ -1355,7 +1355,7 @@ export async function deleteDerivedDatasource(id) {
     if (state.activeView && state.activeView.kind === "derived" && state.activeView.id === id) {
         clearWorkspaceGrid({ clearLastDisplayed: true });
     }
-    await loadCellInfo({ autoOpenDefault: false });
+    await loadSiteInfo({ autoOpenDefault: false });
     showBanner("ok", `Deleted view '${id}'.`);
 }
 
@@ -1415,6 +1415,6 @@ export async function dropSqlViewFromUi(datasourceId, viewName) {
             && state.activeView.table === viewName) {
         clearWorkspaceGrid({ clearLastDisplayed: true });
     }
-    await loadCellInfo({ autoOpenDefault: false });
+    await loadSiteInfo({ autoOpenDefault: false });
     showBanner("ok", `Dropped SQL view '${datasourceId}.${viewName}' via Liquibase.`);
 }

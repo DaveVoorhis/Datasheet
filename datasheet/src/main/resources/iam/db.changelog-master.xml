@@ -295,4 +295,12 @@
         </insert>
     </changeSet>
 
+    <changeSet id="iam-003-rename-admin-role-to-site-admin" author="datasheet">
+        <update tableName="iam_roles">
+            <column name="name" value="site-admin"/>
+            <column name="description" value="Built-in super-administrator role with full Site privileges"/>
+            <where>id = 'role_cell_admin' AND name = 'cell-admin'</where>
+        </update>
+    </changeSet>
+
 </databaseChangeLog>

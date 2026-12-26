@@ -1,5 +1,6 @@
 package org.reldb.datasheet.app;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -16,7 +17,7 @@ import java.util.List;
 public record ApplicationBundleManifest(
         @JsonProperty("formatVersion") int formatVersion,
         @JsonProperty("bundledAt") String bundledAt,
-        @JsonProperty("sourceCellId") String sourceCellId,
+        @JsonProperty("sourceSiteId") @JsonAlias("sourceCellId") String sourceSiteId,
         @JsonProperty("sourceDatasheetId") String sourceDatasheetId,
         @JsonProperty("sourceDatasheetName") String sourceDatasheetName,
         @JsonProperty("secretsRedacted") boolean secretsRedacted,
@@ -41,13 +42,13 @@ public record ApplicationBundleManifest(
     public ApplicationBundleManifest(
             int formatVersion,
             String bundledAt,
-            String sourceCellId,
+            String sourceSiteId,
             String sourceDatasheetId,
             String sourceDatasheetName,
             boolean secretsRedacted,
             List<String> includedFormIds,
             ApplicationDefinition application) {
-        this(formatVersion, bundledAt, sourceCellId, sourceDatasheetId, sourceDatasheetName,
+        this(formatVersion, bundledAt, sourceSiteId, sourceDatasheetId, sourceDatasheetName,
                 secretsRedacted, includedFormIds, List.of(), application);
     }
 }

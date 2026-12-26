@@ -1,6 +1,6 @@
-[Home](index.md) · [Getting Started](getting-started.md) · [Building Applications](building-applications.md) · [Local Setup](local-setup.md) · [Hosted Setup](hosted-setup.md) · **Cell Logic & APIs** · [Reference](reference.md)
+[Home](index.md) · [Getting Started](getting-started.md) · [Building Applications](building-applications.md) · [Local Setup](local-setup.md) · [Hosted Setup](hosted-setup.md) · **Logic & APIs** · [Reference](reference.md)
 
-# Cell Logic, Plugins and Hosted APIs
+# Datasheet Logic, Plugins and Hosted APIs
 
 The Datasheet lets you attach real, version-controlled code — in **Java**, **Python**, or **Node.js** — directly to tables, forms, reports, custom column types, programmatic datasources, and hosted REST endpoints.
 
@@ -56,11 +56,11 @@ Try setting breakpoints in `PriceGuardPlugin.java`, `python/hooks/promo_guard.py
 
 ---
 
-## Writing a Validation Hook (`CellPlugin`)
+## Writing a Validation Hook (`SitePlugin`)
 
 Hooks intercept writes uniformly across the Grid UI, Forms, Hosted REST endpoints, and MCP tools. If a hook rejects a mutation, The Datasheet aborts the write and returns **HTTP `422`** with the rejection reason.
 
-### Java (`CellPlugin`)
+### Java (`SitePlugin`)
 
 Java plugins depend only on the minimal **`datasheet-sdk`** library (`org.reldb.datasheet.sdk`) — never on Vert.x, JDBC, or JGit:
 
@@ -68,13 +68,13 @@ Java plugins depend only on the minimal **`datasheet-sdk`** library (`org.reldb.
 package org.reldb.datasheet.workspace.hooks;
 
 import org.reldb.datasheet.sdk.ActionResponse;
-import org.reldb.datasheet.sdk.CellContext;
-import org.reldb.datasheet.sdk.CellPlugin;
+import org.reldb.datasheet.sdk.SiteContext;
+import org.reldb.datasheet.sdk.SitePlugin;
 import org.reldb.datasheet.sdk.TriggerEvent;
 
-public class PriceGuardPlugin implements CellPlugin {
+public class PriceGuardPlugin implements SitePlugin {
     private static final double MAX_INCREASE_FACTOR = 1.20;
-    private volatile CellContext ctx;
+    private volatile SiteContext ctx;
 
     @Override
     public String getName() {
@@ -82,7 +82,7 @@ public class PriceGuardPlugin implements CellPlugin {
     }
 
     @Override
-    public void onAttach(CellContext context) {
+    public void onAttach(SiteContext context) {
         this.ctx = context;
     }
 
@@ -168,7 +168,7 @@ class JsSkuGuardPlugin {
 module.exports = { JsSkuGuardPlugin };
 ```
 
-Attach hooks from the **Hooks** section (**+ Hook**) or inspect all active hooks in **`cell:system` → `Hooks`**.
+Attach hooks from the **Hooks** section (**+ Hook**) or inspect all active hooks in **`site:system` → `Hooks`**.
 
 ---
 
@@ -250,7 +250,7 @@ In the workbench UI, select any endpoint under **APIs & Sharing → Hosted REST 
 
 ![Hosted REST Endpoints registry grid in The Datasheet](assets/screenshots/hosted-endpoints.png)
 
-*The `cell:system / Endpoints` grid exposing `TABLE_RESOURCE`, `SQL`, and `PLUGIN` routes under `/datasheets/:dsId/endpoints/*` with live OpenAPI 3.1 generation and inline Try buttons.*
+*The `site:system / Endpoints` grid exposing `TABLE_RESOURCE`, `SQL`, and `PLUGIN` routes under `/datasheets/:dsId/endpoints/*` with live OpenAPI 3.1 generation and inline Try buttons.*
 
 ---
 
@@ -260,26 +260,26 @@ All plugin SPIs live in `org.reldb.datasheet.sdk` (with matching dictionary/obje
 
 | Plugin Interface | Role | Typical Hooks / Operations |
 | --- | --- | --- |
-| **`CellPlugin`** | Row/column validation hooks and dynamic `CODE` lookups | `handleTrigger`, `provideLookupOptions` |
+| **`SitePlugin`** | Row/column validation hooks and dynamic `CODE` lookups | `handleTrigger`, `provideLookupOptions` |
 | **`RestEndpointPlugin`** | Hosted `/datasheets/:dsId/endpoints/*` `PLUGIN` handlers | `handleRequest` |
 | **`FormCodeBehindPlugin`** | Form lifecycle, field validation, and button actions | `onOpen`, `onCurrent`, `<field>_Change`, `<widget>_Click`, `onBeforeSave` |
 | **`ReportCodeBehindPlugin`** | Report query, row transformation, and post-evaluation hooks (e.g., demo `FulfillmentReportCodeBehindPlugin`) | `BEFORE_EXECUTE`, `TRANSFORM_ROWS`, `AFTER_EVALUATE`, `CUSTOM` |
 | **`DatasourcePlugin`** | Programmatic virtual datasources (`prog:<id>`, RO or RW, optional `QUERY`) | `LIST_TABLES`, `INSPECT_TABLE`, `LIST_ROWS`, `GET_ROW`, CRUD |
-| **`DatasheetTypePlugin`** | Custom validated/formatted column types (shareable via `ds://<cell-id>/datasheets/<dsId>/types/<name>`) | `DESCRIBE`, `VALIDATE`, `PARSE`, `FORMAT` |
+| **`DatasheetTypePlugin`** | Custom validated/formatted column types (shareable via `ds://<site-id>/datasheets/<dsId>/types/<name>`) | `DESCRIBE`, `VALIDATE`, `PARSE`, `FORMAT` |
 
 ---
 
-## How Plugins Access Data (`CellContext`)
+## How Plugins Access Data (`SiteContext`)
 
-Plugins never talk directly to databases or internal engine services. Instead, they interact with the Cell through a narrow, safe boundary — **`CellContext`** — passed to `onAttach(context)`. Your code uses the exact same API whether it runs in-process (`LocalCellContext`) or inside a remote or Dockerized worker (`RestCellContext` over HTTP with forwarded credentials and transaction IDs).
+Plugins never talk directly to databases or internal engine services. Instead, they interact with the Site through a narrow, safe boundary — **`SiteContext`** — passed to `onAttach(context)`. Your code uses the exact same API whether it runs in-process (`LocalSiteContext`) or inside a remote or Dockerized worker (`RestSiteContext` over HTTP with forwarded credentials and transaction IDs).
 
-- **Available operations:** hook-guarded row CRUD (`insertRow`, `updateRow`, `deleteRow`), query-only `executeQuery`, `getTableMetadata`, `callEndpoint`, `callRemoteCell` (`ds://` URIs), and 2PC enlistment (`joinTransaction`).
+- **Available operations:** hook-guarded row CRUD (`insertRow`, `updateRow`, `deleteRow`), query-only `executeQuery`, `getTableMetadata`, `callEndpoint`, `callRemoteSite` (`ds://` URIs), and 2PC enlistment (`joinTransaction`).
 - **Intentionally excluded:** managing datasource registrations, running SQL DDL or schema migrations, and arbitrary SQL update statements (`executeUpdate` is not exposed).
 
-> **Note:** In-process `LocalCellContext` enforces read-only flags, column types, and hooks, while worker `RestCellContext` also enforces HTTP IAM policies on every callback using the forwarded Bearer token. For stronger multi-user isolation on hosted servers, run plugins in containerized workers (see [Setting Up a Hosted Datasheet](hosted-setup.md)).
+> **Note:** In-process `LocalSiteContext` enforces read-only flags, column types, and hooks, while worker `RestSiteContext` also enforces HTTP IAM policies on every callback using the forwarded Bearer token. For stronger multi-user isolation on hosted servers, run plugins in containerized workers (see [Setting Up a Hosted Datasheet](hosted-setup.md)).
 
 ---
 
 ## Next Steps
 
-- Look up CLI options, environment variables, `ds://` URIs, filter syntax, and `cell:system` tables in [Reference: CLI, Config, URIs and Shortcuts](reference.md).
+- Look up CLI options, environment variables, `ds://` URIs, filter syntax, and `site:system` tables in [Reference: CLI, Config, URIs and Shortcuts](reference.md).

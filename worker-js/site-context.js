@@ -1,12 +1,12 @@
 "use strict";
 
 /**
- * REST/HTTP-backed CellContext membrane client for JavaScript Cell Logic plugins (ds-runtime-js).
+ * REST/HTTP-backed SiteContext membrane client for JavaScript Datasheet Logic plugins (ds-runtime-js).
  */
-class RestCellContext {
-    constructor(cellId, cellApiBaseUrl, defaultDatasourceId = null, authToken = undefined) {
-        this.cellId = cellId;
-        this.cellApiBaseUrl = String(cellApiBaseUrl).replace(/\/+$/, "");
+class RestSiteContext {
+    constructor(siteId, siteApiBaseUrl, defaultDatasourceId = null, authToken = undefined) {
+        this.siteId = siteId;
+        this.siteApiBaseUrl = String(siteApiBaseUrl).replace(/\/+$/, "");
         this.defaultDatasourceId = defaultDatasourceId;
         this.authToken = authToken === undefined
             ? (process.env.DATASHEET_AUTH_TOKEN || null)
@@ -16,8 +16,12 @@ class RestCellContext {
         this._maxCacheEntries = 256;
     }
 
+    getSiteId() {
+        return this.siteId;
+    }
+
     getCellId() {
-        return this.cellId;
+        return this.getSiteId();
     }
 
     joinTransaction(txId) {
@@ -49,7 +53,7 @@ class RestCellContext {
         }
         const { status, data } = await this._request("POST", path, body);
         if (status >= 400) {
-            throw new Error(`Cell API query failed (${status}): ${JSON.stringify(data)}`);
+            throw new Error(`Site API query failed (${status}): ${JSON.stringify(data)}`);
         }
         return data;
     }
@@ -83,11 +87,11 @@ class RestCellContext {
             }
             res = await this._request("GET", path);
             if (res.status === 304) {
-                throw new Error("Cell API schema lookup returned 304 Not Modified without cached representation");
+                throw new Error("Site API schema lookup returned 304 Not Modified without cached representation");
             }
         }
         if (res.status >= 400) {
-            throw new Error(`Cell API schema lookup failed (${res.status}): ${JSON.stringify(res.data)}`);
+            throw new Error(`Site API schema lookup failed (${res.status}): ${JSON.stringify(res.data)}`);
         }
         if (res.etag && !this._isNoStore(res.headers)) {
             this._storeCached(cacheKey, res.etag, res.data, res.headers);
@@ -112,8 +116,8 @@ class RestCellContext {
         return this._sendGuardedMutation("DELETE", path);
     }
 
-    async callRemoteCell(cellUri, functionName, payload = null) {
-        const body = { cellUri, function: functionName, payload };
+    async callRemoteSite(siteUri, functionName, payload = null) {
+        const body = { siteUri, function: functionName, payload };
         if (this.activeTransactionId) {
             body.transactionId = this.activeTransactionId;
         }
@@ -121,10 +125,14 @@ class RestCellContext {
         return (data && typeof data === "object") ? data : { statusCode: status, success: status < 400, body: data };
     }
 
-    async callEndpoint(method, cellUri, queryParams = null, payload = null, headers = null) {
+    async callRemoteCell(cellUri, functionName, payload = null) {
+        return this.callRemoteSite(cellUri, functionName, payload);
+    }
+
+    async callEndpoint(method, siteUri, queryParams = null, payload = null, headers = null) {
         const body = {
             method: (method || "GET").toUpperCase(),
-            cellUri
+            siteUri
         };
         if (queryParams && Object.keys(queryParams).length > 0) {
             body.queryParams = queryParams;
@@ -235,7 +243,7 @@ class RestCellContext {
             headers["Content-Type"] = "application/json";
             opts.body = JSON.stringify(payload);
         }
-        const resp = await fetch(this.cellApiBaseUrl + path, opts);
+        const resp = await fetch(this.siteApiBaseUrl + path, opts);
         const respHeaders = {};
         if (resp.headers && typeof resp.headers.forEach === "function") {
             resp.headers.forEach((v, k) => {
@@ -259,4 +267,4 @@ class RestCellContext {
     }
 }
 
-module.exports = { RestCellContext };
+module.exports = { RestSiteContext, RestCellContext: RestSiteContext };

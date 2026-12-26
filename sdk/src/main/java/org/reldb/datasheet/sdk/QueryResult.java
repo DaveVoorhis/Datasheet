@@ -16,7 +16,7 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * Serializable, location-transparent tabular result set returned by {@link CellContext#executeQuery}
+ * Serializable, location-transparent tabular result set returned by {@link SiteContext#executeQuery}
  * and paginated grid row endpoints.
  */
 @Getter

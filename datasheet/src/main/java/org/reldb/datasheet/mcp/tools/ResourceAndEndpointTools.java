@@ -46,7 +46,7 @@ public class ResourceAndEndpointTools implements McpToolModule {
         registrar.accept(new ToolSpec(
                 "expose_resource",
                 "Manage Exposed ds:// Resources",
-                "Expose a local datasource as a shareable 'ds://<cellId>/resources/<resourceName>' URI, update its policy, unexpose it, or list all exposed resources.",
+                "Expose a local datasource as a shareable 'ds://<siteId>/resources/<resourceName>' URI, update its policy, unexpose it, or list all exposed resources.",
                 schema(Map.of(
                         "action", enumProp("Operation to perform (default: expose)", List.of("expose", "update", "unexpose", "list")),
                         "datasourceId", prop("string", "Local datasource ID to expose (required for 'expose')"),
@@ -62,10 +62,10 @@ public class ResourceAndEndpointTools implements McpToolModule {
 
         registrar.accept(new ToolSpec(
                 "discover_peer_resources",
-                "Discover Peer Cell ds:// Resources",
-                "Query a peer Datasheet Cell's identity and list its exposed ds:// resources.",
+                "Discover Peer Site ds:// Resources",
+                "Query a peer Datasheet Site's identity and list its exposed ds:// resources.",
                 schema(Map.of(
-                        "target", prop("string", "Peer base URL (e.g. 'http://localhost:8081'), registered cellId, or ds:// URI")
+                        "target", prop("string", "Peer base URL (e.g. 'http://localhost:8081'), registered siteId, or ds:// URI")
                 ), List.of("target")),
                 readOnlyHints(),
                 this::handleDiscoverPeerResources));
@@ -73,11 +73,11 @@ public class ResourceAndEndpointTools implements McpToolModule {
         registrar.accept(new ToolSpec(
                 "link_ds_resource",
                 "Link External ds:// Resource",
-                "Link a local or remote ds:// resource URI into this Cell as a virtual 'ds:<id>' datasource.",
+                "Link a local or remote ds:// resource URI into this Site as a virtual 'ds:<id>' datasource.",
                 schema(Map.of(
-                        "resourceUri", prop("string", "Target ds:// URI (e.g. 'ds://cell-a/resources/inventory-feed')"),
+                        "resourceUri", prop("string", "Target ds:// URI (e.g. 'ds://site-a/resources/inventory-feed')"),
                         "id", prop("string", "Optional local short ID (mounted as 'ds:<id>')"),
-                        "peerBaseUrl", prop("string", "Peer HTTP base URL if the cellId is not already registered"),
+                        "peerBaseUrl", prop("string", "Peer HTTP base URL if the siteId is not already registered"),
                         "readOnly", prop("boolean", "Mount as read-only locally (default: false)"),
                         "description", prop("string", "Optional description")
                 ), List.of("resourceUri")),
@@ -87,7 +87,7 @@ public class ResourceAndEndpointTools implements McpToolModule {
         registrar.accept(new ToolSpec(
                 "list_endpoints",
                 "List Hosted REST Endpoints",
-                "List all hosted /endpoints/* REST routes on this Cell and optionally export the live OpenAPI 3.1.0 specification.",
+                "List all hosted /endpoints/* REST routes on this Site and optionally export the live OpenAPI 3.1.0 specification.",
                 schema(Map.of(
                         "includeOpenApi", prop("boolean", "Include the full OpenAPI 3.1.0 specification JSON (default: false)")
                 ), List.of()),
@@ -120,7 +120,7 @@ public class ResourceAndEndpointTools implements McpToolModule {
         registrar.accept(new ToolSpec(
                 "invoke_endpoint",
                 "Invoke Hosted REST Endpoint",
-                "Invoke one of this Cell's hosted /endpoints/* REST routes directly.",
+                "Invoke one of this Site's hosted /endpoints/* REST routes directly.",
                 schema(Map.of(
                         "path", prop("string", "Endpoint path relative to /endpoints (e.g. '/quotes/SKU-1001' or '/inventory/items')"),
                         "method", prop("string", "HTTP method (default: GET)"),
@@ -134,15 +134,15 @@ public class ResourceAndEndpointTools implements McpToolModule {
     }
 
     private Map<String, Object> handleExposeResource(JsonNode args) throws Exception {
-        String cellId = ctx.getConfig().cellId();
+        String siteId = ctx.getConfig().siteId();
         String action = optText(args, "action");
         if (action == null) {
             action = "expose";
         }
         switch (action.toLowerCase(Locale.ROOT)) {
             case "list" -> {
-                return Map.of("cellId", cellId,
-                        "resources", ctx.getExposedResourceService().listSummaries(cellId));
+                return Map.of("siteId", siteId,
+                        "resources", ctx.getExposedResourceService().listSummaries(siteId));
             }
             case "expose" -> {
                 ctx.requireAdmin();
@@ -157,10 +157,10 @@ public class ResourceAndEndpointTools implements McpToolModule {
                 Boolean enabled = args.has("enabled") && !args.get("enabled").isNull()
                         ? args.get("enabled").asBoolean() : null;
                 ExposedDatasourceResource saved = ctx.getExposedResourceService().expose(
-                        cellId,
+                        siteId,
                         new ExposedResourceRequest(resourceName, dsId, description, includedTables, readOnly, allowQuery, enabled));
                 ctx.getRuntime().persist();
-                return ctx.getExposedResourceService().toSummary(cellId, saved, false);
+                return ctx.getExposedResourceService().toSummary(siteId, saved, false);
             }
             case "update" -> {
                 ctx.requireAdmin();
@@ -170,7 +170,7 @@ public class ResourceAndEndpointTools implements McpToolModule {
                 updates.remove("resourceName");
                 ExposedDatasourceResource updated = ctx.getExposedResourceService().patch(resourceName, updates);
                 ctx.getRuntime().persist();
-                return ctx.getExposedResourceService().toSummary(cellId, updated, false);
+                return ctx.getExposedResourceService().toSummary(siteId, updated, false);
             }
             case "unexpose" -> {
                 ctx.requireAdmin();
@@ -210,7 +210,7 @@ public class ResourceAndEndpointTools implements McpToolModule {
         out.put("id", cfg.id());
         out.put("datasourceId", cfg.fullDatasourceId());
         out.put("resourceUri", cfg.resourceUri());
-        out.put("cellId", cfg.cellId());
+        out.put("siteId", cfg.siteId());
         out.put("peerBaseUrl", cfg.peerBaseUrl());
         out.put("targetKind", cfg.targetKind());
         out.put("tables", cfg.tables());
@@ -226,7 +226,7 @@ public class ResourceAndEndpointTools implements McpToolModule {
         out.put("endpoints", ctx.getEndpointRegistry().listAll());
         if (includeOpenApi) {
             out.put("openApi", OpenApiGenerator.generate(
-                    ctx.getConfig().cellId(), ctx.getCurrentDatasheetId(), ctx.getConfig().selfBaseUrl(), ctx.getEndpointRegistry().listAll()));
+                    ctx.getConfig().siteId(), ctx.getCurrentDatasheetId(), ctx.getConfig().selfBaseUrl(), ctx.getEndpointRegistry().listAll()));
         }
         return out;
     }

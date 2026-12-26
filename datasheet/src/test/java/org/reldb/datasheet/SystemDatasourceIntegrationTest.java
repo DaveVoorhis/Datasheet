@@ -5,7 +5,7 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.sdk.QueryResult;
 import org.reldb.datasheet.sdk.TableMetadata;
 
@@ -23,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 class SystemDatasourceIntegrationTest {
 
@@ -40,8 +40,8 @@ class SystemDatasourceIntegrationTest {
         mockRest.start();
         String mockBaseUrl = "http://127.0.0.1:" + mockRest.getAddress().getPort();
 
-        try (CellEngineServer cellA = new CellEngineServer(new CellConfig("sys-cell-a", "127.0.0.1", 0, tempDir.resolve("a"), true, null));
-             CellEngineServer cellB = new CellEngineServer(new CellConfig("sys-cell-b", "127.0.0.1", 0, tempDir.resolve("b"), false, null));
+        try (SiteEngineServer cellA = new SiteEngineServer(new SiteConfig("sys-site-a", "127.0.0.1", 0, tempDir.resolve("a"), true, null));
+             SiteEngineServer cellB = new SiteEngineServer(new SiteConfig("sys-site-b", "127.0.0.1", 0, tempDir.resolve("b"), false, null));
              HttpClient http = HttpClient.newHttpClient()) {
             cellA.start();
             cellB.start();
@@ -75,16 +75,16 @@ class SystemDatasourceIntegrationTest {
             assertEquals(200, infoRes.statusCode());
             JsonNode infoJson = JsonSupport.MAPPER.readTree(infoRes.body());
             JsonNode sysSummary = infoJson.path("systemDatasource");
-            assertEquals("cell:system", sysSummary.path("id").asText());
+            assertEquals("site:system", sysSummary.path("id").asText());
             assertEquals("SYSTEM", sysSummary.path("kind").asText());
             assertTrue(sysSummary.path("system").asBoolean());
             assertEquals(10, sysSummary.path("tables").size());
 
             JsonNode sysList = infoJson.path("systemDatasources");
-            assertEquals(4, sysList.size(), "Expected cell:system, forms, applications, and reports under systemDatasources");
+            assertEquals(4, sysList.size(), "Expected site:system, forms, applications, and reports under systemDatasources");
             Map<String, JsonNode> sysById = new java.util.LinkedHashMap<>();
             sysList.forEach(node -> sysById.put(node.path("id").asText(), node));
-            assertTrue(sysById.containsKey("cell:system"));
+            assertTrue(sysById.containsKey("site:system"));
             assertTrue(sysById.containsKey("forms"));
             assertTrue(sysById.containsKey("applications"));
             assertTrue(sysById.containsKey("reports"));
@@ -102,7 +102,7 @@ class SystemDatasourceIntegrationTest {
             HttpResponse<String> tablesRes = sendGet(http, baseA + "/datasheets/default/api/v1/system/tables");
             assertEquals(200, tablesRes.statusCode());
             JsonNode tablesJson = JsonSupport.MAPPER.readTree(tablesRes.body());
-            assertEquals("cell:system", tablesJson.path("datasourceId").asText());
+            assertEquals("site:system", tablesJson.path("datasourceId").asText());
             assertEquals("SYSTEM", tablesJson.path("sourceKind").asText());
             assertEquals(10, tablesJson.path("tables").size());
             assertTrue(tablesRes.body().contains("\"Types\""), tablesRes.body());
@@ -112,11 +112,11 @@ class SystemDatasourceIntegrationTest {
             assertTrue(dsBody.contains("inventory"));
             assertTrue(dsBody.contains("rest:ext-api"));
             assertTrue(dsBody.contains("git:code"));
-            assertTrue(dsBody.contains("cell:system"));
+            assertTrue(dsBody.contains("site:system"));
             assertFalse(dsBody.contains("super-secret-token-value"), "Secrets must never appear in Datasources table");
             Map<String, JsonNode> dsRowsById = new java.util.LinkedHashMap<>();
             JsonSupport.MAPPER.readTree(dsBody).path("rows").forEach(r -> dsRowsById.put(r.path("id").asText(), r));
-            assertTrue(dsRowsById.get("cell:system").path("system").asBoolean());
+            assertTrue(dsRowsById.get("site:system").path("system").asBoolean());
             assertTrue(dsRowsById.get("forms").path("system").asBoolean());
             assertTrue(dsRowsById.get("applications").path("system").asBoolean());
             assertTrue(dsRowsById.get("reports").path("system").asBoolean());
@@ -173,7 +173,7 @@ class SystemDatasourceIntegrationTest {
 
             // 6. CRUD on writable system tables: Peers, Hooks, Exposed_Resources, Endpoints, Datasheets
             HttpResponse<String> addPeer = sendJson(http, "POST", baseA + "/datasheets/default/api/v1/system/tables/Peers/rows", Map.of(
-                    "cellId", "peer-alpha",
+                    "siteId", "peer-alpha",
                     "baseUrl", "http://127.0.0.1:18080"));
             assertEquals(201, addPeer.statusCode());
             assertEquals("APPROVED", JsonSupport.MAPPER.readTree(addPeer.body()).path("status").asText());
@@ -182,21 +182,21 @@ class SystemDatasourceIntegrationTest {
                     "baseUrl", "http://127.0.0.1:18081"));
             assertEquals(200, updPeer.statusCode());
             assertEquals("http://127.0.0.1:18081",
-                    cellA.getCellRegistry().resolveBaseUrl("peer-alpha").orElse(null));
+                    cellA.getSiteRegistry().resolveBaseUrl("peer-alpha").orElse(null));
 
             // Self cell removal must be rejected
-            HttpResponse<String> delSelf = sendDelete(http, baseA + "/datasheets/default/api/v1/system/tables/Peers/rows/sys-cell-a");
+            HttpResponse<String> delSelf = sendDelete(http, baseA + "/datasheets/default/api/v1/system/tables/Peers/rows/sys-site-a");
             assertTrue(delSelf.statusCode() >= 400);
 
             HttpResponse<String> delPeer = sendDelete(http, baseA + "/datasheets/default/api/v1/system/tables/Peers/rows/peer-alpha");
             assertEquals(200, delPeer.statusCode());
-            assertTrue(cellA.getCellRegistry().resolveBaseUrl("peer-alpha").isEmpty());
+            assertTrue(cellA.getSiteRegistry().resolveBaseUrl("peer-alpha").isEmpty());
 
-            // Datasheets CRUD via cell:system
+            // Datasheets CRUD via site:system
             HttpResponse<String> addSheet = sendJson(http, "POST", baseA + "/datasheets/default/api/v1/system/tables/Datasheets/rows", Map.of(
                     "id", "sys-sheet",
                     "name", "System Created Sheet",
-                    "description", "Created through cell:system/Datasheets",
+                    "description", "Created through site:system/Datasheets",
                     "isDefault", false));
             assertEquals(201, addSheet.statusCode());
 
@@ -221,10 +221,10 @@ class SystemDatasourceIntegrationTest {
             HttpResponse<String> delSoleSheet = sendDelete(http, baseA + "/datasheets/default/api/v1/system/tables/Datasheets/rows/default");
             assertTrue(delSoleSheet.statusCode() >= 400);
 
-            // Hooks CRUD via cell:system + verify schema reflects attachedPlugins on cell:system!
+            // Hooks CRUD via site:system + verify schema reflects attachedPlugins on site:system!
             HttpResponse<String> addHook = sendJson(http, "POST", baseA + "/datasheets/default/api/v1/system/tables/Hooks/rows", Map.of(
                     "hookId", "sys-peer-guard",
-                    "datasourceId", "cell:system",
+                    "datasourceId", "site:system",
                     "tableName", "Peers",
                     "columnName", "baseUrl",
                     "pluginName", "PriceGuardPlugin"));
@@ -239,17 +239,17 @@ class SystemDatasourceIntegrationTest {
             HttpResponse<String> delHook = sendDelete(http, baseA + "/datasheets/default/api/v1/system/tables/Hooks/rows/sys-peer-guard");
             assertEquals(200, delHook.statusCode());
 
-            // Exposed_Resources CRUD via cell:system (expose cell:system itself!)
+            // Exposed_Resources CRUD via site:system (expose site:system itself!)
             HttpResponse<String> addExp = sendJson(http, "POST", baseA + "/datasheets/default/api/v1/system/tables/Exposed_Resources/rows", Map.of(
                     "resourceName", "cell-system-feed",
-                    "datasourceId", "cell:system",
+                    "datasourceId", "site:system",
                     "description", "System metadata feed",
                     "includedTables", List.of("Datasources", "Datasheets", "Endpoints", "Peers"),
                     "readOnly", true,
                     "enabled", true));
             assertEquals(201, addExp.statusCode());
 
-            // Endpoints CRUD via cell:system
+            // Endpoints CRUD via site:system
             HttpResponse<String> addEp = sendJson(http, "POST", baseA + "/datasheets/default/api/v1/system/tables/Endpoints/rows", Map.of(
                     "endpointId", "ep-sys-test",
                     "method", "GET",
@@ -263,19 +263,19 @@ class SystemDatasourceIntegrationTest {
             assertEquals(200, delEp.statusCode());
             assertTrue(cellA.getEndpointRegistry().findById("ep-sys-test").isEmpty());
 
-            // 7. Cross-cell ds:// sharing of cell:system! Cell B links ds://sys-cell-a/datasheets/default/resources/cell-system-feed
+            // 7. Cross-cell ds:// sharing of site:system! Cell B links ds://sys-site-a/datasheets/default/resources/cell-system-feed
             HttpResponse<String> linkRes = sendJson(http, "POST", baseB + "/datasheets/default/api/v1/ds", Map.of(
-                    "id", "cell-a-sys",
-                    "resourceUri", "ds://sys-cell-a/datasheets/default/resources/cell-system-feed",
+                    "id", "site-a-sys",
+                    "resourceUri", "ds://sys-site-a/datasheets/default/resources/cell-system-feed",
                     "peerBaseUrl", baseA));
             assertEquals(201, linkRes.statusCode());
 
-            HttpResponse<String> remoteRows = sendGet(http, baseB + "/datasheets/default/api/v1/ds/cell-a-sys/tables/Datasources/rows");
+            HttpResponse<String> remoteRows = sendGet(http, baseB + "/datasheets/default/api/v1/ds/site-a-sys/tables/Datasources/rows");
             assertEquals(200, remoteRows.statusCode());
             assertTrue(remoteRows.body().contains("inventory"));
-            assertTrue(remoteRows.body().contains("cell:system"));
+            assertTrue(remoteRows.body().contains("site:system"));
 
-            // 8. MCP uniform tool + resource access on cell:system
+            // 8. MCP uniform tool + resource access on site:system
             String mcpUrl = baseA + "/mcp";
             HttpResponse<String> initRes = postMcp(http, mcpUrl, null, Map.of(
                     "jsonrpc", "2.0",
@@ -296,8 +296,8 @@ class SystemDatasourceIntegrationTest {
             for (JsonNode item : listedDs.path("structuredContent").path("datasources")) {
                 mcpDsById.put(item.path("id").asText(), item);
             }
-            JsonNode sysEntry = mcpDsById.get("cell:system");
-            assertNotNull(sysEntry, "list_datasources must include cell:system");
+            JsonNode sysEntry = mcpDsById.get("site:system");
+            assertNotNull(sysEntry, "list_datasources must include site:system");
             assertTrue(sysEntry.path("system").asBoolean());
             assertEquals(10, sysEntry.path("tables").size());
             assertNotNull(mcpDsById.get("forms"), "list_datasources must include forms");
@@ -305,24 +305,24 @@ class SystemDatasourceIntegrationTest {
             assertNotNull(mcpDsById.get("applications"), "list_datasources must include applications");
             assertTrue(mcpDsById.get("applications").path("system").asBoolean());
 
-            JsonNode listTables = callTool(http, mcpUrl, sessionId, 3, "list_tables", Map.of("datasourceId", "cell:system"));
+            JsonNode listTables = callTool(http, mcpUrl, sessionId, 3, "list_tables", Map.of("datasourceId", "site:system"));
             assertFalse(listTables.path("isError").asBoolean());
             assertEquals(10, listTables.path("structuredContent").path("tables").size());
 
             JsonNode mcpInsPeer = callTool(http, mcpUrl, sessionId, 4, "insert_row", Map.of(
-                    "datasourceId", "cell:system",
+                    "datasourceId", "site:system",
                     "tableName", "Peers",
-                    "values", Map.of("cellId", "mcp-peer", "baseUrl", "http://127.0.0.1:19000")));
+                    "values", Map.of("siteId", "mcp-peer", "baseUrl", "http://127.0.0.1:19000")));
             assertFalse(mcpInsPeer.path("isError").asBoolean());
 
             JsonNode mcpListPeers = callTool(http, mcpUrl, sessionId, 5, "list_rows", Map.of(
-                    "datasourceId", "cell:system",
+                    "datasourceId", "site:system",
                     "tableName", "Peers",
                     "filter", "mcp-peer"));
             assertEquals(1, mcpListPeers.path("structuredContent").path("rowCount").asInt());
 
             JsonNode mcpUpdPeer = callTool(http, mcpUrl, sessionId, 6, "update_row", Map.of(
-                    "datasourceId", "cell:system",
+                    "datasourceId", "site:system",
                     "tableName", "Peers",
                     "primaryKey", "mcp-peer",
                     "updates", Map.of("baseUrl", "http://127.0.0.1:19001")));
@@ -331,25 +331,36 @@ class SystemDatasourceIntegrationTest {
                     mcpUpdPeer.path("structuredContent").path("row").path("baseUrl").asText());
 
             JsonNode mcpDelPeer = callTool(http, mcpUrl, sessionId, 7, "delete_row", Map.of(
-                    "datasourceId", "cell:system",
+                    "datasourceId", "site:system",
                     "tableName", "Peers",
                     "primaryKey", "mcp-peer"));
             assertEquals(1, mcpDelPeer.path("structuredContent").path("deleted").asInt());
 
             JsonNode resList = rpcCall(http, mcpUrl, sessionId, 8, "resources/list", Map.of());
             String resListStr = resList.path("result").path("resources").toString();
-            assertTrue(resListStr.contains("ds://sys-cell-a/datasheets/default/cell:system/Datasources/schema"));
-            assertTrue(resListStr.contains("ds://sys-cell-a/datasheets/default/cell:system/Datasources/rows"));
-            assertTrue(resListStr.contains("ds://sys-cell-a/datasheets/default/cell:system/Datasheets/schema"));
-            assertTrue(resListStr.contains("ds://sys-cell-a/datasheets/default/cell:system/Datasheets/rows"));
-            assertTrue(resListStr.contains("ds://sys-cell-a/datasheets/default/forms/Forms/schema"));
-            assertTrue(resListStr.contains("ds://sys-cell-a/datasheets/default/applications/Applications/schema"));
+            assertTrue(resListStr.contains("ds://sys-site-a/datasheets/default/site:system/Datasources/schema"));
+            assertTrue(resListStr.contains("ds://sys-site-a/datasheets/default/site:system/Datasources/rows"));
+            assertTrue(resListStr.contains("ds://sys-site-a/datasheets/default/site:system/Datasheets/schema"));
+            assertTrue(resListStr.contains("ds://sys-site-a/datasheets/default/site:system/Datasheets/rows"));
+            assertTrue(resListStr.contains("ds://sys-site-a/datasheets/default/forms/Forms/schema"));
+            assertTrue(resListStr.contains("ds://sys-site-a/datasheets/default/applications/Applications/schema"));
 
             JsonNode readSysRows = rpcCall(http, mcpUrl, sessionId, 9, "resources/read", Map.of(
-                    "uri", "ds://sys-cell-a/datasheets/default/cell:system/Datasources/rows"));
+                    "uri", "ds://sys-site-a/datasheets/default/site:system/Datasources/rows"));
             String sysRowsText = readSysRows.path("result").path("contents").get(0).path("text").asText();
-            assertTrue(sysRowsText.contains("cell:system"));
+            assertTrue(sysRowsText.contains("site:system"));
             assertTrue(sysRowsText.contains("inventory"));
+
+            // 9. Backward-compat alias: legacy cell:system resolves to site:system
+            JsonNode legacyTables = callTool(http, mcpUrl, sessionId, 10, "list_tables", Map.of("datasourceId", "cell:system"));
+            assertFalse(legacyTables.path("isError").asBoolean());
+            assertEquals(10, legacyTables.path("structuredContent").path("tables").size());
+
+            JsonNode legacyRows = callTool(http, mcpUrl, sessionId, 11, "list_rows", Map.of(
+                    "datasourceId", "cell:system",
+                    "tableName", "Datasources"));
+            assertFalse(legacyRows.path("isError").asBoolean());
+            assertTrue(legacyRows.path("structuredContent").path("rows").toString().contains("site:system"));
         } finally {
             mockRest.stop(0);
         }

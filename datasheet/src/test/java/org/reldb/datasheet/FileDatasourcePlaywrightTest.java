@@ -19,7 +19,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
@@ -32,7 +32,7 @@ import java.util.Objects;
 import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 /**
  * Headless Chromium Playwright tests verifying the CSV &amp; Excel UI workflows
@@ -47,7 +47,7 @@ class FileDatasourcePlaywrightTest {
     @TempDir
     Path tempDir;
 
-    private CellEngineServer server;
+    private SiteEngineServer server;
     private BrowserContext context;
     private Page page;
     private List<String> pageErrors;
@@ -70,8 +70,8 @@ class FileDatasourcePlaywrightTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        CellConfig config = new CellConfig("file-ui-cell", "127.0.0.1", 0, tempDir.resolve("cell"), true, null);
-        server = new CellEngineServer(config);
+        SiteConfig config = new SiteConfig("file-ui-cell", "127.0.0.1", 0, tempDir.resolve("cell"), true, null);
+        server = new SiteEngineServer(config);
         server.start();
         String baseUrl = "http://127.0.0.1:" + server.getActualPort();
 

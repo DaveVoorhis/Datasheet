@@ -70,7 +70,7 @@ public class DatasourceAdminTools implements McpToolModule {
         registrar.accept(new ToolSpec(
                 "register_sql_datasource",
                 "Register SQL Datasource",
-                "Connect or test a JDBC/ODBC SQL database (SQLite, PostgreSQL, MySQL, H2, etc.) as a Cell datasource.",
+                "Connect or test a JDBC/ODBC SQL database (SQLite, PostgreSQL, MySQL, H2, etc.) as a Site datasource.",
                 schema(Map.of(
                         "id", prop("string", "Unique datasource ID"),
                         "jdbcUrl", prop("string", "JDBC connection URL (supports ${ENV_VAR} placeholders)"),
@@ -682,7 +682,7 @@ public class DatasourceAdminTools implements McpToolModule {
             ctx.requireDatasourcePermission(oldId, IamAction.ALTER);
         }
         Map<String, Object> res = ctx.getRuntime().renameDatasource(kind, oldId, newId);
-        if (ctx.getIamService() != null && res != null) {
+        if (ctx.getIamService() != null) {
             String resolvedKind = String.valueOf(res.getOrDefault("kind", kind == null ? "" : kind)).toUpperCase(Locale.ROOT);
             String ds = ctx.getCurrentDatasheetId();
             if ("VIEW".equals(resolvedKind)) {

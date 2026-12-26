@@ -7,8 +7,8 @@ import org.reldb.datasheet.util.FileTreeSupport;
 import org.reldb.datasheet.util.HtmlXmlEscaper;
 import org.reldb.datasheet.util.UrlPathSupport;
 import org.reldb.datasheet.sdk.ActionResponse;
-import org.reldb.datasheet.sdk.CellContext;
-import org.reldb.datasheet.sdk.CellUri;
+import org.reldb.datasheet.sdk.SiteContext;
+import org.reldb.datasheet.sdk.SiteUri;
 import org.reldb.datasheet.sdk.CellValue;
 import org.reldb.datasheet.sdk.FormCodeBehindPlugin;
 import org.reldb.datasheet.sdk.FormEventRequest;
@@ -47,12 +47,12 @@ class ReliabilityAndBugfixTest {
 
     @Test
     void cellUriEncodesSpacesAsPercent20AndPreservesPlusOnDecode() {
-        CellUri built = CellUri.forTable("cell-1", "default", "files", "my report+v1.csv");
+        SiteUri built = SiteUri.forTable("site-1", "default", "files", "my report+v1.csv");
         String encoded = built.toString();
         assertTrue(encoded.contains("my%20report%2Bv1.csv"), "Expected %20 and %2B, got: " + encoded);
-        assertEquals(List.of("files", "my report+v1.csv"), CellUri.parse(encoded).getResourceSegments());
+        assertEquals(List.of("files", "my report+v1.csv"), SiteUri.parse(encoded).getResourceSegments());
         assertEquals(List.of("files", "my report+v1.csv"),
-                CellUri.parse("ds://cell-1/datasheets/default/files/my%20report+v1.csv").getResourceSegments());
+                SiteUri.parse("ds://site-1/datasheets/default/files/my%20report+v1.csv").getResourceSegments());
     }
 
     @Test
@@ -81,7 +81,7 @@ class ReliabilityAndBugfixTest {
         }
 
         @Override
-        public void onAttach(CellContext context) {
+        public void onAttach(SiteContext context) {
             // no-op for unit test
         }
 

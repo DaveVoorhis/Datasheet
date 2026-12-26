@@ -139,12 +139,12 @@ export class FormInspector {
             : (Object.keys(sf.fieldMappings || {}).length > 0
                 ? Object.entries(sf.fieldMappings || {}).map(([p, cCol]) => `${p} → ${cCol}`).join(", ")
                 : "");
-        const otherForms = (this.ctrl.deps.getCellInfo()?.forms || [])
+        const otherForms = (this.ctrl.deps.getSiteInfo()?.forms || [])
             .filter(f => !d.id || String(f.id).toLowerCase() !== String(d.id).toLowerCase());
         const colOptionsDatalist = this.ctrl.editorState.boundColumns
             .map(col => `<option value="${escapeHtmlLocal(col.name)}"></option>`).join("");
-        const customTypes = this.ctrl.deps.getCellInfo()?.datasheetTypes || this.ctrl.deps.getCellInfo()?.types || [];
-        const dsEntries = getAllDatasourceEntries(this.ctrl.deps.getCellInfo());
+        const customTypes = this.ctrl.deps.getSiteInfo()?.datasheetTypes || this.ctrl.deps.getSiteInfo()?.types || [];
+        const dsEntries = getAllDatasourceEntries(this.ctrl.deps.getSiteInfo());
 
         const optionsText = (w.options || [])
             .map(o => (o.label && o.label !== o.value) ? `${o.value}:${o.label}` : o.value)
@@ -189,8 +189,8 @@ export class FormInspector {
             || (wa.vertical && wa.vertical !== "MIDDLE")
         );
         const btnAction = String(wp.action || "SUBMIT").toUpperCase();
-        const availableUpdates = Array.isArray(this.ctrl.deps.getCellInfo()?.updates)
-            ? this.ctrl.deps.getCellInfo().updates
+        const availableUpdates = Array.isArray(this.ctrl.deps.getSiteInfo()?.updates)
+            ? this.ctrl.deps.getSiteInfo().updates
             : [];
         const savedUpdateId = normalizeUpdateId(wp.updateId || "");
         const matchedUpdate = savedUpdateId

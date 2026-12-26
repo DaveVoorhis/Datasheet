@@ -12,7 +12,7 @@ import org.reldb.datasheet.execution.PluginHook;
 import org.reldb.datasheet.file.FileDatasourceConfig;
 import org.reldb.datasheet.form.FormDefinition;
 import org.reldb.datasheet.lookup.ColumnLookupConfig;
-import org.reldb.datasheet.peer.CellRegistry;
+import org.reldb.datasheet.peer.SiteRegistry;
 import org.reldb.datasheet.programmatic.ProgrammaticDatasourceConfig;
 import org.reldb.datasheet.report.ReportDefinition;
 import org.reldb.datasheet.resource.ExposedDatasourceResource;
@@ -53,7 +53,7 @@ public record DatasheetManifest(
         @JsonProperty("exposedResources") List<ExposedDatasourceResource> exposedResources,
         @JsonProperty("hooks") List<PluginHook> hooks,
         @JsonProperty("endpoints") List<EndpointDefinition> endpoints,
-        @JsonProperty("peers") List<CellRegistry.PeerCell> peers,
+        @JsonProperty("peers") List<SiteRegistry.PeerSite> peers,
         @JsonProperty("lookups") List<ColumnLookupConfig> lookups,
         @JsonProperty("datasourceRenames") List<DatasourceRenameRecord> datasourceRenames,
         @JsonProperty("programmaticDatasources") List<ProgrammaticDatasourceConfig> programmaticDatasources,
@@ -178,7 +178,7 @@ public record DatasheetManifest(
                         t.name(), t.baseType(), t.description(), t.defaultSqlType(), t.maxLength(),
                         t.defaultValue(), t.pattern(), t.placeholder(), t.inputHint(), t.align(),
                         t.pluginName(), t.runtime(), t.gitRepo(), t.gitCommitHash(),
-                        redactObjectMap(t.config()), t.shareable(), t.sourceCellId(), t.sourceUri()))
+                        redactObjectMap(t.config()), t.shareable(), t.sourceSiteId(), t.sourceUri()))
                 .toList();
 
         return toBuilder()

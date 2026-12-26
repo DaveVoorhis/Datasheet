@@ -3,7 +3,7 @@ package org.reldb.datasheet;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.app.SplashSupport;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -22,7 +22,7 @@ import org.reldb.datasheet.server.EarlyStartupHttpHost;
 import org.reldb.datasheet.server.SeedDataInitializer;
 import org.reldb.datasheet.server.StartupProgress;
 
-class CellEngineLaunchTest {
+class SiteEngineLaunchTest {
 
     @Test
     void cellConfigResolvesCliEnvSysPropAndPackagedDefaults(@TempDir Path tempDir) {
@@ -32,42 +32,66 @@ class CellEngineLaunchTest {
         props.setProperty("datasheet.app.name", "Datasheet");
         props.setProperty("datasheet.port", "9090");
 
-        CellConfig defaultPackaged = CellConfig.from(new String[0], Map.of(), props);
+        SiteConfig defaultPackaged = SiteConfig.from(new String[0], Map.of(), props);
         assertEquals(tempDir.resolve(".datasheet-data"), defaultPackaged.dataDir());
         assertEquals(9090, defaultPackaged.port());
         assertTrue(defaultPackaged.bootstrapDemo());
 
         // Custom standalone datasheet app gets isolated default directory under ~/.datasheet-apps/<name>
         props.setProperty("datasheet.app.name", "Inventory Tracker");
-        CellConfig customApp = CellConfig.from(new String[0], Map.of(), props);
+        SiteConfig customApp = SiteConfig.from(new String[0], Map.of(), props);
         assertEquals(tempDir.resolve(".datasheet-apps").resolve("Inventory-Tracker"), customApp.dataDir());
 
         // CLI arguments take precedence over environment variables and system properties
-        CellConfig cliOverride = CellConfig.from(
-                new String[]{"--data-dir", "/tmp/cli-data", "--port=7070", "--host", "127.0.0.1", "--cell-id", "app-cell", "--no-bootstrap"},
+        SiteConfig cliOverride = SiteConfig.from(
+                new String[]{"--data-dir", "/tmp/cli-data", "--port=7070", "--host", "127.0.0.1", "--site-id", "app-cell", "--no-bootstrap"},
                 Map.of("DATASHEET_DATA_DIR", "/tmp/env-data", "DATASHEET_PORT", "8888", "DATASHEET_BOOTSTRAP_DEMO", "true"),
                 props);
         assertEquals(Path.of("/tmp/cli-data"), cliOverride.dataDir());
         assertEquals(7070, cliOverride.port());
         assertEquals("127.0.0.1", cliOverride.host());
-        assertEquals("app-cell", cliOverride.cellId());
+        assertEquals("app-cell", cliOverride.siteId());
         assertFalse(cliOverride.bootstrapDemo());
     }
 
     @Test
+    void siteConfigSupportsLegacyCellIdFlagEnvAndPrecedence() {
+        Properties emptyProps = new Properties();
+
+        // Legacy --cell-id flag still works
+        SiteConfig fromLegacyFlag = SiteConfig.from(new String[]{"--cell-id", "legacy-flag-site"}, Map.of(), emptyProps);
+        assertEquals("legacy-flag-site", fromLegacyFlag.siteId());
+
+        // --site-id takes precedence over --cell-id
+        SiteConfig siteWins = SiteConfig.from(
+                new String[]{"--cell-id", "legacy-id", "--site-id", "canonical-id"}, Map.of(), emptyProps);
+        assertEquals("canonical-id", siteWins.siteId());
+
+        // Legacy DATASHEET_CELL_ID env fallback works; DATASHEET_SITE_ID takes precedence
+        SiteConfig fromLegacyEnv = SiteConfig.from(new String[0], Map.of("DATASHEET_CELL_ID", "legacy-env-site"), emptyProps);
+        assertEquals("legacy-env-site", fromLegacyEnv.siteId());
+
+        SiteConfig siteEnvWins = SiteConfig.from(
+                new String[0],
+                Map.of("DATASHEET_CELL_ID", "legacy-env", "DATASHEET_SITE_ID", "canonical-env"),
+                emptyProps);
+        assertEquals("canonical-env", siteEnvWins.siteId());
+    }
+
+    @Test
     void unpackagedDefaultRemainsRelativeDotDatasheetData() {
-        assertNotNull(CellConfig.fromEnvironment());
+        assertNotNull(SiteConfig.fromEnvironment());
         Properties props = new Properties();
         props.setProperty("user.home", "/Users/example");
 
-        CellConfig config = CellConfig.from(new String[0], Map.of(), props);
+        SiteConfig config = SiteConfig.from(new String[0], Map.of(), props);
         assertEquals(Path.of(".datasheet-data"), config.dataDir());
-        assertFalse(CellConfig.hasExplicitPort(new String[0], Map.of(), props));
-        assertTrue(CellConfig.hasExplicitPort(new String[]{"--port", "8181"}, Map.of(), props));
-        assertNull(CellConfig.resolveSeedDir(new String[0], Map.of(), props));
+        assertFalse(SiteConfig.hasExplicitPort(new String[0], Map.of(), props));
+        assertTrue(SiteConfig.hasExplicitPort(new String[]{"--port", "8181"}, Map.of(), props));
+        assertNull(SiteConfig.resolveSeedDir(new String[0], Map.of(), props));
         assertEquals(
                 Path.of("lib/seed-data"),
-                CellConfig.resolveSeedDir(new String[]{"--seed-dir", "lib/seed-data"}, Map.of(), props));
+                SiteConfig.resolveSeedDir(new String[]{"--seed-dir", "lib/seed-data"}, Map.of(), props));
     }
 
     @Test

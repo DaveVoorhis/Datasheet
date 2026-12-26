@@ -16,14 +16,15 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Thread-safe registry of hosted RESTful endpoints, projected as a first-class virtual
- * Datasheet table ({@code cell:system / Endpoints}).
+ * Datasheet table ({@code site:system / Endpoints}).
  */
 public class EndpointRegistry {
 
     public record MatchedEndpoint(EndpointDefinition definition, Map<String, String> pathParams) {
     }
 
-    public static final String SYSTEM_DATASOURCE_ID = "cell:system";
+    public static final String SYSTEM_DATASOURCE_ID = "site:system";
+    public static final String LEGACY_SYSTEM_DATASOURCE_ID = "cell:system";
     public static final String TABLE_ENDPOINTS = "Endpoints";
 
     private final Map<String, EndpointDefinition> endpoints = new ConcurrentHashMap<>();

@@ -3,7 +3,7 @@ package org.reldb.datasheet.api.routes;
 import io.vertx.ext.web.Router;
 
 /**
- * Cohesive group of HTTP routes registered on the Cell Engine {@link Router}.
+ * Cohesive group of HTTP routes registered on the Site Engine {@link Router}.
  */
 public interface RouteModule {
     void register(Router router);

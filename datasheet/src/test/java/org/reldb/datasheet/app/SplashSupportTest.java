@@ -2,9 +2,9 @@ package org.reldb.datasheet.app;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 import org.reldb.datasheet.server.StartupProgress;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.form.FormColumn;
 import org.reldb.datasheet.form.FormDefinition;
 import org.reldb.datasheet.form.FormRow;
@@ -98,7 +98,7 @@ class SplashSupportTest {
     @Test
     void resolvePreStartupFollowsManifestSeedSysPropAndDefaultPrecedence() throws Exception {
         // Fallback to Datasheet default
-        CellConfig defaultCfg = new CellConfig("c1", "127.0.0.1", 0, tempDir.resolve("empty-data"), false, null);
+        SiteConfig defaultCfg = new SiteConfig("c1", "127.0.0.1", 0, tempDir.resolve("empty-data"), false, null);
         assertEquals("The Datasheet", SplashSupport.resolvePreStartup(defaultCfg, null, new Properties()).title());
 
         // datasheet.app.name fallback
@@ -124,7 +124,7 @@ class SplashSupportTest {
                   }
                 }
                 """);
-        CellConfig saCfg = defaultCfg.withStandaloneApp("orders-portal");
+        SiteConfig saCfg = defaultCfg.withStandaloneApp("orders-portal");
         SplashSupport.SplashConfig seedCfg = SplashSupport.resolvePreStartup(saCfg, seedDir, appNameProps);
         assertEquals("Orders Portal", seedCfg.title());
         assertEquals("Booting Orders…", seedCfg.message());
@@ -150,7 +150,7 @@ class SplashSupportTest {
                   ]
                 }
                 """);
-        CellConfig liveCfg = new CellConfig("c1", "127.0.0.1", 0, dataDir, false, null).withStandaloneApp("orders-portal");
+        SiteConfig liveCfg = new SiteConfig("c1", "127.0.0.1", 0, dataDir, false, null).withStandaloneApp("orders-portal");
         SplashSupport.SplashConfig manifestCfg = SplashSupport.resolvePreStartup(liveCfg, seedDir, appNameProps);
         assertEquals("Orders Portal Live", manifestCfg.title());
         assertEquals("Resuming live workspace…", manifestCfg.message());
@@ -179,8 +179,8 @@ class SplashSupportTest {
         String prevProp = System.getProperty("datasheet.engine.jar");
         System.setProperty("datasheet.engine.jar", fakeEngineJar.toString());
 
-        CellConfig config = new CellConfig("pkg-splash-cell", "127.0.0.1", 0, tempDir.resolve("pkg-data"), false, null);
-        try (CellEngineServer server = new CellEngineServer(config)) {
+        SiteConfig config = new SiteConfig("pkg-splash-cell", "127.0.0.1", 0, tempDir.resolve("pkg-data"), false, null);
+        try (SiteEngineServer server = new SiteEngineServer(config)) {
             server.start();
             FormDefinition homeForm = new FormDefinition(
                     "home-form", "Home", null, null, null, false,

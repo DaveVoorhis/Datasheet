@@ -43,15 +43,15 @@ public class LocalWorkerManager implements AutoCloseable {
     public record LocalJavaDebugWorker(String baseUrl, int jdwpPort, Process process) {
     }
 
-    private final Path cellDataDir;
-    private final String cellId;
+    private final Path siteDataDir;
+    private final String siteId;
     private final WorkerPoolRegistry workerPool;
     @Getter
     private final String workerSecret;
     private final boolean strictContainerMode;
     private final boolean enabled;
     @Setter
-    private volatile String cellApiBaseUrl;
+    private volatile String siteApiBaseUrl;
 
     private final Map<String, Process> processes = new ConcurrentHashMap<>();
     private final Map<String, String> registeredWorkerIds = new ConcurrentHashMap<>();
@@ -60,13 +60,13 @@ public class LocalWorkerManager implements AutoCloseable {
     private volatile LocalJavaDebugWorker javaDebugWorker;
 
     public LocalWorkerManager(
-            Path cellDataDir,
-            String cellId,
+            Path siteDataDir,
+            String siteId,
             WorkerPoolRegistry workerPool,
             String configuredSecret,
             boolean strictContainerMode) {
-        this.cellDataDir = cellDataDir.toAbsolutePath().normalize();
-        this.cellId = cellId;
+        this.siteDataDir = siteDataDir.toAbsolutePath().normalize();
+        this.siteId = siteId;
         this.workerPool = workerPool;
         this.workerSecret = (configuredSecret != null && !configuredSecret.isBlank())
                 ? configuredSecret
@@ -115,7 +115,7 @@ public class LocalWorkerManager implements AutoCloseable {
             if (javaExe == null) {
                 throw new IOException("Java executable not found to launch local debug worker");
             }
-            Path workerDir = cellDataDir.resolve("workers").resolve("jvm-debug");
+            Path workerDir = siteDataDir.resolve("workers").resolve("jvm-debug");
             Path pluginsDir = workerDir.resolve("plugins");
             Files.createDirectories(pluginsDir);
 
@@ -135,7 +135,7 @@ public class LocalWorkerManager implements AutoCloseable {
                 }
                 cmd.add("-cp");
                 cmd.add(cp);
-                cmd.add("org.reldb.datasheet.worker.CellWorkerMain");
+                cmd.add("org.reldb.datasheet.worker.SiteWorkerMain");
             }
 
             ProcessBuilder pb = new ProcessBuilder(cmd);
@@ -145,9 +145,9 @@ public class LocalWorkerManager implements AutoCloseable {
             env.put("DATASHEET_WORKER_HOST", "127.0.0.1");
             env.put("DATASHEET_WORKER_PORT", "0");
             env.put("DATASHEET_WORKER_PLATFORM_THREADS", "true");
-            env.put("DATASHEET_CELL_ID", cellId == null ? "local-cell" : cellId);
-            if (cellApiBaseUrl != null && !cellApiBaseUrl.isBlank()) {
-                env.put("DATASHEET_CELL_API_URL", cellApiBaseUrl);
+            env.put("DATASHEET_SITE_ID", siteId == null ? "local-site" : siteId);
+            if (siteApiBaseUrl != null && !siteApiBaseUrl.isBlank()) {
+                env.put("DATASHEET_SITE_API_URL", siteApiBaseUrl);
             }
             env.put("DATASHEET_WORKER_SECRET", workerSecret);
             env.put("DATASHEET_PLUGIN_DIR", pluginsDir.toString());
@@ -366,9 +366,9 @@ public class LocalWorkerManager implements AutoCloseable {
                 }
                 env.put("DATASHEET_WORKER_HOST", "127.0.0.1");
                 env.put("DATASHEET_WORKER_PORT", "0");
-                env.put("DATASHEET_CELL_ID", cellId == null ? "local-cell" : cellId);
-                if (cellApiBaseUrl != null && !cellApiBaseUrl.isBlank()) {
-                    env.put("DATASHEET_CELL_API_URL", cellApiBaseUrl);
+                env.put("DATASHEET_SITE_ID", siteId == null ? "local-site" : siteId);
+                if (siteApiBaseUrl != null && !siteApiBaseUrl.isBlank()) {
+                    env.put("DATASHEET_SITE_API_URL", siteApiBaseUrl);
                 }
                 env.put("DATASHEET_WORKER_SECRET", workerSecret);
                 env.put("DATASHEET_WORKER_DEBUG_ALLOWED", "true");
@@ -433,22 +433,22 @@ public class LocalWorkerManager implements AutoCloseable {
     }
 
     private Path extractWorkerScripts(String runtime) throws IOException {
-        Path workerDir = cellDataDir.resolve("workers").resolve(runtime);
+        Path workerDir = siteDataDir.resolve("workers").resolve(runtime);
         Files.createDirectories(workerDir);
         if ("python".equals(runtime)) {
             String workerPy = SdkBundleMaterializer.loadBundledOrRepoFile(
                     BUNDLE_PREFIX + "python/worker.py", "worker-python/worker.py");
             String ctxPy = SdkBundleMaterializer.loadBundledOrRepoFile(
-                    BUNDLE_PREFIX + "python/cell_context.py", "worker-python/cell_context.py");
+                    BUNDLE_PREFIX + "python/site_context.py", "worker-python/site_context.py");
             writeIfChanged(workerDir.resolve("worker.py"), workerPy);
-            writeIfChanged(workerDir.resolve("cell_context.py"), ctxPy);
+            writeIfChanged(workerDir.resolve("site_context.py"), ctxPy);
         } else {
             String workerJs = SdkBundleMaterializer.loadBundledOrRepoFile(
                     BUNDLE_PREFIX + "js/worker.js", "worker-js/worker.js");
             String ctxJs = SdkBundleMaterializer.loadBundledOrRepoFile(
-                    BUNDLE_PREFIX + "js/cell-context.js", "worker-js/cell-context.js");
+                    BUNDLE_PREFIX + "js/site-context.js", "worker-js/site-context.js");
             writeIfChanged(workerDir.resolve("worker.js"), workerJs);
-            writeIfChanged(workerDir.resolve("cell-context.js"), ctxJs);
+            writeIfChanged(workerDir.resolve("site-context.js"), ctxJs);
         }
         return workerDir;
     }

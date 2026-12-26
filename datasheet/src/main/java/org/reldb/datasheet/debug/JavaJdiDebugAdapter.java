@@ -49,7 +49,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Debug adapter for live Java workspace plugins running inside a managed loopback
- * {@code CellWorkerMain} subprocess attached via JDK's built-in {@code com.sun.jdi}.
+ * {@code SiteWorkerMain} subprocess attached via JDK's built-in {@code com.sun.jdi}.
  */
 @Slf4j
 public class JavaJdiDebugAdapter implements LanguageDebugAdapter {

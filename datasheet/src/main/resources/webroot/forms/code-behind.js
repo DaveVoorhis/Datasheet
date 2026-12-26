@@ -299,7 +299,7 @@ export class FormCodeBehind {
                 break;
             case "OPEN_FORM":
                 if (args.formId) {
-                    const target = (this.ctrl.deps.getCellInfo()?.forms || [])
+                    const target = (this.ctrl.deps.getSiteInfo()?.forms || [])
                         .find(f => String(f.id).toLowerCase() === String(args.formId).toLowerCase());
                     if (target) {
                         if (args.filter && this.ctrl.deps.openFormWithFilter) {

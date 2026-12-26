@@ -10,7 +10,7 @@ param(
     [switch]$Offline,
     [string]$DataDir = $env:DATASHEET_DATA_DIR,
     [string]$JarPath = $env:DATASHEET_JAR,
-    [string]$CellId = $(if ($env:DATASHEET_CELL_ID) { $env:DATASHEET_CELL_ID } else { "local-cell" }),
+    [Alias("CellId")] [string]$SiteId = $(if ($env:DATASHEET_SITE_ID) { $env:DATASHEET_SITE_ID } elseif ($env:DATASHEET_CELL_ID) { $env:DATASHEET_CELL_ID } else { "local-site" }),
     [string]$Token = $env:DATASHEET_AUTH_TOKEN,
     [string]$TokenFile = "",
     [switch]$InspectOnly,
@@ -23,7 +23,7 @@ param(
     [string]$OverridesFile = "",
     [switch]$NoPreserveExistingSecrets,
     [switch]$NoRestoreUiState,
-    [switch]$NoRewriteCellRefs,
+    [Alias("NoRewriteCellRefs")] [switch]$NoRewriteSiteRefs,
     [switch]$NoVerify,
     [int]$TimeoutSec = 600
 )
@@ -77,7 +77,7 @@ if ($Offline) {
         Invoke-DatasheetCli $cliArgs
         exit 0
     }
-    $cliArgs = @("--data-dir", $DataDir, "--cell-id", $CellId, "--restore-datasheet", $Archive, "--external-db-strategy", $ExternalDbStrategy)
+    $cliArgs = @("--data-dir", $DataDir, "--site-id", $SiteId, "--restore-datasheet", $Archive, "--external-db-strategy", $ExternalDbStrategy)
     if ($TargetId) { $cliArgs += @("--target-datasheet-id", $TargetId) }
     if ($Overwrite) { $cliArgs += "--restore-overwrite" }
     if ($Activate) { $cliArgs += "--restore-activate" }
@@ -119,7 +119,7 @@ $opts = @{
     datasourceOverrides = $overrides
     preserveExistingSecrets = (-not $NoPreserveExistingSecrets)
     restoreUiState = (-not $NoRestoreUiState)
-    rewriteCellReferences = (-not $NoRewriteCellRefs)
+    rewriteSiteReferences = (-not $NoRewriteSiteRefs)
     verifyChecksums = (-not $NoVerify)
 }
 $optsJson = $opts | ConvertTo-Json -Depth 10 -Compress

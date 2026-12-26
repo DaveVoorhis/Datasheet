@@ -6,10 +6,10 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.iam.IamStorageConfig;
 import org.reldb.datasheet.iam.JwtVerifier;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -150,10 +150,10 @@ class IamIdamOAuthOidcIntegrationTest {
         });
         idp.start();
 
-        CellConfig cfgA = new CellConfig("cell-idam-a", "127.0.0.1", 0, tempDir.resolve("cell-a"), true, null)
+        SiteConfig cfgA = new SiteConfig("cell-idam-a", "127.0.0.1", 0, tempDir.resolve("site-a"), true, null)
                 .withAuth(true, SHARED_SECRET, null, null, "https://local.issuer", "ds")
                 .withIamStorage(IamStorageConfig.defaults().withAllowPrivateIdpUrls(true));
-        CellConfig cfgB = new CellConfig("cell-idam-b", "127.0.0.1", 0, tempDir.resolve("cell-b"), false, null)
+        SiteConfig cfgB = new SiteConfig("cell-idam-b", "127.0.0.1", 0, tempDir.resolve("site-b"), false, null)
                 .withAuth(true, SHARED_SECRET, null, null, "https://local.issuer", "ds")
                 .withIamStorage(IamStorageConfig.defaults().withAllowPrivateIdpUrls(true));
 
@@ -161,8 +161,8 @@ class IamIdamOAuthOidcIntegrationTest {
         String adminTok = JwtVerifier.signHs256(SHARED_SECRET, Map.of(
                 "sub", "root", "iss", "https://local.issuer", "aud", "ds", "exp", nowSec + 600, "roles", List.of("admin")));
 
-        try (CellEngineServer cellA = new CellEngineServer(cfgA);
-             CellEngineServer cellB = new CellEngineServer(cfgB);
+        try (SiteEngineServer cellA = new SiteEngineServer(cfgA);
+             SiteEngineServer cellB = new SiteEngineServer(cfgB);
              HttpClient http = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).build()) {
             cellA.start();
             cellB.start();
@@ -239,7 +239,7 @@ class IamIdamOAuthOidcIntegrationTest {
             // Cannot escalate API token beyond user's held roles
             assertEquals(403, reqWithHeaders(http, "POST", baseB + "/api/v1/iam/my-tokens", null, kcCookie,
                     Map.of("X-Datasheet-Csrf", "1"),
-                    Map.of("name", "BadTok", "scopedRoles", List.of("cell-admin"))).statusCode());
+                    Map.of("name", "BadTok", "scopedRoles", List.of("site-admin"))).statusCode());
 
             // Authenticate via dsat_... Bearer token, then revoke and verify immediate 401
             assertEquals(200, req(http, "GET", baseB + "/api/v1/iam/whoami", rawApiToken, null, null).statusCode());
@@ -299,7 +299,7 @@ class IamIdamOAuthOidcIntegrationTest {
                     "datasourceId", "inventory", "resourceName", "shared-inv",
                     "includedTables", List.of("Inventory"), "readOnly", true, "enabled", true)).statusCode());
             assertEquals(201, req(http, "POST", baseB + "/datasheets/default/api/v1/peers", adminTok, null,
-                    Map.of("cellId", "cell-idam-a", "baseUrl", baseA)).statusCode());
+                    Map.of("siteId", "cell-idam-a", "baseUrl", baseA)).statusCode());
             assertEquals(201, req(http, "POST", baseB + "/datasheets/default/api/v1/ds", adminTok, null,
                     Map.of("id", "shared-inv", "resourceUri", "ds://cell-idam-a/datasheets/default/resources/shared-inv")).statusCode());
 
@@ -317,7 +317,7 @@ class IamIdamOAuthOidcIntegrationTest {
                     "resourceType", "TABLE", "resourceId", "inventory:Inventory",
                     "actions", List.of("read"), "effect", "ALLOW")).statusCode());
 
-            // Browser cookie session on Cell B forwards internal datasheet-cell: HS256 JWT to Cell A
+            // Browser cookie session on Cell B forwards internal datasheet-site: HS256 JWT to Cell A
             HttpResponse<String> fwdRes = req(http, "GET", baseB + "/datasheets/default/api/v1/ds/shared-inv/tables/Inventory/rows",
                     null, fbCookie, null);
             assertEquals(200, fwdRes.statusCode(), fwdRes.body());

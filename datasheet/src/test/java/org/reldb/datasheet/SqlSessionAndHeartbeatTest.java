@@ -6,7 +6,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.api.JsonSupport;
 import org.reldb.datasheet.catalog.DatasourceConfig;
 import org.reldb.datasheet.catalog.SqlSessionManager;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.iam.JwtVerifier;
 
 import java.net.URI;
@@ -21,7 +21,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 class SqlSessionAndHeartbeatTest {
 
@@ -48,9 +48,9 @@ class SqlSessionAndHeartbeatTest {
 
     @Test
     void heartbeatEndpointIsLowBandwidthPublicAndReturns204() throws Exception {
-        CellConfig authConfig = new CellConfig("hb-cell", "127.0.0.1", 0, tempDir, false, null)
+        SiteConfig authConfig = new SiteConfig("hb-cell", "127.0.0.1", 0, tempDir, false, null)
                 .withAuth(true, "heartbeat-test-secret-key-at-least-32-bytes", null, null, null, null);
-        try (CellEngineServer server = new CellEngineServer(authConfig);
+        try (SiteEngineServer server = new SiteEngineServer(authConfig);
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -75,8 +75,8 @@ class SqlSessionAndHeartbeatTest {
 
     @Test
     void interactiveSqlSessionsSupportRowsetsTransactionsTempTablesReadOnlyAndIam() throws Exception {
-        CellConfig config = new CellConfig("sql-sess-cell", "127.0.0.1", 0, tempDir, true, null);
-        try (CellEngineServer server = new CellEngineServer(config);
+        SiteConfig config = new SiteConfig("sql-sess-cell", "127.0.0.1", 0, tempDir, true, null);
+        try (SiteEngineServer server = new SiteEngineServer(config);
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -263,9 +263,9 @@ class SqlSessionAndHeartbeatTest {
         // 7. IAM enforcement: reader can execute SELECT, cannot execute INSERT/CREATE; admin can execute both
         Path authDir = tempDir.resolve("auth-sql");
         String secret = "sql-session-iam-secret-at-least-32-bytes";
-        CellConfig authConfig = new CellConfig("sql-auth", "127.0.0.1", 0, authDir, true, null)
+        SiteConfig authConfig = new SiteConfig("sql-auth", "127.0.0.1", 0, authDir, true, null)
                 .withAuth(true, secret, null, null, null, null);
-        try (CellEngineServer authServer = new CellEngineServer(authConfig);
+        try (SiteEngineServer authServer = new SiteEngineServer(authConfig);
              HttpClient http = HttpClient.newHttpClient()) {
             authServer.start();
             String baseUrl = "http://127.0.0.1:" + authServer.getActualPort();

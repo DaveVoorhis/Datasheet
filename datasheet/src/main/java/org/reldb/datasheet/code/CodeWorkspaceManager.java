@@ -28,7 +28,7 @@ import org.reldb.datasheet.report.ReportService;
 import org.reldb.datasheet.stream.GridEventBus;
 import org.reldb.datasheet.util.FileTreeSupport;
 import org.reldb.datasheet.util.GroupPathSupport;
-import org.reldb.datasheet.sdk.CellPlugin;
+import org.reldb.datasheet.sdk.SitePlugin;
 import org.reldb.datasheet.sdk.DatasheetTypeDefinition;
 import org.reldb.datasheet.sdk.DatasheetTypePlugin;
 import org.reldb.datasheet.sdk.DatasourcePlugin;
@@ -147,7 +147,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
     // Live Java state (atomic swap with last-known-good retention on build errors)
     private volatile URLClassLoader liveJavaClassLoader;
     private volatile Path liveJavaJarPath;
-    private final Map<String, CellPlugin> liveJavaPlugins = new ConcurrentHashMap<>();
+    private final Map<String, SitePlugin> liveJavaPlugins = new ConcurrentHashMap<>();
     private final Map<String, CodeComponentDescriptor> liveJavaComponents = new ConcurrentHashMap<>();
 
     // Live Python / JS indexed state
@@ -213,26 +213,6 @@ public class CodeWorkspaceManager implements AutoCloseable {
             } catch (Exception e) {
                 log.warn("Failed initializing code workspace at {}: {}", this.activeCodeDir, e.getMessage());
             }
-        }
-    }
-
-    /**
-     * Releases the file watcher, live Java classloader, and cached plugin/component state
-     * before replacing or tearing down the active datasheet directory on disk.
-     */
-    public void deactivateWorkspace() {
-        synchronized (lifecycleLock) {
-            closeWatcher();
-            releaseLiveJavaLoader();
-            liveJavaPlugins.clear();
-            liveJavaComponents.clear();
-            livePythonComponents.clear();
-            liveJsComponents.clear();
-            livePythonFiles.clear();
-            liveJsFiles.clear();
-            projectStatuses.clear();
-            endpointsDiagnostics = List.of();
-            endpointsHealthy = true;
         }
     }
 
@@ -432,7 +412,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
                     Path activeJarCopy = builtDir.resolve("java-workspace-r" + rev + ".jar");
                     Files.copy(existingJar.get(), activeJarCopy, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
                     List<Path> extraDepJars = collectExtraJavaDependencyJars(javaDir);
-                    Map<String, CellPlugin> loaded = loadJavaJarIntoScope(activeJarCopy, extraDepJars);
+                    Map<String, SitePlugin> loaded = loadJavaJarIntoScope(activeJarCopy, extraDepJars);
                     cleanupOldRevisionJars(builtDir, activeJarCopy);
                     rebuildJavaComponentDescriptors(root, userSources, loaded, Map.of());
                     projectStatuses.put("java", new CodeProjectStatus(
@@ -478,7 +458,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
                 }
             }
 
-            // Discover CellPlugin implementations & generate META-INF/services
+            // Discover SitePlugin implementations & generate META-INF/services
             List<String> serviceClasses = new ArrayList<>();
             Map<String, String> pluginNameToClass = new LinkedHashMap<>();
             if (strictContainerMode) {
@@ -488,7 +468,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
             }
 
             if (!serviceClasses.isEmpty()) {
-                Path servicesFile = classesDir.resolve("META-INF/services/" + CellPlugin.class.getName());
+                Path servicesFile = classesDir.resolve("META-INF/services/" + SitePlugin.class.getName());
                 Files.createDirectories(servicesFile.getParent());
                 Files.writeString(servicesFile, String.join("\n", serviceClasses) + "\n", StandardCharsets.UTF_8);
             }
@@ -504,7 +484,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
             FileTreeSupport.moveAtomically(tempJar, jarOut);
 
             List<Path> extraDeps = collectExtraJavaDependencyJars(javaDir);
-            Map<String, CellPlugin> loaded = strictContainerMode
+            Map<String, SitePlugin> loaded = strictContainerMode
                     ? Map.of()
                     : loadJavaJarIntoScope(activeJarCopy, extraDeps);
             cleanupOldRevisionJars(builtDir, activeJarCopy);
@@ -685,7 +665,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
         for (Path jar : classpathJars) {
             urls.add(jar.toUri().toURL());
         }
-        try (URLClassLoader loader = new WorkspacePluginClassLoader(urls.toArray(URL[]::new), CellPlugin.class.getClassLoader());
+        try (URLClassLoader loader = new WorkspacePluginClassLoader(urls.toArray(URL[]::new), SitePlugin.class.getClassLoader());
              Stream<Path> walk = Files.walk(classesDir)) {
             List<Path> classFiles = walk
                     .filter(Files::isRegularFile)
@@ -702,10 +682,10 @@ public class CodeWorkspaceManager implements AutoCloseable {
                 }
                 try {
                     Class<?> cls = Class.forName(fqcn, true, loader);
-                    if (CellPlugin.class.isAssignableFrom(cls)
+                    if (SitePlugin.class.isAssignableFrom(cls)
                             && !cls.isInterface()
                             && !Modifier.isAbstract(cls.getModifiers())) {
-                        CellPlugin instance = (CellPlugin) cls.getDeclaredConstructor().newInstance();
+                        SitePlugin instance = (SitePlugin) cls.getDeclaredConstructor().newInstance();
                         serviceClassesOut.add(fqcn);
                         pluginNameToClassOut.put(instance.getName(), fqcn);
                     }
@@ -727,7 +707,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
         for (Path srcFile : javaSources) {
             try {
                 String src = Files.readString(srcFile, StandardCharsets.UTF_8);
-                if (!src.contains("CellPlugin") && !src.contains("FormCodeBehindPlugin")
+                if (!src.contains("SitePlugin") && !src.contains("FormCodeBehindPlugin")
                         && !src.contains("ReportCodeBehindPlugin")
                         && !src.contains("RestEndpointPlugin") && !src.contains("DatasourcePlugin")
                         && !src.contains("DatasheetTypePlugin")) {
@@ -749,22 +729,22 @@ public class CodeWorkspaceManager implements AutoCloseable {
         }
     }
 
-    private Map<String, CellPlugin> loadJavaJarIntoScope(Path jarPath, List<Path> extraDepJars) throws IOException {
+    private Map<String, SitePlugin> loadJavaJarIntoScope(Path jarPath, List<Path> extraDepJars) throws IOException {
         List<URL> urls = new ArrayList<>();
         urls.add(jarPath.toUri().toURL());
         for (Path dep : extraDepJars) {
             urls.add(dep.toUri().toURL());
         }
         List<String> serviceClasses = readWorkspaceServiceClasses(jarPath);
-        URLClassLoader nextLoader = new WorkspacePluginClassLoader(urls.toArray(URL[]::new), CellPlugin.class.getClassLoader());
-        Map<String, CellPlugin> nextPlugins = new ConcurrentHashMap<>();
+        URLClassLoader nextLoader = new WorkspacePluginClassLoader(urls.toArray(URL[]::new), SitePlugin.class.getClassLoader());
+        Map<String, SitePlugin> nextPlugins = new ConcurrentHashMap<>();
         try {
             for (String fqcn : serviceClasses) {
                 Class<?> cls = Class.forName(fqcn, true, nextLoader);
-                if (CellPlugin.class.isAssignableFrom(cls)
+                if (SitePlugin.class.isAssignableFrom(cls)
                         && !cls.isInterface()
                         && !Modifier.isAbstract(cls.getModifiers())) {
-                    CellPlugin plugin = (CellPlugin) cls.getDeclaredConstructor().newInstance();
+                    SitePlugin plugin = (SitePlugin) cls.getDeclaredConstructor().newInstance();
                     nextPlugins.put(plugin.getName(), plugin);
                 }
             }
@@ -792,7 +772,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
     }
 
     private static List<String> readWorkspaceServiceClasses(Path jarPath) throws IOException {
-        String entryName = "META-INF/services/" + CellPlugin.class.getName();
+        String entryName = "META-INF/services/" + SitePlugin.class.getName();
         List<String> classes = new ArrayList<>();
         try (JarFile jf = new JarFile(jarPath.toFile())) {
             JarEntry entry = jf.getJarEntry(entryName);
@@ -871,7 +851,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
     private void rebuildJavaComponentDescriptors(
             Path codeRoot,
             List<Path> userSources,
-            Map<String, CellPlugin> loaded,
+            Map<String, SitePlugin> loaded,
             Map<String, String> pluginNameToClass) {
         Map<String, String> classToRelPath = new LinkedHashMap<>();
         Pattern pkgPat = Pattern.compile("\\bpackage\\s+([A-Za-z0-9_.]+)\\s*;");
@@ -902,7 +882,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
 
         liveJavaComponents.clear();
         if (!loaded.isEmpty()) {
-            for (CellPlugin p : loaded.values()) {
+            for (SitePlugin p : loaded.values()) {
                 String fqcn = p.getClass().getName();
                 String relPath = classToRelPath.get(fqcn);
                 String kind = inferComponentKind(p, relPath);
@@ -1303,15 +1283,15 @@ public class CodeWorkspaceManager implements AutoCloseable {
     // Live Runtime Lookup & Worker Artifact Payloads
     // -------------------------------------------------------------------------
 
-    public CellPlugin resolveJavaPlugin(String pluginName, String className) {
+    public SitePlugin resolveJavaPlugin(String pluginName, String className) {
         if (pluginName != null) {
-            CellPlugin direct = liveJavaPlugins.get(pluginName);
+            SitePlugin direct = liveJavaPlugins.get(pluginName);
             if (direct != null) {
                 return direct;
             }
         }
         if (className != null && !className.isBlank()) {
-            for (CellPlugin candidate : liveJavaPlugins.values()) {
+            for (SitePlugin candidate : liveJavaPlugins.values()) {
                 if (candidate.getClass().getName().equals(className)) {
                     return candidate;
                 }
@@ -1427,7 +1407,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
 
     public List<DatasheetTypeDefinition> listDiscoveredTypeDefinitions() {
         List<DatasheetTypeDefinition> out = new ArrayList<>();
-        for (CellPlugin p : liveJavaPlugins.values()) {
+        for (SitePlugin p : liveJavaPlugins.values()) {
             if (p instanceof DatasheetTypePlugin tp) {
                 try {
                     List<DatasheetTypeDefinition> defs = tp.getTypeDefinitions();
@@ -1439,7 +1419,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
                                         d.maxLength(), d.defaultValue(), d.pattern(), d.placeholder(),
                                         d.inputHint(), d.align(), false, true, tp.getName(),
                                         "jvm-inprocess", null, null, d.config(), d.shareable(),
-                                        d.sourceCellId(), d.sourceUri()));
+                                        d.sourceSiteId(), d.sourceUri()));
                             }
                         }
                     }
@@ -2907,7 +2887,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
         return "text";
     }
 
-    private static String inferComponentKind(CellPlugin plugin, String relPath) {
+    private static String inferComponentKind(SitePlugin plugin, String relPath) {
         if (plugin instanceof FormCodeBehindPlugin) return "FORM";
         if (plugin instanceof ReportCodeBehindPlugin) return "REPORT";
         if (plugin instanceof RestEndpointPlugin) return "ENDPOINT";
@@ -3028,14 +3008,14 @@ public class CodeWorkspaceManager implements AutoCloseable {
             case "REPORT" -> """
                     package %s;
 
-                    import org.reldb.datasheet.sdk.CellContext;
+                    import org.reldb.datasheet.sdk.SiteContext;
                     import org.reldb.datasheet.sdk.ReportCodeBehindPlugin;
                     import org.reldb.datasheet.sdk.ReportEventRequest;
                     import org.reldb.datasheet.sdk.ReportEventResponse;
 
                     public class %s implements ReportCodeBehindPlugin {
 
-                        private volatile CellContext ctx;
+                        private volatile SiteContext ctx;
 
                         @Override
                         public String getName() { return "%s"; }
@@ -3044,7 +3024,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
                         public String getDescription() { return "Report code-behind for %s."; }
 
                         @Override
-                        public void onAttach(CellContext context) { this.ctx = context; }
+                        public void onAttach(SiteContext context) { this.ctx = context; }
 
                         @Override
                         public ReportEventResponse onBeforeExecute(ReportEventRequest req) {
@@ -3067,16 +3047,16 @@ public class CodeWorkspaceManager implements AutoCloseable {
                 List<String> buttons = collectFormButtonHandlers(form);
                 StringBuilder sb = new StringBuilder();
                 sb.append("package ").append(pkg).append(";\n\n")
-                        .append("import org.reldb.datasheet.sdk.CellContext;\n")
+                        .append("import org.reldb.datasheet.sdk.SiteContext;\n")
                         .append("import org.reldb.datasheet.sdk.FormCodeBehindPlugin;\n")
                         .append("import org.reldb.datasheet.sdk.FormEventRequest;\n")
                         .append("import org.reldb.datasheet.sdk.FormEventResponse;\n\n")
                         .append("public class ").append(pluginName).append(" implements FormCodeBehindPlugin {\n\n")
-                        .append("    private volatile CellContext ctx;\n\n")
+                        .append("    private volatile SiteContext ctx;\n\n")
                         .append("    @Override\n    public String getName() { return \"").append(pluginName).append("\"; }\n\n")
                         .append("    @Override\n    public String getDescription() { return \"Form code-behind for ")
                         .append(form != null ? form.id() : pluginName).append(".\"; }\n\n")
-                        .append("    @Override\n    public void onAttach(CellContext context) { this.ctx = context; }\n\n")
+                        .append("    @Override\n    public void onAttach(SiteContext context) { this.ctx = context; }\n\n")
                         .append("    @Override\n    public FormEventResponse onOpen(FormEventRequest req) {\n")
                         .append("        return FormEventResponse.message(\"Loaded ").append(pluginName).append("\");\n    }\n\n")
                         .append("    @Override\n    public FormEventResponse onCurrent(FormEventRequest req) {\n")
@@ -3099,7 +3079,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
                     package %s;
 
                     import org.reldb.datasheet.sdk.ActionResponse;
-                    import org.reldb.datasheet.sdk.CellContext;
+                    import org.reldb.datasheet.sdk.SiteContext;
                     import org.reldb.datasheet.sdk.EndpointRequest;
                     import org.reldb.datasheet.sdk.EndpointResponse;
                     import org.reldb.datasheet.sdk.RestEndpointPlugin;
@@ -3109,7 +3089,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
 
                     public class %s implements RestEndpointPlugin {
 
-                        private volatile CellContext ctx;
+                        private volatile SiteContext ctx;
 
                         @Override
                         public String getName() {
@@ -3117,7 +3097,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
                         }
 
                         @Override
-                        public void onAttach(CellContext context) {
+                        public void onAttach(SiteContext context) {
                             this.ctx = context;
                         }
 
@@ -3136,7 +3116,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
                     package %s;
 
                     import org.reldb.datasheet.sdk.ActionResponse;
-                    import org.reldb.datasheet.sdk.CellContext;
+                    import org.reldb.datasheet.sdk.SiteContext;
                     import org.reldb.datasheet.sdk.ColumnMetadata;
                     import org.reldb.datasheet.sdk.DatasourcePlugin;
                     import org.reldb.datasheet.sdk.DatasourceRequest;
@@ -3157,7 +3137,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
                         }
 
                         @Override
-                        public void onAttach(CellContext context) {
+                        public void onAttach(SiteContext context) {
                         }
 
                         @Override
@@ -3187,7 +3167,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
                     package %s;
 
                     import org.reldb.datasheet.sdk.ActionResponse;
-                    import org.reldb.datasheet.sdk.CellContext;
+                    import org.reldb.datasheet.sdk.SiteContext;
                     import org.reldb.datasheet.sdk.DatasheetType;
                     import org.reldb.datasheet.sdk.DatasheetTypeDefinition;
                     import org.reldb.datasheet.sdk.DatasheetTypePlugin;
@@ -3206,7 +3186,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
                         }
 
                         @Override
-                        public void onAttach(CellContext context) {
+                        public void onAttach(SiteContext context) {
                         }
 
                         @Override
@@ -3237,13 +3217,13 @@ public class CodeWorkspaceManager implements AutoCloseable {
                     package %s;
 
                     import org.reldb.datasheet.sdk.ActionResponse;
-                    import org.reldb.datasheet.sdk.CellContext;
-                    import org.reldb.datasheet.sdk.CellPlugin;
+                    import org.reldb.datasheet.sdk.SiteContext;
+                    import org.reldb.datasheet.sdk.SitePlugin;
                     import org.reldb.datasheet.sdk.TriggerEvent;
 
-                    public class %s implements CellPlugin {
+                    public class %s implements SitePlugin {
 
-                        private volatile CellContext ctx;
+                        private volatile SiteContext ctx;
 
                         @Override
                         public String getName() {
@@ -3251,7 +3231,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
                         }
 
                         @Override
-                        public void onAttach(CellContext context) {
+                        public void onAttach(SiteContext context) {
                             this.ctx = context;
                         }
 
@@ -3341,7 +3321,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
                     """.formatted(pluginName, pluginName, pluginName);
         }
         return """
-                \"""Cell logic hook plugin.\"""
+                \"""Datasheet logic hook plugin.\"""
 
                 from typing import Any, Dict
 

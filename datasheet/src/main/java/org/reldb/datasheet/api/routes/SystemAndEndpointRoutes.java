@@ -26,7 +26,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Route module for datasheet-scoped {@code cell:system} tables and hosted REST endpoints.
+ * Route module for datasheet-scoped {@code site:system} tables and hosted REST endpoints.
  */
 @RequiredArgsConstructor
 public class SystemAndEndpointRoutes implements RouteModule {
@@ -224,7 +224,7 @@ public class SystemAndEndpointRoutes implements RouteModule {
 
     private void handleOpenApi(RoutingContext ctx, DatasheetRuntime rt) {
         Map<String, Object> spec = OpenApiGenerator.generate(
-                s.config.cellId(), rt.getId(), s.resolveRequestBaseUrl(ctx), rt.getEndpointRegistry().listAll());
+                s.config.siteId(), rt.getId(), s.resolveRequestBaseUrl(ctx), rt.getEndpointRegistry().listAll());
         JsonSupport.sendJsonWithEtag(ctx, 200, spec, "no-cache");
     }
 

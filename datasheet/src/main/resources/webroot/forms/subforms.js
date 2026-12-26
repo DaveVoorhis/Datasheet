@@ -50,7 +50,7 @@ export class FormSubforms {
         box.className = `form-subform-box${subformRef.scrollable !== false ? " is-scrollable" : ""}${isTabular ? " is-tabular" : ""}`;
         box.dataset.subformId = subformRef.formId;
 
-        const forms = this.ctrl.deps.getCellInfo()?.forms || [];
+        const forms = this.ctrl.deps.getSiteInfo()?.forms || [];
         const target = forms.find(f => String(f.id).toLowerCase() === String(subformRef.formId).toLowerCase());
 
         const header = document.createElement("div");
@@ -184,7 +184,7 @@ export class FormSubforms {
         const { headerRight, badgeSpan, body, target, subformRef, subDsId, subTable, subReadOnly, isTabular, nextVisited, ctx, binding } = opts;
         const mySeq = binding ? ++binding.refreshSeq : 0;
 
-        const savedForms = this.ctrl.deps.getCellInfo()?.forms || [];
+        const savedForms = this.ctrl.deps.getSiteInfo()?.forms || [];
         const hasSavedParent = Boolean(
             ctx.form?.id
             && !ctx.isPreview

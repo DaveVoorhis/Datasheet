@@ -176,12 +176,13 @@ function appDsUrl(path, dsId = resolvedDatasheetId) {
     return `/datasheets/${encodeURIComponent(effectiveDs)}${raw.startsWith("/") ? raw : `/${raw}`}`;
 }
 
-function isCellLevelAppApiPath(pathname) {
+function isSiteLevelAppApiPath(pathname) {
     if (pathname === "/api/v1/health"
             || pathname === "/api/v1/version"
             || pathname === "/api/v1/heartbeat"
             || pathname === "/api/v1/startup-status"
             || pathname === "/api/v1/startup-events"
+            || pathname === "/api/v1/site/info"
             || pathname === "/api/v1/cell/info") {
         return true;
     }
@@ -209,7 +210,7 @@ function resolveAppApiUrl(url, dsId = resolvedDatasheetId) {
     const pathname = qIdx >= 0 ? raw.slice(0, qIdx) : raw;
     const suffix = qIdx >= 0 ? raw.slice(qIdx) : "";
     if (pathname.startsWith("/api/v1/")) {
-        return isCellLevelAppApiPath(pathname) ? raw : appDsUrl(`${pathname}${suffix}`, dsId);
+        return isSiteLevelAppApiPath(pathname) ? raw : appDsUrl(`${pathname}${suffix}`, dsId);
     }
     if (pathname === "/endpoints" || pathname.startsWith("/endpoints/")
             || pathname === "/stream" || pathname.startsWith("/stream/")
@@ -266,7 +267,7 @@ function openConnectionModal(requestLabel, reason) {
     if (els.connDetailRequest) els.connDetailRequest.textContent = requestLabel || "API Request";
     if (els.connDetailReason) els.connDetailReason.textContent = reason || "Network unreachable";
     if (els.connErrorSummary) {
-        els.connErrorSummary.textContent = "Unable to communicate with the Cell Engine hosting this application.";
+        els.connErrorSummary.textContent = "Unable to communicate with the Site Engine hosting this application.";
     }
     if (els.connRetryStatus) {
         els.connRetryStatus.classList.add("hidden");
@@ -948,8 +949,8 @@ const formsController = new FormsController({
     },
     apiJson,
     formatApiErrorMessage,
-    getCellInfo: () => ({
-        cellId: runtimeData?.cellId || "",
+    getSiteInfo: () => ({
+        siteId: runtimeData?.siteId || runtimeData?.cellId || "",
         forms: runtimeData?.forms || [],
         derivedDatasources: runtimeData?.views || [],
         updates: runtimeData?.updates || [],
@@ -959,7 +960,7 @@ const formsController = new FormsController({
     getActiveBindableTarget: () => null,
     openWorkspacePanel: () => {},
     closeWorkspacePanel: () => {},
-    loadCellInfo: async () => true,
+    loadSiteInfo: async () => true,
     openFormView: (form, opts) => openAppForm(form?.id, { ...(opts || {}), pushHistory: true }),
     openFormWithFilter: async (form, filterText) => {
         const opened = await openAppForm(form?.id, { pushHistory: true });
@@ -1400,8 +1401,8 @@ async function resolveTargetAppLocation() {
     if (qApp) {
         let dsId = qDs;
         if (!dsId) {
-            const cellRes = await apiJson("/api/v1/cell/info", {
-                actionLabel: "Load Cell Engine info",
+            const cellRes = await apiJson("/api/v1/site/info", {
+                actionLabel: "Load Site Engine info",
                 skipAuthPrompt: true,
                 skipDisconnectModal: true
             });
@@ -1409,7 +1410,7 @@ async function resolveTargetAppLocation() {
         }
         return { datasheetId: dsId, appId: qApp };
     }
-    const cellRes = await apiJson("/api/v1/cell/info", {
+    const cellRes = await apiJson("/api/v1/site/info", {
         actionLabel: "Check standalone application",
         skipAuthPrompt: true
     });

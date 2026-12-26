@@ -4,7 +4,7 @@ import { confirmDestructiveAction, copyText, escapeHtml, showBanner } from "./ut
 import { apiJson, clearApiCaches, getCurrentDatasheetId } from "./api.js";
 import { writeStorage } from "./storage.js";
 import { saveCurrentViewState } from "./view-state.js";
-import { clearWorkspaceGrid, loadCellInfo } from "./sidebar.js";
+import { clearWorkspaceGrid, loadSiteInfo } from "./sidebar.js";
 import { resetSqlSessionCache } from "./sql-sessions.js";
 import { actions as appActions } from "./actions.js";
 import { upgradeTextareaToCodeEditor } from "./cm-toolbar.js";
@@ -106,9 +106,9 @@ function syncTransferDirectionUi() {
     const isMigrate = (els.dsWsTransferMode?.value || "COPY") === "MIGRATE";
     if (els.dsWsTransferSubmitBtn) {
         if (isPull) {
-            els.dsWsTransferSubmitBtn.textContent = isMigrate ? "Migrate from Remote Cell" : "Pull from Remote Cell";
+            els.dsWsTransferSubmitBtn.textContent = isMigrate ? "Migrate from Remote Site" : "Pull from Remote Site";
         } else {
-            els.dsWsTransferSubmitBtn.textContent = isMigrate ? "Migrate to Remote Cell" : "Copy to Remote Cell";
+            els.dsWsTransferSubmitBtn.textContent = isMigrate ? "Migrate to Remote Site" : "Copy to Remote Site";
         }
     }
 }
@@ -141,19 +141,19 @@ function populateBackupAndTransferSelectors(list, currentId, info) {
     if (els.dsWsTransferPeerPills) {
         els.dsWsTransferPeerPills.innerHTML = "";
         const rawPeers = Array.isArray(info?.peers) ? info.peers : [];
-        const selfId = info?.cellId || "";
-        const peers = rawPeers.filter(p => p && p.cellId && p.cellId !== selfId && p.baseUrl);
+        const selfId = info?.siteId || "";
+        const peers = rawPeers.filter(p => p && (p.siteId || p.cellId) && (p.siteId || p.cellId) !== selfId && p.baseUrl);
         if (peers.length === 0) {
             const hint = document.createElement("span");
             hint.className = "form-hint";
-            hint.textContent = "No peer Cells registered — enter any Cell URL below.";
+            hint.textContent = "No peer Sites registered — enter any Site URL below.";
             els.dsWsTransferPeerPills.appendChild(hint);
         } else {
             for (const peer of peers) {
                 const pill = document.createElement("button");
                 pill.type = "button";
                 pill.className = "table-chip";
-                pill.textContent = `${peer.cellId} (${peer.baseUrl})`;
+                pill.textContent = `${peer.siteId || peer.cellId} (${peer.baseUrl})`;
                 pill.addEventListener("click", () => {
                     if (els.dsWsTransferUrl) els.dsWsTransferUrl.value = String(peer.baseUrl);
                 });
@@ -176,7 +176,7 @@ export function setDsWsError(msg = "") {
 
 export function renderDatasheetModalList() {
     if (!els.dsWsList) return;
-    const info = state.cellInfo || {};
+    const info = state.siteInfo || {};
     const current = info.datasheet || {};
     const currentId = current.id || getCurrentDatasheetId();
     const defaultId = info.defaultDatasheetId || null;
@@ -210,7 +210,7 @@ export function renderDatasheetModalList() {
         titleDiv.innerHTML = `${escapeHtml(item.name || item.id)} <code>${escapeHtml(item.id)}</code> ${badges}`;
         infoDiv.appendChild(titleDiv);
 
-        const wsUri = item.uri || (info.cellId ? `ds://${info.cellId}/datasheets/${encodeURIComponent(item.id)}` : "");
+        const wsUri = item.uri || (info.siteId ? `ds://${info.siteId}/datasheets/${encodeURIComponent(item.id)}` : "");
         const metaDiv = document.createElement("div");
         metaDiv.className = "ws-card-meta";
         const descPart = item.description ? ` · ${item.description}` : "";
@@ -373,12 +373,12 @@ export async function openDatasheet(id, options = {}) {
         clearWorkspaceGrid({ syncLocation: false });
     }
     state.currentDatasheetId = String(id).trim();
-    const loaded = await loadCellInfo({ autoOpenDefault, datasheetId: state.currentDatasheetId });
+    const loaded = await loadSiteInfo({ autoOpenDefault, datasheetId: state.currentDatasheetId });
     if (!loaded) {
         state.currentDatasheetId = prevId;
         setDsWsError(`Failed to open Datasheet '${id}'.`);
         if (prevId) {
-            await loadCellInfo({ autoOpenDefault: false, datasheetId: prevId });
+            await loadSiteInfo({ autoOpenDefault: false, datasheetId: prevId });
             appActions.connectLiveStream?.();
         }
         return false;
@@ -396,7 +396,7 @@ export async function openDatasheet(id, options = {}) {
         }
     }
     appActions.connectLiveStream?.();
-    showBanner("ok", `Viewing Datasheet '${state.cellInfo?.datasheet?.name || resolvedId}'.`);
+    showBanner("ok", `Viewing Datasheet '${state.siteInfo?.datasheet?.name || resolvedId}'.`);
     return true;
 }
 
@@ -414,7 +414,7 @@ export async function setDefaultDatasheet(id) {
         showBanner("error", msg);
         return false;
     }
-    await loadCellInfo({ autoOpenDefault: false });
+    await loadSiteInfo({ autoOpenDefault: false });
     renderDatasheetModalList();
     showBanner("ok", `Default Datasheet set to '${id}'.`);
     return true;
@@ -434,7 +434,7 @@ export async function unloadDatasheet(id) {
         showBanner("error", msg);
         return false;
     }
-    await loadCellInfo({ autoOpenDefault: false });
+    await loadSiteInfo({ autoOpenDefault: false });
     renderDatasheetModalList();
     showBanner("ok", `Unloaded Datasheet '${id}'.`);
     return true;
@@ -482,7 +482,7 @@ export async function submitUpdateDatasheetMeta() {
     const name = (els.dsWsEditName?.value || "").trim();
     const description = els.dsWsEditDesc?.value ?? "";
     const codeDirVal = els.dsWsEditCodeDir ? els.dsWsEditCodeDir.value.trim() : null;
-    const prevCustomCodeDir = (state.cellInfo?.datasheet?.customCodeDir || "").trim();
+    const prevCustomCodeDir = (state.siteInfo?.datasheet?.customCodeDir || "").trim();
     setDsWsError("");
     if (!name) {
         setDsWsError("Datasheet name must not be blank.");
@@ -503,7 +503,7 @@ export async function submitUpdateDatasheetMeta() {
         setDsWsError(res.data?.error || `Update failed (${res.status})`);
         return;
     }
-    await loadCellInfo();
+    await loadSiteInfo();
     renderDatasheetModalList();
     showBanner("ok", `Updated Datasheet '${currentId}' settings.`);
 }
@@ -521,7 +521,7 @@ export async function saveDatasheetSnapshot(targetId = null) {
         setDsWsError(res.data?.error || `Save failed (${res.status})`);
         return;
     }
-    await loadCellInfo({ autoOpenDefault: false });
+    await loadSiteInfo({ autoOpenDefault: false });
     renderDatasheetModalList();
     showBanner("ok", `Saved Datasheet '${res.data.datasheet?.id || id}' to disk.`);
 }
@@ -581,7 +581,7 @@ export async function importDatasheetJson() {
     if (importedId) {
         await openDatasheet(importedId, { autoOpenDefault: true, pushHistory: true });
     } else {
-        await loadCellInfo({ autoOpenDefault: false });
+        await loadSiteInfo({ autoOpenDefault: false });
     }
     showBanner("ok", `Imported Datasheet '${res.data.datasheet?.name || importedId}'.`);
 }
@@ -598,7 +598,7 @@ export async function executeDeleteDatasheetById(id) {
         setDsWsError(res.data?.error || `Delete failed (${res.status})`);
         return;
     }
-    await loadCellInfo();
+    await loadSiteInfo();
     renderDatasheetModalList();
     showBanner("ok", `Deleted Datasheet '${id}'.`);
 }
@@ -701,7 +701,7 @@ function renderInspectionPreview(report) {
         <div class="preset-row">${verifiedBadge}${secretBadge}${conflictBadge}</div>
         <div class="backup-meta-grid">
             <div><strong>Datasheet:</strong> ${escapeHtml(m.datasheetName || m.datasheetId || "")} (<code>${escapeHtml(m.datasheetId || "")}</code>)</div>
-            <div><strong>Source Cell:</strong> <code>${escapeHtml(m.sourceCellId || "")}</code></div>
+            <div><strong>Source Site:</strong> <code>${escapeHtml(m.sourceSiteId || m.sourceCellId || "")}</code></div>
             <div><strong>Created:</strong> ${escapeHtml(m.createdAt || "")}</div>
             <div><strong>Engine:</strong> ${escapeHtml(m.engineVersion || "")} (format v${escapeHtml(String(m.formatVersion || 1))})</div>
         </div>
@@ -780,7 +780,7 @@ export async function restoreDatasheetBackup() {
         externalDbStrategy: els.dsWsRestoreExtDbStrategy?.value || "CONVERT_TO_SQLITE",
         preserveExistingSecrets: Boolean(els.dsWsRestorePreserveSecrets?.checked),
         restoreUiState: true,
-        rewriteCellReferences: true,
+        rewriteSiteReferences: true,
         verifyChecksums: Boolean(els.dsWsRestoreVerify?.checked)
     };
     setInlineStatus(els.dsWsRestoreStatus, null, "Restoring Datasheet backup…");
@@ -818,7 +818,7 @@ export async function restoreDatasheetBackup() {
         if (openAfter && data.datasheetId) {
             await openDatasheet(data.datasheetId, { autoOpenDefault: true, pushHistory: true });
         } else {
-            await loadCellInfo({ autoOpenDefault: false });
+            await loadSiteInfo({ autoOpenDefault: false });
             renderDatasheetModalList();
         }
     } catch (err) {
@@ -826,17 +826,17 @@ export async function restoreDatasheetBackup() {
     }
 }
 
-export async function discoverRemoteCellDatasheets() {
-    const remoteCellUrl = String(els.dsWsTransferUrl?.value || "").trim();
+export async function discoverRemoteSiteDatasheets() {
+    const remoteSiteUrl = String(els.dsWsTransferUrl?.value || "").trim();
     const bearerToken = String(els.dsWsTransferToken?.value || "").trim() || null;
-    if (!remoteCellUrl) {
-        setInlineStatus(els.dsWsTransferStatus, "error", "Enter a Remote Cell Base URL first.");
+    if (!remoteSiteUrl) {
+        setInlineStatus(els.dsWsTransferStatus, "error", "Enter a Remote Site Base URL first.");
         return;
     }
     setInlineStatus(els.dsWsTransferStatus, null, "Fetching remote datasheets…");
     const res = await apiJson("/api/v1/datasheets/remote-list", {
         method: "POST",
-        body: JSON.stringify({ remoteCellUrl, bearerToken }),
+        body: JSON.stringify({ remoteSiteUrl, bearerToken }),
         actionLabel: "Fetch remote datasheets",
         isMutation: false
     });
@@ -860,7 +860,7 @@ export async function discoverRemoteCellDatasheets() {
     if (firstId && els.dsWsPullSourceId) {
         els.dsWsPullSourceId.value = firstId;
     }
-    setInlineStatus(els.dsWsTransferStatus, "ok", `Found ${list.length} datasheet(s) on ${remoteCellUrl}.`);
+    setInlineStatus(els.dsWsTransferStatus, "ok", `Found ${list.length} datasheet(s) on ${remoteSiteUrl}.`);
 }
 
 function renderTransferResult(data) {
@@ -893,11 +893,11 @@ export async function submitDatasheetTransfer() {
     const activate = Boolean(els.dsWsTransferActivate?.checked);
     const includeDbs = Boolean(els.dsWsTransferIncludeDbs?.checked);
     const extStrategy = els.dsWsTransferExtDbStrategy?.value || "CONVERT_TO_SQLITE";
-    const rewriteCellReferences = Boolean(els.dsWsTransferRewriteRefs?.checked);
+    const rewriteSiteReferences = Boolean(els.dsWsTransferRewriteRefs?.checked);
     const includeSecrets = Boolean(els.dsWsTransferIncludeSecrets?.checked);
 
     if (!remoteUrl) {
-        setInlineStatus(els.dsWsTransferStatus, "error", "Enter a Remote Cell Base URL.");
+        setInlineStatus(els.dsWsTransferStatus, "error", "Enter a Remote Site Base URL.");
         return;
     }
 
@@ -918,13 +918,13 @@ export async function submitDatasheetTransfer() {
         return;
     }
 
-    setInlineStatus(els.dsWsTransferStatus, null, isPull ? "Pulling Datasheet from remote Cell…" : "Pushing Datasheet to remote Cell…");
+    setInlineStatus(els.dsWsTransferStatus, null, isPull ? "Pulling Datasheet from remote Site…" : "Pushing Datasheet to remote Site…");
     let res;
     if (isPull) {
         res = await apiJson("/api/v1/datasheets/pull", {
             method: "POST",
             body: JSON.stringify({
-                sourceCellUrl: remoteUrl,
+                sourceSiteUrl: remoteUrl,
                 sourceDatasheetId: srcId,
                 bearerToken,
                 targetDatasheetId: targetId,
@@ -937,7 +937,7 @@ export async function submitDatasheetTransfer() {
                 includeExternalDatabases: includeDbs,
                 includeExternalFiles: true,
                 externalDbStrategy: extStrategy,
-                rewriteCellReferences
+                rewriteSiteReferences
             }),
             actionLabel: `Pull Datasheet '${srcId}'`,
             isMutation: true
@@ -946,7 +946,7 @@ export async function submitDatasheetTransfer() {
         res = await apiJson(`/api/v1/datasheets/${encodeURIComponent(srcId)}/transfer`, {
             method: "POST",
             body: JSON.stringify({
-                targetCellUrl: remoteUrl,
+                targetSiteUrl: remoteUrl,
                 bearerToken,
                 targetDatasheetId: targetId,
                 mode,
@@ -958,7 +958,7 @@ export async function submitDatasheetTransfer() {
                 includeExternalDatabases: includeDbs,
                 includeExternalFiles: true,
                 externalDbStrategy: extStrategy,
-                rewriteCellReferences
+                rewriteSiteReferences
             }),
             actionLabel: `Push Datasheet '${srcId}'`,
             isMutation: true
@@ -976,7 +976,7 @@ export async function submitDatasheetTransfer() {
         if (isPull && activate && res.data.targetDatasheetId) {
             await openDatasheet(res.data.targetDatasheetId, { autoOpenDefault: true, pushHistory: true });
         } else {
-            await loadCellInfo({ autoOpenDefault: false });
+            await loadSiteInfo({ autoOpenDefault: false });
             renderDatasheetModalList();
         }
     }
@@ -1030,7 +1030,7 @@ export function wireDatasheetWorkspaceEvents() {
     if (els.dsWsTransferMode) {
         els.dsWsTransferMode.addEventListener("change", () => syncTransferDirectionUi());
     }
-    if (els.dsWsPullDiscoverBtn) els.dsWsPullDiscoverBtn.addEventListener("click", () => void discoverRemoteCellDatasheets());
+    if (els.dsWsPullDiscoverBtn) els.dsWsPullDiscoverBtn.addEventListener("click", () => void discoverRemoteSiteDatasheets());
     if (els.dsWsPullSourceSelect) {
         els.dsWsPullSourceSelect.addEventListener("change", () => {
             if (els.dsWsPullSourceId && els.dsWsPullSourceSelect.value) {

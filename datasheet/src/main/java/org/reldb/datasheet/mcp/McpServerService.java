@@ -6,12 +6,12 @@ import lombok.experimental.StandardException;
 import lombok.extern.slf4j.Slf4j;
 import org.reldb.datasheet.api.JsonSupport;
 import org.reldb.datasheet.backup.DatasheetBackupService;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.execution.WorkerPoolRegistry;
 import org.reldb.datasheet.iam.IamAction;
 import org.reldb.datasheet.iam.IamResourceType;
 import org.reldb.datasheet.iam.IamService;
-import org.reldb.datasheet.sdk.CellUri;
+import org.reldb.datasheet.sdk.SiteUri;
 import org.reldb.datasheet.server.EngineVersion;
 import org.reldb.datasheet.store.DatasheetContext;
 import org.reldb.datasheet.store.DatasheetManager;
@@ -27,7 +27,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Transport-agnostic Model Context Protocol (MCP) JSON-RPC 2.0 server for a Datasheet Cell
+ * Transport-agnostic Model Context Protocol (MCP) JSON-RPC 2.0 server for a Datasheet Site
  * hosting multiple simultaneously active datasheets.
  */
 @Slf4j
@@ -50,7 +50,7 @@ public class McpServerService {
             String responseJson) {
     }
 
-    private final CellConfig config;
+    private final SiteConfig config;
     private final DatasheetManager datasheetManager;
     private final IamService iamService;
     @Getter
@@ -61,7 +61,7 @@ public class McpServerService {
     private final McpPromptProvider promptProvider;
 
     public McpServerService(
-            CellConfig config,
+            SiteConfig config,
             DatasheetManager datasheetManager,
             DatasheetBackupService datasheetBackupService,
             IamService iamService,
@@ -194,16 +194,16 @@ public class McpServerService {
         capabilities.put("prompts", Map.of("listChanged", false));
 
         Map<String, Object> serverInfo = new LinkedHashMap<>();
-        serverInfo.put("name", "datasheet-cell-mcp");
-        serverInfo.put("title", "The Datasheet Cell (" + config.cellId() + ")");
+        serverInfo.put("name", "datasheet-site-mcp");
+        serverInfo.put("title", "The Datasheet Site (" + config.siteId() + ")");
         serverInfo.put("version", EngineVersion.versionString());
 
-        String instructions = "Connected to Datasheet Cell '" + config.cellId()
+        String instructions = "Connected to Datasheet Site '" + config.siteId()
                 + "' (session datasheet: '" + sessionDsId + "'). "
-                + "All resource URIs use full scoped form ds://" + config.cellId() + "/datasheets/<dsId>/... "
+                + "All resource URIs use full scoped form ds://" + config.siteId() + "/datasheets/<dsId>/... "
                 + "Use `list_datasources` and `get_table_schema` to inspect SQL, REST (rest:<id>), "
                 + "Git (git:<repo>), and linked ds:// (ds:<id>) datasheets. "
-                + "All row mutations (`insert_row`, `update_row`, `delete_row`) are enforced by CellPlugin hooks.";
+                + "All row mutations (`insert_row`, `update_row`, `delete_row`) are enforced by SitePlugin hooks.";
 
         Map<String, Object> res = new LinkedHashMap<>();
         res.put("protocolVersion", negotiatedVersion);
@@ -226,7 +226,7 @@ public class McpServerService {
         }
         JsonNode arguments = params.get("arguments");
         String targetDsId = resolveToolDatasheetId(name, arguments, sessionState);
-        // Cell-level tools that don't require an existing target datasheet (e.g. create/mount/restore/list_datasheets)
+        // Site-level tools that don't require an existing target datasheet (e.g. create/mount/restore/list_datasheets)
         boolean skipLoad = "list_datasheets".equals(name)
                 || "create_datasheet".equals(name)
                 || "mount_datasheet".equals(name)
@@ -277,20 +277,20 @@ public class McpServerService {
             throw new InvalidParamsException("Missing resource 'uri'");
         }
 
-        CellUri parsed;
+        SiteUri parsed;
         try {
-            parsed = CellUri.parse(uri);
+            parsed = SiteUri.parse(uri);
         } catch (Exception e) {
             throw new InvalidParamsException("Invalid ds:// URI: " + uri);
         }
-        if (!parsed.getCellId().equalsIgnoreCase(config.cellId())) {
+        if (!parsed.getSiteId().equalsIgnoreCase(config.siteId())) {
             throw new ResourceNotFoundException(
-                    "Resource URI belongs to Cell '" + parsed.getCellId() + "', but this Cell is '" + config.cellId() + "'");
+                    "Resource URI belongs to Site '" + parsed.getSiteId() + "', but this Site is '" + config.siteId() + "'");
         }
 
         List<String> rawSegs = parsed.getSegments();
-        boolean isCellInfo = rawSegs.size() == 1 && "info".equalsIgnoreCase(rawSegs.getFirst());
-        if (isCellInfo) {
+        boolean isSiteInfo = rawSegs.size() == 1 && "info".equalsIgnoreCase(rawSegs.getFirst());
+        if (isSiteInfo) {
             try {
                 return Map.of("contents", resourceProvider.readResource(uri));
             } catch (IllegalArgumentException e) {
@@ -302,7 +302,7 @@ public class McpServerService {
 
         if (!parsed.hasDatasheetScope()) {
             throw new InvalidParamsException(
-                    "Resource URI must include datasheet scope (ds://<cellId>/datasheets/<dsId>/...): " + uri);
+                    "Resource URI must include datasheet scope (ds://<siteId>/datasheets/<dsId>/...): " + uri);
         }
         String targetDsId = parsed.getDatasheetId();
         if (sessionState != null && sessionState.fixedDatasheet()) {
@@ -328,7 +328,7 @@ public class McpServerService {
         }
     }
 
-    private void enforceResourceReadIam(CellUri parsed) {
+    private void enforceResourceReadIam(SiteUri parsed) {
         if (iamService == null || !iamService.isAuthEnabled()) {
             return;
         }

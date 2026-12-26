@@ -18,7 +18,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.iam.JwtVerifier;
 import org.reldb.datasheet.resource.ExposedResourceRequest;
 import org.reldb.datasheet.sdk.SdkVersion;
@@ -46,7 +46,7 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 import org.reldb.datasheet.server.EngineVersion;
 
 class WebUiPlaywrightTest {
@@ -57,7 +57,7 @@ class WebUiPlaywrightTest {
     @TempDir
     Path tempDir;
 
-    private CellEngineServer server;
+    private SiteEngineServer server;
     private BrowserContext context;
     private Page page;
     private List<String> pageErrors;
@@ -88,8 +88,8 @@ class WebUiPlaywrightTest {
     @BeforeEach
     void setUp() throws Exception {
         allowNetworkDisconnectErrors = false;
-        CellConfig config = new CellConfig("ui-test-cell", "127.0.0.1", 0, tempDir, true, null);
-        server = new CellEngineServer(config);
+        SiteConfig config = new SiteConfig("ui-test-site", "127.0.0.1", 0, tempDir, true, null);
+        server = new SiteEngineServer(config);
         server.start();
         String baseUrl = "http://127.0.0.1:" + server.getActualPort();
 
@@ -141,7 +141,7 @@ class WebUiPlaywrightTest {
 
     @Test
     void loadsDemoGridWithSpreadsheetBarAndNoPageErrors() {
-        assertThat(page.locator("#cell-badge")).containsText("ui-test-cell");
+        assertThat(page.locator("#site-badge")).containsText("ui-test-site");
         assertThat(page.locator("#grid-bar")).isVisible();
         assertThat(page.locator("#grid-stats")).hasText("4 rows");
         assertThat(page.locator("#grid-head tr.header-row th.sortable-col")).hasCount(7);
@@ -341,7 +341,7 @@ class WebUiPlaywrightTest {
         // Excessive increase (+122%) is blocked by PriceGuardPlugin
         firstPrice.fill("100");
         page.locator("#commit-btn").click();
-        assertThat(page.locator("#banner")).containsText("Blocked by Cell Logic");
+        assertThat(page.locator("#banner")).containsText("Blocked by Datasheet Logic");
         assertThat(page.locator("#banner")).containsText("20%");
     }
 
@@ -396,7 +396,7 @@ class WebUiPlaywrightTest {
     void navigatesEndpointsTryEndpointAndAddsColumn() {
         // 1. Open Hosted Endpoints and invoke GET /quotes/:sku via Try Endpoint
         page.locator("#endpoints-nav .nav-item").click();
-        assertThat(page.locator("#grid-title")).hasText("cell:system / Endpoints");
+        assertThat(page.locator("#grid-title")).hasText("site:system / Endpoints");
         assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(9);
 
         page.locator("#grid-body tr[data-pk-key=\"ep-get-quote\"]").locator("button", new Locator.LocatorOptions().setHasText("Try")).click();
@@ -573,8 +573,8 @@ class WebUiPlaywrightTest {
         Locator inventoryChip = page.locator("#expose-tables-picker .table-chip[data-table=\"Inventory\"]");
         assertThat(inventoryChip).isVisible();
         inventoryChip.click();
-        assertThat(page.locator("#expose-uri-preview")).hasText("ds://ui-test-cell/datasheets/default/resources/inv-shared");
-        assertThat(page.locator("#expose-scoped-hint")).containsText("ds://ui-test-cell/datasheets/default/resources/inv-shared/Inventory");
+        assertThat(page.locator("#expose-uri-preview")).hasText("ds://ui-test-site/datasheets/default/resources/inv-shared");
+        assertThat(page.locator("#expose-scoped-hint")).containsText("ds://ui-test-site/datasheets/default/resources/inv-shared/Inventory");
 
         page.locator("#expose-submit").click();
         assertThat(page.locator("#expose-resource-modal")).not().isVisible();
@@ -599,17 +599,17 @@ class WebUiPlaywrightTest {
         // 2. Discover & link the shared ds:// resource via peer discovery in + Link modal
         page.locator("#link-ds-btn").click();
         assertThat(page.locator("#link-ds-modal")).isVisible();
-        Locator selfPeerPill = page.locator("#ds-peer-pills .peer-pill[data-peer-id=\"ui-test-cell\"]");
+        Locator selfPeerPill = page.locator("#ds-peer-pills .peer-pill[data-peer-id=\"ui-test-site\"]");
         assertThat(selfPeerPill).isVisible();
         selfPeerPill.click();
 
-        Locator discoveredCard = page.locator("#ds-discovered-list .discovered-card[data-resource-uri=\"ds://ui-test-cell/datasheets/default/resources/inv-shared\"]");
+        Locator discoveredCard = page.locator("#ds-discovered-list .discovered-card[data-resource-uri=\"ds://ui-test-site/datasheets/default/resources/inv-shared\"]");
         assertThat(discoveredCard).isVisible();
         assertThat(discoveredCard).containsText("Inventory");
         discoveredCard.click();
 
         // Clicking a discovered resource auto-fills the URI and triggers live preview
-        assertThat(page.locator("#ds-resource-uri")).hasValue("ds://ui-test-cell/datasheets/default/resources/inv-shared");
+        assertThat(page.locator("#ds-resource-uri")).hasValue("ds://ui-test-site/datasheets/default/resources/inv-shared");
         assertThat(page.locator("#ds-preview-box")).isVisible();
         assertThat(page.locator("#ds-preview-box")).containsText("RESOURCE");
         assertThat(page.locator("#ds-preview-box")).containsText("Inventory");
@@ -626,9 +626,9 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#refresh-ds-btn")).hasText("Sync ds://");
         assertThat(page.locator("#edit-ds-btn")).isVisible();
         assertThat(page.locator("#grid-title")).hasText("ds:inv-shared / Inventory");
-        assertThat(page.locator("#grid-subtitle")).containsText("External ds:// from ui-test-cell");
+        assertThat(page.locator("#grid-subtitle")).containsText("External ds:// from ui-test-site");
         assertThat(page.locator("#grid-subtitle .subtitle-uri-chip")).hasCount(0);
-        assertThat(page.locator("#ds-location-input")).hasValue("ds://ui-test-cell/datasheets/default/resources/inv-shared/Inventory");
+        assertThat(page.locator("#ds-location-input")).hasValue("ds://ui-test-site/datasheets/default/resources/inv-shared/Inventory");
         assertThat(page.locator("#grid-body tr:not(.new-row):not(.grid-empty-row)")).hasCount(4);
 
         // 4. Remote PriceGuardPlugin 422 rejection propagates to linked ds:// grid
@@ -636,7 +636,7 @@ class WebUiPlaywrightTest {
         row1Price.fill("100");
         assertThat(page.locator("#commit-btn")).hasText("Commit Changes (1)");
         page.locator("#commit-btn").click();
-        assertThat(page.locator("#banner")).containsText("Blocked by Cell Logic");
+        assertThat(page.locator("#banner")).containsText("Blocked by Datasheet Logic");
         assertThat(page.locator("#banner")).containsText("20%");
 
         // 5. Revert price with Escape and commit a valid stock update through the ds:// grid
@@ -652,7 +652,7 @@ class WebUiPlaywrightTest {
         resourceNavItem.click();
         assertThat(page.locator("#grid-title")).hasText("Shared ds:// · inv-shared");
         assertThat(page.locator("#exposed-resource-view")).isVisible();
-        assertThat(page.locator("#exposed-detail-uri")).hasText("ds://ui-test-cell/datasheets/default/resources/inv-shared");
+        assertThat(page.locator("#exposed-detail-uri")).hasText("ds://ui-test-site/datasheets/default/resources/inv-shared");
         assertThat(page.locator("#open-exposed-btn")).isVisible();
         assertThat(page.locator("#edit-exposed-btn")).isVisible();
         assertThat(page.locator("#toggle-exposed-btn")).isVisible();
@@ -720,12 +720,12 @@ class WebUiPlaywrightTest {
         assertThat(systemToggle).hasAttribute("aria-expanded", "false");
         assertThat(systemNav).not().isVisible();
 
-        // 2. Toggle via section header -> reveals cell:system, forms, and applications groups, persists across reload
+        // 2. Toggle via section header -> reveals site:system, forms, and applications groups, persists across reload
         systemToggle.click();
         assertThat(systemToggle).hasAttribute("aria-expanded", "true");
         assertThat(systemNav).isVisible();
 
-        Locator cellSysGroup = systemNav.locator("> .tree-group[data-group-key=\"system:cell:system\"]");
+        Locator cellSysGroup = systemNav.locator("> .tree-group[data-group-key=\"system:site:system\"]");
         Locator formsSysGroup = systemNav.locator("> .tree-group[data-group-key=\"system:forms\"]");
         Locator appsSysGroup = systemNav.locator("> .tree-group[data-group-key=\"system:applications\"]");
         Locator reportsSysGroup = systemNav.locator("> .tree-group[data-group-key=\"system:reports\"]");
@@ -733,7 +733,7 @@ class WebUiPlaywrightTest {
         assertThat(formsSysGroup).isVisible();
         assertThat(appsSysGroup).isVisible();
         assertThat(reportsSysGroup).isVisible();
-        assertThat(cellSysGroup.locator("> .nav-group-header .nav-group-title")).hasText("cell:system");
+        assertThat(cellSysGroup.locator("> .nav-group-header .nav-group-title")).hasText("site:system");
         assertThat(cellSysGroup.locator("> .nav-group-children > .nav-item")).hasCount(10);
         assertThat(formsSysGroup.locator("> .nav-group-children > .nav-item")).hasCount(4);
         assertThat(appsSysGroup.locator("> .nav-group-children > .nav-item")).hasCount(4);
@@ -755,7 +755,7 @@ class WebUiPlaywrightTest {
         assertThat(page.locator(".nav-section-toggle[data-section-key=\"system\"]"))
                 .hasAttribute("aria-expanded", "true");
         assertThat(page.locator("#system-nav")).isVisible();
-        assertThat(page.locator("#system-nav > .tree-group[data-group-key=\"system:cell:system\"] > .nav-group-children > .nav-item"))
+        assertThat(page.locator("#system-nav > .tree-group[data-group-key=\"system:site:system\"] > .nav-group-children > .nav-item"))
                 .hasCount(10);
         assertThat(page.locator("#system-nav > .tree-group[data-group-key=\"system:forms\"] > .nav-group-children > .nav-item"))
                 .hasCount(4);
@@ -788,17 +788,17 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#grid-body tr.new-row")).hasCount(0);
 
         // 3. Open read-only system table (Datasources) -> Read-Only badge, + Add Row hidden, no blank bottom row
-        page.locator("#system-nav .nav-item[data-nav-key=\"system:cell:system:Datasources\"]").click();
-        assertThat(page.locator("#grid-title")).hasText("cell:system / Datasources");
+        page.locator("#system-nav .nav-item[data-nav-key=\"system:site:system:Datasources\"]").click();
+        assertThat(page.locator("#grid-title")).hasText("site:system / Datasources");
         assertThat(page.locator("#grid-subtitle")).containsText("Read-Only");
         assertThat(page.locator("#add-row-btn")).not().isVisible();
         assertThat(page.locator("#grid-body tr.new-row")).hasCount(0);
         assertThat(page.locator("#grid-body")).containsText("inventory");
-        assertThat(page.locator("#grid-body")).containsText("cell:system");
+        assertThat(page.locator("#grid-body")).containsText("site:system");
 
         // 3b. Open writable Datasheets system table -> create, rename, and delete a Datasheet row
-        page.locator("#system-nav .nav-item[data-nav-key=\"system:cell:system:Datasheets\"]").click();
-        assertThat(page.locator("#grid-title")).hasText("cell:system / Datasheets");
+        page.locator("#system-nav .nav-item[data-nav-key=\"system:site:system:Datasheets\"]").click();
+        assertThat(page.locator("#grid-title")).hasText("site:system / Datasheets");
         assertThat(page.locator("#add-row-btn")).isVisible();
         assertThat(page.locator("#grid-body tr.new-row")).hasCount(1);
         assertThat(page.locator("#grid-body")).containsText("default");
@@ -823,14 +823,14 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#datasheet-select option[value=\"sys-ui-sheet\"]")).hasCount(0);
 
         // 4. Open writable system table (Peers) -> inline insert, edit, and delete
-        page.locator("#system-nav .nav-item[data-nav-key=\"system:cell:system:Peers\"]").click();
-        assertThat(page.locator("#grid-title")).hasText("cell:system / Peers");
+        page.locator("#system-nav .nav-item[data-nav-key=\"system:site:system:Peers\"]").click();
+        assertThat(page.locator("#grid-title")).hasText("site:system / Peers");
         assertThat(page.locator("#add-row-btn")).isVisible();
 
         page.locator("#add-row-btn").click();
         Locator newRow = page.locator("#grid-body tr.new-row").first();
         assertThat(newRow).isVisible();
-        newRow.locator("input[data-col-name=\"cellId\"]").fill("peer-ui");
+        newRow.locator("input[data-col-name=\"siteId\"]").fill("peer-ui");
         newRow.locator("input[data-col-name=\"baseUrl\"]").fill("http://127.0.0.1:19999");
         page.locator("#commit-btn").click();
         assertThat(page.locator("#banner")).containsText("Inserted 1 row(s)");
@@ -870,8 +870,8 @@ class WebUiPlaywrightTest {
 
     @Test
     void showsConnectionLossModalPreservesEditsAndRecoversWhenServerReturns() throws Exception {
-        assertThat(page.locator("#cell-badge")).containsText("ui-test-cell");
-        assertThat(page.locator("#cell-badge")).not().hasClass(Pattern.compile(".*\\bbadge-error\\b.*"));
+        assertThat(page.locator("#site-badge")).containsText("ui-test-site");
+        assertThat(page.locator("#site-badge")).not().hasClass(Pattern.compile(".*\\bbadge-error\\b.*"));
 
         // Stage a local grid edit before the server drops out
         Locator row1Stock = page.locator("#grid-body tr").nth(0).locator("input[data-col-name=\"stock\"]");
@@ -888,13 +888,13 @@ class WebUiPlaywrightTest {
         Locator connModal = page.locator("#connection-modal");
         assertThat(connModal).isVisible();
         assertThat(connModal).hasClass(Pattern.compile(".*\\bmodal-connection\\b.*"));
-        assertThat(page.locator("#conn-modal-title")).hasText("Connection to Cell Engine Lost");
+        assertThat(page.locator("#conn-modal-title")).hasText("Connection to Site Engine Lost");
         assertThat(page.locator("#conn-error-summary")).containsText("Commit changes to inventory / Inventory");
         assertThat(page.locator("#conn-pending-warning")).isVisible();
         assertThat(page.locator("#conn-pending-warning")).containsText("1 unsaved grid change(s)");
         assertThat(page.locator("#conn-detail-request")).containsText("PATCH /datasheets/default/api/v1/datasources/inventory/tables/Inventory/rows/");
-        assertThat(page.locator("#cell-badge")).containsText("Offline");
-        assertThat(page.locator("#cell-badge")).hasClass(Pattern.compile(".*\\bbadge-error\\b.*"));
+        assertThat(page.locator("#site-badge")).containsText("Offline");
+        assertThat(page.locator("#site-badge")).hasClass(Pattern.compile(".*\\bbadge-error\\b.*"));
 
         // Verify dimmed backdrop and elevated foreground z-index
         Number connZIndex = (Number) connModal.evaluate("el => Number(getComputedStyle(el).zIndex)");
@@ -917,14 +917,14 @@ class WebUiPlaywrightTest {
         page.locator("#conn-dismiss-btn").click();
         assertThat(connModal).not().isVisible();
         assertThat(page.locator("#banner")).isVisible();
-        assertThat(page.locator("#banner")).containsText("Disconnected from Cell Engine");
+        assertThat(page.locator("#banner")).containsText("Disconnected from Site Engine");
         assertThat(page.locator("#banner button.banner-action-btn")).hasText("Reconnect");
-        assertThat(page.locator("#cell-badge")).containsText("Offline");
+        assertThat(page.locator("#site-badge")).containsText("Offline");
         assertEquals("111", row1Stock.inputValue());
         assertThat(page.locator("#commit-btn")).hasText("Commit Changes (1)");
 
         // Clicking offline cell badge re-opens modal; Escape dismisses it
-        page.locator("#cell-badge").click();
+        page.locator("#site-badge").click();
         assertThat(connModal).isVisible();
         page.keyboard().press("Escape");
         assertThat(connModal).not().isVisible();
@@ -935,14 +935,14 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#conn-retry-status")).containsText("attempt #3");
 
         // 4. Restart server on same port and click Retry -> pending commit succeeds & persists
-        server = new CellEngineServer(new CellConfig("ui-test-cell", "127.0.0.1", port, tempDir, true, null));
+        server = new SiteEngineServer(new SiteConfig("ui-test-site", "127.0.0.1", port, tempDir, true, null));
         server.start();
         allowNetworkDisconnectErrors = false;
 
         page.locator("#conn-retry-btn").click();
         assertThat(connModal).not().isVisible();
-        assertThat(page.locator("#cell-badge")).not().hasClass(Pattern.compile(".*\\bbadge-error\\b.*"));
-        assertThat(page.locator("#cell-badge")).containsText("ui-test-cell");
+        assertThat(page.locator("#site-badge")).not().hasClass(Pattern.compile(".*\\bbadge-error\\b.*"));
+        assertThat(page.locator("#site-badge")).containsText("ui-test-site");
         assertThat(page.locator("#banner")).containsText("Committed 1 row update(s)");
         assertThat(page.locator("#commit-btn")).hasText("Commit Changes (0)");
 
@@ -968,7 +968,7 @@ class WebUiPlaywrightTest {
                 "Expected #connection-modal z-index (" + connZIndex + ") > #add-column-modal z-index (" + addColZIndex + ")");
         assertThat(page.locator("#conn-error-summary")).containsText("Add column 'notes'");
 
-        server = new CellEngineServer(new CellConfig("ui-test-cell", "127.0.0.1", port, tempDir, true, null));
+        server = new SiteEngineServer(new SiteConfig("ui-test-site", "127.0.0.1", port, tempDir, true, null));
         server.start();
         allowNetworkDisconnectErrors = false;
 
@@ -1059,7 +1059,7 @@ class WebUiPlaywrightTest {
         page.locator("#derive-submit").click();
         assertThat(page.locator("#derive-modal")).not().isVisible();
 
-        // 3. Verify view 'low-stock' opens with MAT·RW badge and ds://ui-test-cell/views/low-stock URI, without sidebar microbuttons
+        // 3. Verify view 'low-stock' opens with MAT·RW badge and ds://ui-test-site/views/low-stock URI, without sidebar microbuttons
         Locator derNav = page.locator("#derived-nav .nav-item[data-nav-key=\"views:low-stock\"]");
         assertThat(derNav).isVisible();
         assertThat(page.locator("#derived-nav")).containsText("MAT·RW");
@@ -1069,7 +1069,7 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#grid-subtitle")).containsText("Materialized");
         assertThat(page.locator("#grid-subtitle")).containsText("Editable");
         assertThat(page.locator("#grid-subtitle .subtitle-uri-chip")).hasCount(0);
-        assertThat(page.locator("#ds-location-input")).hasValue("ds://ui-test-cell/datasheets/default/views/low-stock");
+        assertThat(page.locator("#ds-location-input")).hasValue("ds://ui-test-site/datasheets/default/views/low-stock");
         assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(2);
         assertThat(page.locator("#refresh-derived-btn")).isVisible();
         assertThat(page.locator("#refresh-derived-btn")).hasText("Recompute View");
@@ -1186,7 +1186,7 @@ class WebUiPlaywrightTest {
         page.reload();
         page.locator("#derived-nav .nav-item[data-nav-key=\"views:poly-view\"]").click();
         assertThat(page.locator("#grid-title")).hasText("View: poly-view");
-        assertThat(page.locator("#ds-location-input")).hasValue("ds://ui-test-cell/datasheets/default/views/poly-view");
+        assertThat(page.locator("#ds-location-input")).hasValue("ds://ui-test-site/datasheets/default/views/poly-view");
         page.locator("#edit-derived-btn").click();
         assertThat(page.locator("#derive-modal")).isVisible();
         assertThat(page.locator("#derive-pane-graph")).isVisible();
@@ -1202,7 +1202,7 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#grid-title")).hasText("View: poly-view");
         page.locator("#sql-nav .nav-item[data-nav-key=\"sql:inventory:Inventory\"]").click();
         assertThat(page.locator("#grid-title")).hasText("inventory / Inventory");
-        page.locator("#ds-location-input").fill("ds://ui-test-cell/datasheets/default/views/poly-view");
+        page.locator("#ds-location-input").fill("ds://ui-test-site/datasheets/default/views/poly-view");
         page.locator("#ds-location-input").press("Enter");
         assertThat(page.locator("#grid-title")).hasText("View: poly-view");
         page.locator("#edit-derived-btn").click();
@@ -1456,11 +1456,11 @@ class WebUiPlaywrightTest {
         Path authDir = tempDir.resolve("auth-cell");
         Files.createDirectories(authDir);
         String secret = "playwright-iam-test-secret-at-least-32-bytes";
-        CellConfig authConfig = new CellConfig("ui-auth-cell", "127.0.0.1", 0, authDir, true, null)
+        SiteConfig authConfig = new SiteConfig("ui-auth-cell", "127.0.0.1", 0, authDir, true, null)
                 .withAuth(true, secret, null, null, "https://idp.ui.local", "datasheet-ui");
 
         List<String> authPageErrors = new ArrayList<>();
-        try (CellEngineServer authServer = new CellEngineServer(authConfig);
+        try (SiteEngineServer authServer = new SiteEngineServer(authConfig);
              BrowserContext authContext = browser.newContext(new Browser.NewContextOptions().setViewportSize(1440, 900))) {
             authServer.start();
             Page authPage = authContext.newPage();
@@ -2032,11 +2032,11 @@ class WebUiPlaywrightTest {
         List<String> expectedSortedFilteredPrices = visibleCellValues("price");
         assertEquals(List.of("120", "80"), expectedSortedFilteredPrices);
 
-        // 2. Switch to cell:system / Datasources view and verify it has clean independent view state
+        // 2. Switch to site:system / Datasources view and verify it has clean independent view state
         page.locator(".nav-section-toggle[data-section-key=\"system\"]").click();
         assertThat(page.locator("#system-nav")).isVisible();
-        page.locator("#system-nav .nav-item[data-nav-key=\"system:cell:system:Datasources\"]").click();
-        assertThat(page.locator("#grid-title")).hasText("cell:system / Datasources");
+        page.locator("#system-nav .nav-item[data-nav-key=\"system:site:system:Datasources\"]").click();
+        assertThat(page.locator("#grid-title")).hasText("site:system / Datasources");
         assertThat(page.locator("#grid-search-input")).hasValue("");
 
         // 3. Switch back to inventory / Inventory -> sort order, column filter, and global search are restored!
@@ -2352,7 +2352,7 @@ class WebUiPlaywrightTest {
 
         // 1. Initial resource displays its ds:// URI in the location blank and populates autocomplete datalist
         assertThat(locationInput).isVisible();
-        assertThat(locationInput).hasValue("ds://ui-test-cell/datasheets/default/inventory/Inventory");
+        assertThat(locationInput).hasValue("ds://ui-test-site/datasheets/default/inventory/Inventory");
         assertThat(backBtn).isDisabled();
         assertThat(forwardBtn).isDisabled();
 
@@ -2363,47 +2363,47 @@ class WebUiPlaywrightTest {
                 .stream()
                 .map(String::valueOf)
                 .toList();
-        assertTrue(datalistValues.contains("ds://ui-test-cell/datasheets/default"),
+        assertTrue(datalistValues.contains("ds://ui-test-site/datasheets/default"),
                 "Expected default datasheet URI in datalist: " + datalistValues);
-        assertTrue(datalistValues.contains("ds://ui-test-cell/datasheets/default/inventory/Inventory"),
+        assertTrue(datalistValues.contains("ds://ui-test-site/datasheets/default/inventory/Inventory"),
                 "Expected Inventory table URI in datalist: " + datalistValues);
-        assertTrue(datalistValues.contains("ds://ui-test-cell/datasheets/default/cell:system/Endpoints"),
+        assertTrue(datalistValues.contains("ds://ui-test-site/datasheets/default/site:system/Endpoints"),
                 "Expected Endpoints URI in datalist: " + datalistValues);
 
         // 2. Clicking another sidebar resource updates the location blank and enables Back history
         page.locator("#git-nav .nav-item[data-nav-key=\"git:code:Commits\"]").click();
         assertThat(page.locator("#grid-title")).hasText("git:code / Commits");
-        assertThat(locationInput).hasValue("ds://ui-test-cell/datasheets/default/git:code/Commits");
+        assertThat(locationInput).hasValue("ds://ui-test-site/datasheets/default/git:code/Commits");
         assertThat(backBtn).isEnabled();
         assertThat(forwardBtn).isDisabled();
 
         // 3. Navigating by typing a ds:// URI (ControlOrMeta+L focus + Enter) opens the target resource
         page.keyboard().press("ControlOrMeta+l");
         assertThat(locationInput).isFocused();
-        locationInput.fill("ds://ui-test-cell/datasheets/default/endpoints");
+        locationInput.fill("ds://ui-test-site/datasheets/default/endpoints");
         locationInput.press("Enter");
-        assertThat(page.locator("#grid-title")).hasText("cell:system / Endpoints");
-        assertThat(locationInput).hasValue("ds://ui-test-cell/datasheets/default/cell:system/Endpoints");
+        assertThat(page.locator("#grid-title")).hasText("site:system / Endpoints");
+        assertThat(locationInput).hasValue("ds://ui-test-site/datasheets/default/site:system/Endpoints");
 
         // 4. Back and Forward browser history buttons move cleanly across visited URIs
         backBtn.click();
         assertThat(page.locator("#grid-title")).hasText("git:code / Commits");
-        assertThat(locationInput).hasValue("ds://ui-test-cell/datasheets/default/git:code/Commits");
+        assertThat(locationInput).hasValue("ds://ui-test-site/datasheets/default/git:code/Commits");
         assertThat(forwardBtn).isEnabled();
 
         backBtn.click();
         assertThat(page.locator("#grid-title")).hasText("inventory / Inventory");
-        assertThat(locationInput).hasValue("ds://ui-test-cell/datasheets/default/inventory/Inventory");
+        assertThat(locationInput).hasValue("ds://ui-test-site/datasheets/default/inventory/Inventory");
 
         forwardBtn.click();
         assertThat(page.locator("#grid-title")).hasText("git:code / Commits");
-        assertThat(locationInput).hasValue("ds://ui-test-cell/datasheets/default/git:code/Commits");
+        assertThat(locationInput).hasValue("ds://ui-test-site/datasheets/default/git:code/Commits");
 
         // 5. Pressing Escape in the location blank reverts unsaved URI edits
         locationInput.click();
-        locationInput.fill("ds://ui-test-cell/datasheets/default/unsaved-draft");
+        locationInput.fill("ds://ui-test-site/datasheets/default/unsaved-draft");
         locationInput.press("Escape");
-        assertThat(locationInput).hasValue("ds://ui-test-cell/datasheets/default/git:code/Commits");
+        assertThat(locationInput).hasValue("ds://ui-test-site/datasheets/default/git:code/Commits");
 
         // 6. Invalid URI highlights the location bar and shows an error banner without changing view
         locationInput.fill("not-a-valid-uri");
@@ -2411,7 +2411,7 @@ class WebUiPlaywrightTest {
         assertThat(locationForm).hasClass(Pattern.compile(".*\\bis-invalid\\b.*"));
         assertThat(page.locator("#banner")).containsText("valid ds:// URI");
 
-        locationInput.fill("ds://ui-test-cell/datasheets/default/missing-ds/MissingTable");
+        locationInput.fill("ds://ui-test-site/datasheets/default/missing-ds/MissingTable");
         page.locator("#ds-location-go-btn").click();
         assertThat(locationForm).hasClass(Pattern.compile(".*\\bis-invalid\\b.*"));
         assertThat(page.locator("#banner")).containsText("was not found");
@@ -2422,25 +2422,25 @@ class WebUiPlaywrightTest {
         page.locator("#ds-ws-create-name").fill("Ops Workspace");
         page.locator("#ds-ws-create-submit").click();
         assertThat(page.locator("#datasheet-select")).hasValue("ops-ws");
-        assertThat(locationInput).hasValue("ds://ui-test-cell/datasheets/ops-ws");
+        assertThat(locationInput).hasValue("ds://ui-test-site/datasheets/ops-ws");
 
-        locationInput.fill("ds://ui-test-cell/datasheets/default");
+        locationInput.fill("ds://ui-test-site/datasheets/default");
         locationInput.press("Enter");
         assertThat(page.locator("#datasheet-select")).hasValue("default");
         assertThat(page.locator("#grid-title")).hasText("git:code / Commits");
-        assertThat(locationInput).hasValue("ds://ui-test-cell/datasheets/default/git:code/Commits");
+        assertThat(locationInput).hasValue("ds://ui-test-site/datasheets/default/git:code/Commits");
 
         // 8. Scoped datasheet + resource ds:// URI switches datasheet AND opens the scoped system table
-        locationInput.fill("ds://ui-test-cell/datasheets/ops-ws/cell:system/Datasheets");
+        locationInput.fill("ds://ui-test-site/datasheets/ops-ws/site:system/Datasheets");
         page.locator("#ds-location-go-btn").click();
         assertThat(page.locator("#datasheet-select")).hasValue("ops-ws");
-        assertThat(page.locator("#grid-title")).hasText("cell:system / Datasheets");
-        assertThat(locationInput).hasValue("ds://ui-test-cell/datasheets/ops-ws/cell:system/Datasheets");
+        assertThat(page.locator("#grid-title")).hasText("site:system / Datasheets");
+        assertThat(locationInput).hasValue("ds://ui-test-site/datasheets/ops-ws/site:system/Datasheets");
         assertThat(page.locator("#grid-body")).containsText("ops-ws");
 
         // 9. Copy and Home buttons work cleanly
         page.locator("#ds-location-copy-btn").click();
-        assertThat(page.locator("#banner")).containsText("Copied ds://ui-test-cell/datasheets/ops-ws/cell:system/Datasheets");
+        assertThat(page.locator("#banner")).containsText("Copied ds://ui-test-site/datasheets/ops-ws/site:system/Datasheets");
 
         Response homeLastViewResp = page.waitForResponse(
                 r -> r.url().contains("/last-view") && "PUT".equals(r.request().method()),
@@ -2450,11 +2450,11 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#workspace-empty-message")).containsText("Navigate using the sidebar to find items of interest.");
         assertThat(page.locator("#grid-container")).not().isVisible();
         assertThat(page.locator("#grid-title")).hasText("Ops Workspace");
-        assertThat(locationInput).hasValue("ds://ui-test-cell/datasheets/ops-ws");
+        assertThat(locationInput).hasValue("ds://ui-test-site/datasheets/ops-ws");
 
         backBtn.click();
-        assertThat(page.locator("#grid-title")).hasText("cell:system / Datasheets");
-        assertThat(locationInput).hasValue("ds://ui-test-cell/datasheets/ops-ws/cell:system/Datasheets");
+        assertThat(page.locator("#grid-title")).hasText("site:system / Datasheets");
+        assertThat(locationInput).hasValue("ds://ui-test-site/datasheets/ops-ws/site:system/Datasheets");
 
         Response forwardHomeResp = page.waitForResponse(
                 r -> r.url().contains("/last-view") && "PUT".equals(r.request().method()),
@@ -2462,7 +2462,7 @@ class WebUiPlaywrightTest {
         assertEquals(200, forwardHomeResp.status());
         assertThat(page.locator("#workspace-empty-view")).isVisible();
         assertThat(page.locator("#grid-title")).hasText("Ops Workspace");
-        assertThat(locationInput).hasValue("ds://ui-test-cell/datasheets/ops-ws");
+        assertThat(locationInput).hasValue("ds://ui-test-site/datasheets/ops-ws");
 
         page.reload();
         assertThat(page.locator("#workspace-empty-view")).isVisible();
@@ -2482,34 +2482,34 @@ class WebUiPlaywrightTest {
         page.locator("#expose-submit").click();
         assertThat(page.locator("#expose-resource-modal")).not().isVisible();
 
-        assertThat(locationInput).hasValue("ds://ui-test-cell/datasheets/default/resources/local-inv/Inventory");
+        assertThat(locationInput).hasValue("ds://ui-test-site/datasheets/default/resources/local-inv/Inventory");
 
         page.locator("#git-nav .nav-item[data-nav-key=\"git:code:Branches\"]").click();
-        assertThat(locationInput).hasValue("ds://ui-test-cell/datasheets/default/git:code/Branches");
+        assertThat(locationInput).hasValue("ds://ui-test-site/datasheets/default/git:code/Branches");
 
         page.locator("#exposed-resources-nav .nav-item[data-resource-name=\"local-inv\"]").click();
         assertThat(page.locator("#exposed-resource-view")).isVisible();
         page.locator("#open-exposed-btn").click();
         assertThat(page.locator("#grid-title")).hasText("inventory / Inventory");
-        assertThat(locationInput).hasValue("ds://ui-test-cell/datasheets/default/resources/local-inv/Inventory");
+        assertThat(locationInput).hasValue("ds://ui-test-site/datasheets/default/resources/local-inv/Inventory");
 
-        // 2. Navigate directly via ds:// URI to a shared resource hosted on a peer Cell
-        Path peerDir = tempDir.resolve("peer-cell");
+        // 2. Navigate directly via ds:// URI to a shared resource hosted on a peer Site
+        Path peerDir = tempDir.resolve("peer-site");
         Files.createDirectories(peerDir);
-        CellConfig peerConfig = new CellConfig("peer-cell", "127.0.0.1", 0, peerDir, true, null);
-        try (CellEngineServer peerServer = new CellEngineServer(peerConfig)) {
+        SiteConfig peerConfig = new SiteConfig("peer-site", "127.0.0.1", 0, peerDir, true, null);
+        try (SiteEngineServer peerServer = new SiteEngineServer(peerConfig)) {
             peerServer.start();
             String peerBaseUrl = "http://127.0.0.1:" + peerServer.getActualPort();
-            peerServer.getExposedResourceService().expose("peer-cell",
+            peerServer.getExposedResourceService().expose("peer-site",
                     new ExposedResourceRequest("peer-inv", "inventory", "Peer inventory", List.of("Inventory"), true, true, true));
-            server.getCellRegistry().register("peer-cell", peerBaseUrl);
+            server.getSiteRegistry().register("peer-site", peerBaseUrl);
 
-            locationInput.fill("ds://peer-cell/datasheets/default/resources/peer-inv/Inventory");
+            locationInput.fill("ds://peer-site/datasheets/default/resources/peer-inv/Inventory");
             locationInput.press("Enter");
 
             assertThat(page.locator("#grid-title")).hasText("ds:peer-inv-Inventory / Inventory");
             assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(4);
-            assertThat(locationInput).hasValue("ds://peer-cell/datasheets/default/resources/peer-inv/Inventory");
+            assertThat(locationInput).hasValue("ds://peer-site/datasheets/default/resources/peer-inv/Inventory");
             assertThat(page.locator("#ds-nav .nav-item[data-nav-key=\"ds:peer-inv-Inventory:Inventory\"]")).isVisible();
         }
 
@@ -2620,8 +2620,8 @@ class WebUiPlaywrightTest {
         // Setup: register REST datasource pointing at self /endpoints, create a View, and link a peer ds:// resource
         Path peerDir = tempDir.resolve("rename-peer");
         Files.createDirectories(peerDir);
-        CellConfig peerConfig = new CellConfig("rename-peer", "127.0.0.1", 0, peerDir, true, null);
-        try (CellEngineServer peerServer = new CellEngineServer(peerConfig);
+        SiteConfig peerConfig = new SiteConfig("rename-peer", "127.0.0.1", 0, peerDir, true, null);
+        try (SiteEngineServer peerServer = new SiteEngineServer(peerConfig);
              HttpClient http = HttpClient.newHttpClient()) {
             peerServer.start();
             String peerBaseUrl = "http://127.0.0.1:" + peerServer.getActualPort();
@@ -2679,7 +2679,7 @@ class WebUiPlaywrightTest {
             page.locator("#sql-rename-input").fill("inventory-db");
             page.locator("#sql-rename-btn").click();
             assertThat(page.locator("#grid-title")).hasText("inventory-db / Inventory");
-            assertThat(page.locator("#ds-location-input")).hasValue("ds://ui-test-cell/datasheets/default/inventory-db/Inventory");
+            assertThat(page.locator("#ds-location-input")).hasValue("ds://ui-test-site/datasheets/default/inventory-db/Inventory");
             assertThat(page.locator("#banner")).containsText("updated");
 
             // 2. Rename View: low-stock -> low-stock-v2 (verify View still reads from updated SQL source)
@@ -2690,7 +2690,7 @@ class WebUiPlaywrightTest {
             page.locator("#derive-rename-input").fill("low-stock-v2");
             page.locator("#derive-rename-btn").click();
             assertThat(page.locator("#grid-title")).hasText("View: low-stock-v2");
-            assertThat(page.locator("#ds-location-input")).hasValue("ds://ui-test-cell/datasheets/default/views/low-stock-v2");
+            assertThat(page.locator("#ds-location-input")).hasValue("ds://ui-test-site/datasheets/default/views/low-stock-v2");
             assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(4);
 
             // 3. Rename REST datasource: ui-crm -> crm-v2
@@ -2723,7 +2723,7 @@ class WebUiPlaywrightTest {
 
             // 7. Navigating via location bar to old renamed ds:// URI displays advisory pointing to new name
             Locator locInput = page.locator("#ds-location-input");
-            locInput.fill("ds://ui-test-cell/datasheets/default/inventory/Inventory");
+            locInput.fill("ds://ui-test-site/datasheets/default/inventory/Inventory");
             locInput.press("Enter");
             assertThat(page.locator("#banner")).isVisible();
             assertThat(page.locator("#banner")).containsText("inventory-db");
@@ -2734,9 +2734,9 @@ class WebUiPlaywrightTest {
 
     @Test
     void rendersProgrammaticDatasourcesModalAndMultiTableFkDropdowns(@TempDir Path tempDir) throws Exception {
-        CellConfig config = new CellConfig("ui-prog-fk-cell", "127.0.0.1", 0, tempDir, true, null);
+        SiteConfig config = new SiteConfig("ui-prog-fk-cell", "127.0.0.1", 0, tempDir, true, null);
         List<String> pageErrors = new ArrayList<>();
-        try (CellEngineServer server = new CellEngineServer(config);
+        try (SiteEngineServer server = new SiteEngineServer(config);
              BrowserContext ctx = browser.newContext()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -2808,7 +2808,7 @@ class WebUiPlaywrightTest {
             // 3. Multi-datasource demo sections are all populated and inspectable in the Web UI
             assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:finance:Budgets\"]")).isVisible();
             assertThat(page.locator("#rest-nav .nav-item[data-nav-key=\"rest:inventory-api:Items\"]")).isVisible();
-            assertThat(page.locator("#rest-nav .nav-item[data-nav-key=\"rest:cell-directory:HostedEndpoints\"]")).isVisible();
+            assertThat(page.locator("#rest-nav .nav-item[data-nav-key=\"rest:site-directory:HostedEndpoints\"]")).isVisible();
             assertThat(page.locator("#ds-nav .nav-item[data-nav-key=\"ds:shared-finance:Budgets\"]")).isVisible();
             assertThat(page.locator("#ds-nav .nav-item[data-nav-key=\"ds:shared-notes:WorkNotes\"]")).isVisible();
             assertThat(page.locator("#prog-nav .nav-item[data-nav-key=\"prog:fx-rates-eur:ExchangeRates\"]")).isVisible();
@@ -2822,11 +2822,11 @@ class WebUiPlaywrightTest {
             assertThat(page.locator("#grid-title")).hasText("rest:inventory-api / Items");
             assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(4);
 
-            page.locator("#rest-nav .nav-item[data-nav-key=\"rest-ops:cell-directory:Operations\"]").click();
-            assertThat(page.locator("#grid-title")).hasText("rest:cell-directory / Operations");
+            page.locator("#rest-nav .nav-item[data-nav-key=\"rest-ops:site-directory:Operations\"]").click();
+            assertThat(page.locator("#grid-title")).hasText("rest:site-directory / Operations");
             assertThat(page.locator("#grid-subtitle")).isVisible();
             assertThat(page.locator("#grid-subtitle .subtitle-uri-chip")).hasCount(0);
-            assertThat(page.locator("#ds-location-input")).hasValue(Pattern.compile(".*/rest:cell-directory/Operations$"));
+            assertThat(page.locator("#ds-location-input")).hasValue(Pattern.compile(".*/rest:site-directory/Operations$"));
             String opsSubtitle = page.locator("#grid-subtitle").innerText();
             assertTrue(opsSubtitle.contains("http://127.0.0.1:") && opsSubtitle.contains("/api/v1"),
                     "Expected resolved REST baseUrl in subtitle, got: " + opsSubtitle);
@@ -2937,7 +2937,7 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#endpoints-nav")).not().isVisible();
 
         // 5. Navigating via location bar to an item inside nested collapsed sections expands all ancestor sections and highlights it
-        page.locator("#ds-location-input").fill("ds://ui-test-cell/datasheets/default/views/orders-pipeline");
+        page.locator("#ds-location-input").fill("ds://ui-test-site/datasheets/default/views/orders-pipeline");
         page.locator("#ds-location-go-btn").click();
         assertThat(page.locator("#grid-title")).hasText("View: orders-pipeline");
         assertThat(page.locator("#edit-derived-btn")).isVisible();
@@ -2951,9 +2951,9 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#sql-nav .nav-item[data-nav-key=\"sql:finance:Budgets\"]")).isVisible();
 
         // Navigating to Endpoints expands APIs & Sharing without expanding System
-        page.locator("#ds-location-input").fill("ds://ui-test-cell/datasheets/default/endpoints");
+        page.locator("#ds-location-input").fill("ds://ui-test-site/datasheets/default/endpoints");
         page.locator("#ds-location-go-btn").click();
-        assertThat(page.locator("#grid-title")).hasText("cell:system / Endpoints");
+        assertThat(page.locator("#grid-title")).hasText("site:system / Endpoints");
         assertThat(page.locator(".nav-section-toggle[data-section-key=\"apis-sharing\"]"))
                 .hasAttribute("aria-expanded", "true");
         assertThat(page.locator("#apis-sharing-nav")).isVisible();
@@ -2962,19 +2962,19 @@ class WebUiPlaywrightTest {
                 .hasAttribute("aria-expanded", "false");
         assertThat(page.locator("#system-nav")).not().isVisible();
 
-        // Collapsing Datasources and navigating to cell:system/Datasheets expands both Datasources and System
+        // Collapsing Datasources and navigating to site:system/Datasheets expands both Datasources and System
         datasourcesToggle.click();
         assertThat(datasourcesToggle).hasAttribute("aria-expanded", "false");
         assertThat(page.locator("#datasources-nav")).not().isVisible();
-        page.locator("#ds-location-input").fill("ds://ui-test-cell/datasheets/default/cell:system/Datasheets");
+        page.locator("#ds-location-input").fill("ds://ui-test-site/datasheets/default/site:system/Datasheets");
         page.locator("#ds-location-go-btn").click();
-        assertThat(page.locator("#grid-title")).hasText("cell:system / Datasheets");
+        assertThat(page.locator("#grid-title")).hasText("site:system / Datasheets");
         assertThat(datasourcesToggle).hasAttribute("aria-expanded", "true");
         assertThat(page.locator("#datasources-nav")).isVisible();
         assertThat(page.locator(".nav-section-toggle[data-section-key=\"system\"]"))
                 .hasAttribute("aria-expanded", "true");
         assertThat(page.locator("#system-nav")).isVisible();
-        assertThat(page.locator("#system-nav .nav-item[data-nav-key=\"system:cell:system:Datasheets\"]")).isVisible();
+        assertThat(page.locator("#system-nav .nav-item[data-nav-key=\"system:site:system:Datasheets\"]")).isVisible();
 
         // 6. Re-expanding inventory reveals its tables and clicking opens content; Edit button is on the database header
         page.locator("#sql-nav .tree-group[data-group-key=\"sql:inventory\"] .nav-group-toggle").click();
@@ -3124,7 +3124,7 @@ class WebUiPlaywrightTest {
 
     @Test
     void detectsBackendUnavailabilityViaHeartbeatWhileIdleAndRecoversAutomatically() throws Exception {
-        assertThat(page.locator("#cell-badge")).containsText("ui-test-cell");
+        assertThat(page.locator("#site-badge")).containsText("ui-test-site");
         assertThat(page.locator("#stream-status-pill")).containsText("Live: WS");
 
         int port = server.getActualPort();
@@ -3135,17 +3135,17 @@ class WebUiPlaywrightTest {
         // Without any user interaction, heartbeat/WS close detection should identify the backend is offline
         Locator connModal = page.locator("#connection-modal");
         assertThat(connModal).isVisible(new LocatorAssertions.IsVisibleOptions().setTimeout(8000));
-        assertThat(page.locator("#cell-badge")).containsText("Offline");
+        assertThat(page.locator("#site-badge")).containsText("Offline");
         assertThat(page.locator("#conn-detail-request")).containsText("/api/v1/heartbeat");
 
         // Restart server -> background health check / heartbeat automatically restores UI and WebSocket stream
-        server = new CellEngineServer(new CellConfig("ui-test-cell", "127.0.0.1", port, tempDir, true, null));
+        server = new SiteEngineServer(new SiteConfig("ui-test-site", "127.0.0.1", port, tempDir, true, null));
         server.start();
         allowNetworkDisconnectErrors = false;
 
         assertThat(connModal).not().isVisible(new LocatorAssertions.IsVisibleOptions().setTimeout(10000));
-        assertThat(page.locator("#cell-badge")).containsText("ui-test-cell");
-        assertThat(page.locator("#cell-badge")).not().hasClass(Pattern.compile(".*\\bbadge-error\\b.*"));
+        assertThat(page.locator("#site-badge")).containsText("ui-test-site");
+        assertThat(page.locator("#site-badge")).not().hasClass(Pattern.compile(".*\\bbadge-error\\b.*"));
         assertThat(page.locator("#stream-status-pill")).containsText("Live: WS");
 
         assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
@@ -3162,7 +3162,7 @@ class WebUiPlaywrightTest {
         assertThat(panel).isVisible();
         assertInlineWorkspacePanel("#sql-session-panel");
         assertThat(page.locator("#sql-session-title")).hasText("SQL Session — inventory");
-        assertThat(page.locator("#ds-location-input")).hasValue("ds://ui-test-cell/datasheets/default/inventory/sql");
+        assertThat(page.locator("#ds-location-input")).hasValue("ds://ui-test-site/datasheets/default/inventory/sql");
 
         // 2. Execute ad-hoc SELECT query -> renders output in grid
         Locator editor = page.locator("#sql-session-editor");
@@ -3213,7 +3213,7 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(5);
 
         // 6. Navigate directly via ds://<cellId>/finance/sql in location bar
-        page.locator("#ds-location-input").fill("ds://ui-test-cell/datasheets/default/finance/sql");
+        page.locator("#ds-location-input").fill("ds://ui-test-site/datasheets/default/finance/sql");
         page.locator("#ds-location-go-btn").click();
         assertThat(panel).isVisible();
         assertThat(page.locator("#sql-session-title")).hasText("SQL Session — finance");
@@ -3536,8 +3536,8 @@ class WebUiPlaywrightTest {
 
         // 3. Read-only string cell: double-click opens popup text editor in read-only mode
         page.locator(".nav-section-toggle[data-section-key=\"system\"]").click();
-        page.locator("#system-nav .nav-item[data-nav-key=\"system:cell:system:Datasources\"]").click();
-        assertThat(page.locator("#grid-title")).hasText("cell:system / Datasources");
+        page.locator("#system-nav .nav-item[data-nav-key=\"system:site:system:Datasources\"]").click();
+        assertThat(page.locator("#grid-title")).hasText("site:system / Datasources");
         Locator roCell = page.locator("#grid-body tr:not(.new-row) td.cell-readonly-string").first();
         roCell.dblclick();
         assertThat(page.locator("#text-cell-modal")).isVisible();
@@ -3601,7 +3601,7 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#grid-body tr.grid-empty-row")).isVisible();
 
         // 4. Invoke directly via ds:// URI with query params without prompting
-        page.locator("#ds-location-input").fill("ds://ui-test-cell/datasheets/default/views/param-stock?category=Hardware&max_stock=200");
+        page.locator("#ds-location-input").fill("ds://ui-test-site/datasheets/default/views/param-stock?category=Hardware&max_stock=200");
         page.locator("#ds-location-go-btn").click();
         assertThat(page.locator("#view-params-modal")).isHidden();
         assertThat(page.locator("#grid-body tr:not(.new-row)")).hasCount(hwCount);
@@ -3694,7 +3694,7 @@ class WebUiPlaywrightTest {
     void defaultsToEmptyGuidanceAndRestoresLastDisplayedViewAcrossReloadRestartAndSwitch(@TempDir Path freshDir) throws Exception {
         List<String> uiErrors = new ArrayList<>();
         int port1;
-        try (CellEngineServer server1 = new CellEngineServer(new CellConfig("last-view-ui-cell", "127.0.0.1", 0, freshDir, true, null));
+        try (SiteEngineServer server1 = new SiteEngineServer(new SiteConfig("last-view-ui-cell", "127.0.0.1", 0, freshDir, true, null));
              BrowserContext ctx1 = browser.newContext(new Browser.NewContextOptions().setViewportSize(1440, 900))) {
             server1.start();
             port1 = server1.getActualPort();
@@ -3772,8 +3772,8 @@ class WebUiPlaywrightTest {
             assertThat(p1.locator("#grid-title")).hasText("inventory / Orders");
         }
 
-        // Restart CellEngineServer on a fresh port with brand-new BrowserContext (empty localStorage)
-        try (CellEngineServer server2 = new CellEngineServer(new CellConfig("last-view-ui-cell", "127.0.0.1", 0, freshDir, true, null));
+        // Restart SiteEngineServer on a fresh port with brand-new BrowserContext (empty localStorage)
+        try (SiteEngineServer server2 = new SiteEngineServer(new SiteConfig("last-view-ui-cell", "127.0.0.1", 0, freshDir, true, null));
              BrowserContext ctx2 = browser.newContext(new Browser.NewContextOptions().setViewportSize(1440, 900));
              HttpClient http = HttpClient.newHttpClient()) {
             server2.start();
@@ -3936,8 +3936,8 @@ class WebUiPlaywrightTest {
         // 6. Switch to another table (independent order) and back, then reload page -> order persists
         page.locator(".nav-section-toggle[data-section-key=\"system\"]").click();
         assertThat(page.locator("#system-nav")).isVisible();
-        page.locator("#system-nav .nav-item[data-nav-key=\"system:cell:system:Datasources\"]").click();
-        assertThat(page.locator("#grid-title")).hasText("cell:system / Datasources");
+        page.locator("#system-nav .nav-item[data-nav-key=\"system:site:system:Datasources\"]").click();
+        assertThat(page.locator("#grid-title")).hasText("site:system / Datasources");
         assertThat(resetColsBtn).isHidden();
 
         Response backResp = page.waitForResponse(
@@ -3986,7 +3986,7 @@ class WebUiPlaywrightTest {
     void reordersColumnsOnGridWithPinnedTryColumnAndSqlSessionResultGrid() {
         // 1. Open Hosted Endpoints grid (has pinned '#' and 'Try' columns on the left)
         page.locator("#endpoints-nav .nav-item").click();
-        assertThat(page.locator("#grid-title")).hasText("cell:system / Endpoints");
+        assertThat(page.locator("#grid-title")).hasText("site:system / Endpoints");
         List<String> initialEndpointHeaders = page.locator("#grid-head tr.header-row th.sortable-col .th-name").allInnerTexts();
         assertTrue(initialEndpointHeaders.size() >= 3);
         List<String> initialEndpointCols = page.locator("#grid-head tr.header-row th.sortable-col")
@@ -4075,7 +4075,7 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#hook-detail-view")).isVisible();
         assertThat(page.locator("#grid-container")).not().isVisible();
         assertThat(page.locator("#grid-title")).hasText("Code · PriceGuardPlugin");
-        assertThat(page.locator("#ds-location-input")).hasValue("ds://ui-test-cell/datasheets/default/logic/hook-price-guard");
+        assertThat(page.locator("#ds-location-input")).hasValue("ds://ui-test-site/datasheets/default/logic/hook-price-guard");
 
         assertThat(page.locator("#hook-detail-name")).hasText("PriceGuardPlugin");
         assertThat(page.locator("#hook-detail-id")).hasText("hook-price-guard");
@@ -4086,7 +4086,7 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#hook-detail-class")).hasText("org.reldb.datasheet.workspace.hooks.PriceGuardPlugin");
         assertThat(page.locator("#hook-detail-git-repo")).hasText("code/java/src/main/java/org/reldb/datasheet/workspace/hooks/PriceGuardPlugin.java");
         assertThat(page.locator("#hook-detail-git-commit")).hasText("Live (auto-reload)");
-        assertThat(page.locator("#hook-detail-uri")).hasText("ds://ui-test-cell/datasheets/default/logic/hook-price-guard");
+        assertThat(page.locator("#hook-detail-uri")).hasText("ds://ui-test-site/datasheets/default/logic/hook-price-guard");
         assertThat(page.locator("#hook-detail-badges")).containsText("jvm-inprocess");
         assertThat(page.locator("#hook-detail-badges")).containsText("Column");
         assertThat(page.locator("#hook-detail-badges")).containsText("Loaded");
@@ -4127,7 +4127,7 @@ class WebUiPlaywrightTest {
         Response navLastViewResp = page.waitForResponse(
                 r -> r.url().contains("/last-view") && "PUT".equals(r.request().method()),
                 () -> {
-                    page.locator("#ds-location-input").fill("ds://ui-test-cell/datasheets/default/logic/hook-price-guard");
+                    page.locator("#ds-location-input").fill("ds://ui-test-site/datasheets/default/logic/hook-price-guard");
                     page.locator("#ds-location-go-btn").click();
                 });
         assertEquals(200, navLastViewResp.status());

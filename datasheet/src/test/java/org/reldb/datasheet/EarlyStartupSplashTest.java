@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.app.ApplicationDefinition;
 import org.reldb.datasheet.app.SplashSupport;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.form.FormColumn;
 import org.reldb.datasheet.form.FormDefinition;
 import org.reldb.datasheet.form.FormRow;
@@ -27,7 +27,7 @@ import java.util.Properties;
 import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 import org.reldb.datasheet.server.EarlyStartupHttpHost;
 import org.reldb.datasheet.server.StartupProgress;
 
@@ -38,7 +38,7 @@ class EarlyStartupSplashTest {
 
     @Test
     void earlyHostServesStartupPage503HealthAndHandsOffToWorkbench() throws Exception {
-        CellConfig config = new CellConfig("early-pw-cell", "127.0.0.1", 0, tempDir.resolve("wb"), false, null);
+        SiteConfig config = new SiteConfig("early-pw-cell", "127.0.0.1", 0, tempDir.resolve("wb"), false, null);
         SplashSupport.SplashConfig branding = SplashSupport.resolveForDatasheet();
         StartupProgress progress = new StartupProgress(true, "Preparing initial launch…");
         progress.update(StartupProgress.Phase.SEEDING, "Installing seed data…");
@@ -48,7 +48,7 @@ class EarlyStartupSplashTest {
         String baseUrl = "http://127.0.0.1:" + earlyHost.getActualPort();
         HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
 
-        CellEngineServer server = null;
+        SiteEngineServer server = null;
         try (Playwright playwright = Playwright.create();
              Browser browser = playwright.chromium().launch(new BrowserType.LaunchOptions().setHeadless(true));
              BrowserContext context = browser.newContext()) {
@@ -81,8 +81,8 @@ class EarlyStartupSplashTest {
             progress.update(StartupProgress.Phase.LOADING_WORKSPACE, "Creating demo databases…");
             assertThat(page.locator("#startup-message")).containsText("Creating demo databases");
 
-            // Hand off to the real CellEngineServer on the same bound port
-            server = new CellEngineServer(config, earlyHost, progress);
+            // Hand off to the real SiteEngineServer on the same bound port
+            server = new SiteEngineServer(config, earlyHost, progress);
             server.start();
 
             HttpResponse<String> readyHealth = http.send(
@@ -97,7 +97,7 @@ class EarlyStartupSplashTest {
             assertTrue(readyStatus.body().contains("\"ready\":true"));
 
             // Browser auto-reloads into the full Workbench and dismisses the Layer 2 overlay
-            assertThat(page.locator("#cell-badge")).containsText("early-pw-cell");
+            assertThat(page.locator("#site-badge")).containsText("early-pw-cell");
             assertThat(page.locator("#boot-splash")).hasClass(java.util.regex.Pattern.compile(".*\\bhidden\\b.*"));
         } finally {
             if (server != null) {
@@ -110,8 +110,8 @@ class EarlyStartupSplashTest {
     @Test
     void earlyHostHandsOffToStandaloneAppWithBrandedOverlay() throws Exception {
         Path dataDir = tempDir.resolve("sa-data");
-        CellConfig seedConfig = new CellConfig("sa-seed", "127.0.0.1", 0, dataDir, false, null);
-        try (CellEngineServer seedServer = new CellEngineServer(seedConfig)) {
+        SiteConfig seedConfig = new SiteConfig("sa-seed", "127.0.0.1", 0, dataDir, false, null);
+        try (SiteEngineServer seedServer = new SiteEngineServer(seedConfig)) {
             seedServer.start();
             seedServer.getFormService().saveForm(new FormDefinition(
                     "home-form", "Home", null, null, null, false,
@@ -126,7 +126,7 @@ class EarlyStartupSplashTest {
                     )));
         }
 
-        CellConfig saConfig = new CellConfig("sa-live", "127.0.0.1", 0, dataDir, false, null)
+        SiteConfig saConfig = new SiteConfig("sa-live", "127.0.0.1", 0, dataDir, false, null)
                 .withStandaloneApp("portal-app");
         SplashSupport.SplashConfig branding = SplashSupport.resolvePreStartup(saConfig, null, new Properties());
         assertEquals("Portal App", branding.title());
@@ -137,7 +137,7 @@ class EarlyStartupSplashTest {
         earlyHost.start("127.0.0.1", 0);
         String baseUrl = "http://127.0.0.1:" + earlyHost.getActualPort();
 
-        CellEngineServer liveServer = null;
+        SiteEngineServer liveServer = null;
         try (Playwright playwright = Playwright.create();
              Browser browser = playwright.chromium().launch(new BrowserType.LaunchOptions().setHeadless(true));
              BrowserContext context = browser.newContext()) {
@@ -146,7 +146,7 @@ class EarlyStartupSplashTest {
             assertThat(page.locator("#startup-card")).containsText("Portal App");
             assertThat(page.locator("#startup-message")).containsText("Opening Portal App");
 
-            liveServer = new CellEngineServer(saConfig, earlyHost, progress);
+            liveServer = new SiteEngineServer(saConfig, earlyHost, progress);
             liveServer.start();
 
             assertThat(page.locator("#app-runner-title")).hasText("Portal App");

@@ -6,7 +6,7 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.iam.JwtVerifier;
 
 import java.io.ByteArrayInputStream;
@@ -33,7 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 /**
  * End-to-end integration tests for:
@@ -54,7 +54,7 @@ class DatasheetAndDerivedIntegrationTest {
         String baseUrl;
 
         // 1. Start server with demo bootstrap, create blank & cloned datasheets, configure secret-bearing datasources, then restart
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("ds-cell", "127.0.0.1", 0, tempDir, true, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("ds-cell", "127.0.0.1", 0, tempDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -151,8 +151,8 @@ class DatasheetAndDerivedIntegrationTest {
             assertFalse(Files.exists(tempDir.resolve("datasheets/finance-q2")));
         }
 
-        // 2. Restart CellEngineServer on the exact same dataDir -> default 'finance-q1' and its data persist!
-        try (CellEngineServer restarted = new CellEngineServer(new CellConfig("ds-cell", "127.0.0.1", 0, tempDir, true, null));
+        // 2. Restart SiteEngineServer on the exact same dataDir -> default 'finance-q1' and its data persist!
+        try (SiteEngineServer restarted = new SiteEngineServer(new SiteConfig("ds-cell", "127.0.0.1", 0, tempDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             restarted.start();
             baseUrl = "http://127.0.0.1:" + restarted.getActualPort();
@@ -199,7 +199,7 @@ class DatasheetAndDerivedIntegrationTest {
         mockApi.start();
         String mockUrl = "http://127.0.0.1:" + mockApi.getAddress().getPort();
 
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("derive-cell", "127.0.0.1", 0, tempDir, true, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("derive-cell", "127.0.0.1", 0, tempDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -349,7 +349,7 @@ class DatasheetAndDerivedIntegrationTest {
         mockApi.start();
         String mockUrl = "http://127.0.0.1:" + mockApi.getAddress().getPort();
 
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("edit-cell", "127.0.0.1", 0, tempDir, true, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("edit-cell", "127.0.0.1", 0, tempDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -452,7 +452,7 @@ class DatasheetAndDerivedIntegrationTest {
 
     @Test
     void mcpToolsManageDatasheetsDerivedSourcesEditsAndSchemas(@TempDir Path tempDir) throws Exception {
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("mcp-ds-cell", "127.0.0.1", 0, tempDir, true, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("mcp-ds-cell", "127.0.0.1", 0, tempDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -559,7 +559,7 @@ class DatasheetAndDerivedIntegrationTest {
         Path cellDir = tempDir.resolve("cell-root");
         Path customExternalDir = tempDir.resolve("external-workspace");
 
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("iso-cell", "127.0.0.1", 0, cellDir, true, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("iso-cell", "127.0.0.1", 0, cellDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -572,7 +572,7 @@ class DatasheetAndDerivedIntegrationTest {
             assertFalse(Files.exists(cellDir.resolve("repos/code")));
 
             JsonNode info0 = getJson(http, baseUrl + "/datasheets/default/api/v1/info");
-            assertEquals(cellDir.toAbsolutePath().normalize().toString(), info0.path("cellDataDir").asText());
+            assertEquals(cellDir.toAbsolutePath().normalize().toString(), info0.path("siteDataDir").asText());
             assertEquals(cellDir.resolve("datasheets/default").toAbsolutePath().normalize().toString(),
                     info0.path("datasheet").path("dataDir").asText());
 
@@ -643,7 +643,7 @@ class DatasheetAndDerivedIntegrationTest {
         }
 
         // 7. Restart preserves custom mounted external datasheet cleanly (accessible via its own route)
-        try (CellEngineServer restarted = new CellEngineServer(new CellConfig("iso-cell", "127.0.0.1", 0, cellDir, true, null));
+        try (SiteEngineServer restarted = new SiteEngineServer(new SiteConfig("iso-cell", "127.0.0.1", 0, cellDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             restarted.start();
             String baseUrl = "http://127.0.0.1:" + restarted.getActualPort();
@@ -658,7 +658,7 @@ class DatasheetAndDerivedIntegrationTest {
     @Test
     void graphAndQbeDerivedModesTranslatePersistAndExecuteViaRestAndMcp(@TempDir Path tempDir) throws Exception {
         String baseUrl;
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("modes-cell", "127.0.0.1", 0, tempDir, true, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("modes-cell", "127.0.0.1", 0, tempDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -736,7 +736,7 @@ class DatasheetAndDerivedIntegrationTest {
         }
 
         // 4. Restart server and verify GRAPH & QBE definitions persisted in manifest.json
-        try (CellEngineServer restarted = new CellEngineServer(new CellConfig("modes-cell", "127.0.0.1", 0, tempDir, true, null));
+        try (SiteEngineServer restarted = new SiteEngineServer(new SiteConfig("modes-cell", "127.0.0.1", 0, tempDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             restarted.start();
             baseUrl = "http://127.0.0.1:" + restarted.getActualPort();
@@ -759,7 +759,7 @@ class DatasheetAndDerivedIntegrationTest {
                         + "WHERE category = :category AND stock <= :max_stock /* :also_ignored */");
         assertEquals(List.of("category", "max_stock"), extracted);
 
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("param-cell", "127.0.0.1", 0, tempDir, true, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("param-cell", "127.0.0.1", 0, tempDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -846,7 +846,7 @@ class DatasheetAndDerivedIntegrationTest {
         Path authCellDir = tempDir.resolve("auth-cell");
 
         // 1. Fresh server: no lastDisplayedView initially, per-datasheet isolation, monotonic guard, clear, restart, bundle exclusion
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("last-view-cell", "127.0.0.1", 0, cellDir, true, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("last-view-cell", "127.0.0.1", 0, cellDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -877,7 +877,7 @@ class DatasheetAndDerivedIntegrationTest {
 
             // Save distinct last-view for 'ops-q1'
             HttpResponse<String> saveOps = putRaw(http, baseUrl + "/api/v1/datasheets/ops-q1/last-view", Map.of(
-                    "view", Map.of("kind", "system", "id", "cell:system", "table", "Datasheets"),
+                    "view", Map.of("kind", "system", "id", "site:system", "table", "Datasheets"),
                     "updatedAt", 2100L));
             assertEquals(200, saveOps.statusCode(), saveOps.body());
 
@@ -911,8 +911,8 @@ class DatasheetAndDerivedIntegrationTest {
                     "Application bundle must exclude ui-state.json: " + bundleEntries);
         }
 
-        // 2. Restart CellEngineServer on a new port and verify persistence + clear
-        try (CellEngineServer restarted = new CellEngineServer(new CellConfig("last-view-cell", "127.0.0.1", 0, cellDir, true, null));
+        // 2. Restart SiteEngineServer on a new port and verify persistence + clear
+        try (SiteEngineServer restarted = new SiteEngineServer(new SiteConfig("last-view-cell", "127.0.0.1", 0, cellDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             restarted.start();
             String baseUrl = "http://127.0.0.1:" + restarted.getActualPort();
@@ -935,9 +935,9 @@ class DatasheetAndDerivedIntegrationTest {
 
         // 3. IAM enabled: non-admin users save & read isolated per-subject lastDisplayedView
         String secret = "integration-last-view-jwt-secret-key-min-32-bytes";
-        CellConfig authConfig = new CellConfig("auth-last-view-cell", "127.0.0.1", 0, authCellDir, true, null)
+        SiteConfig authConfig = new SiteConfig("auth-last-view-cell", "127.0.0.1", 0, authCellDir, true, null)
                 .withAuth(true, secret, null, null, "https://idp.local", "datasheet-cell");
-        try (CellEngineServer authServer = new CellEngineServer(authConfig);
+        try (SiteEngineServer authServer = new SiteEngineServer(authConfig);
              HttpClient http = HttpClient.newHttpClient()) {
             authServer.start();
             String baseUrl = "http://127.0.0.1:" + authServer.getActualPort();

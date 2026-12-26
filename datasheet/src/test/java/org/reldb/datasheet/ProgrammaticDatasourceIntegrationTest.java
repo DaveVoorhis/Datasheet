@@ -4,11 +4,11 @@ import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.sdk.ColumnMetadata;
 import org.reldb.datasheet.sdk.QueryResult;
 import org.reldb.datasheet.sdk.TableMetadata;
-import org.reldb.datasheet.sdk.http.RestCellContext;
+import org.reldb.datasheet.sdk.http.RestSiteContext;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -23,14 +23,14 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 /**
  * Integration tests covering:
  * <ul>
  *     <li>Programmatic datasources ({@code prog:<id>}): read-only vs update-able, config overrides,
  *         hooks ({@code 422 REJECTED}), SQL/query execution, Git-compiled {@code DatasourcePlugin},
- *         Views, {@code ds://} resource sharing, {@link RestCellContext}, Datasheet save/restart
+ *         Views, {@code ds://} resource sharing, {@link RestSiteContext}, Datasheet save/restart
  *         persistence, rename + {@code 410 Gone} advisory, and MCP tool lifecycle.</li>
  *     <li>Extended multi-table FK demo schema ({@code Inventory}, {@code Locations}, {@code Suppliers},
  *         {@code StockLevels}, {@code Orders}, {@code OrderItems}): introspection, FK lookups,
@@ -42,7 +42,7 @@ class ProgrammaticDatasourceIntegrationTest {
     private static final String GIT_COUNTER_PLUGIN_SOURCE = """
             package org.reldb.datasheet.dynamic;
 
-            import org.reldb.datasheet.sdk.CellContext;
+            import org.reldb.datasheet.sdk.SiteContext;
             import org.reldb.datasheet.sdk.ColumnMetadata;
             import org.reldb.datasheet.sdk.DatasheetType;
             import org.reldb.datasheet.sdk.DatasourcePlugin;
@@ -71,7 +71,7 @@ class ProgrammaticDatasourceIntegrationTest {
                 }
 
                 @Override
-                public void onAttach(CellContext context) {
+                public void onAttach(SiteContext context) {
                 }
 
                 @Override
@@ -149,18 +149,18 @@ class ProgrammaticDatasourceIntegrationTest {
             package org.reldb.datasheet.dynamic;
 
             import org.reldb.datasheet.sdk.ActionResponse;
-            import org.reldb.datasheet.sdk.CellContext;
-            import org.reldb.datasheet.sdk.CellPlugin;
+            import org.reldb.datasheet.sdk.SiteContext;
+            import org.reldb.datasheet.sdk.SitePlugin;
             import org.reldb.datasheet.sdk.TriggerEvent;
 
-            public class WorkNoteGuardPlugin implements CellPlugin {
+            public class WorkNoteGuardPlugin implements SitePlugin {
                 @Override
                 public String getName() {
                     return "WorkNoteGuardPlugin";
                 }
 
                 @Override
-                public void onAttach(CellContext context) {
+                public void onAttach(SiteContext context) {
                 }
 
                 @Override
@@ -177,11 +177,11 @@ class ProgrammaticDatasourceIntegrationTest {
     @Test
     void programmaticDatasourcesReadOnlyUpdateAbleGitHooksViewsSharingRenameMcpAndPersistence(
             @TempDir Path tempDir) throws Exception {
-        Path cellADir = tempDir.resolve("cell-a");
-        Path cellBDir = tempDir.resolve("cell-b");
+        Path cellADir = tempDir.resolve("site-a");
+        Path cellBDir = tempDir.resolve("site-b");
 
-        try (CellEngineServer cellA = new CellEngineServer(new CellConfig("prog-cell-a", "127.0.0.1", 0, cellADir, true, null));
-             CellEngineServer cellB = new CellEngineServer(new CellConfig("prog-cell-b", "127.0.0.1", 0, cellBDir, true, null));
+        try (SiteEngineServer cellA = new SiteEngineServer(new SiteConfig("prog-site-a", "127.0.0.1", 0, cellADir, true, null));
+             SiteEngineServer cellB = new SiteEngineServer(new SiteConfig("prog-site-b", "127.0.0.1", 0, cellBDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             cellA.start();
             cellB.start();
@@ -313,8 +313,8 @@ class ProgrammaticDatasourceIntegrationTest {
                     Map.of("name", "beta", "count", 77));
             assertEquals(201, insertBeta.statusCode(), insertBeta.body());
 
-            // 7. RestCellContext over prog: datasource
-            RestCellContext fxCtx = new RestCellContext("prog-cell-a", urlA + "/datasheets/default", "prog:fx-rates");
+            // 7. RestSiteContext over prog: datasource
+            RestSiteContext fxCtx = new RestSiteContext("prog-site-a", urlA + "/datasheets/default", "prog:fx-rates");
             assertEquals("ExchangeRates", fxCtx.getTableMetadata("ExchangeRates").tableName());
             QueryResult fxRestQr = fxCtx.executeQuery("prog:fx-rates", "SELECT * FROM ExchangeRates WHERE quote_currency = ?", "GBP");
             assertEquals(1, fxRestQr.rowCount());
@@ -346,7 +346,7 @@ class ProgrammaticDatasourceIntegrationTest {
                     "enabled", true));
             assertEquals(201, exposeRes.statusCode(), exposeRes.body());
             String dsUri = JsonSupport.MAPPER.readTree(exposeRes.body()).path("resourceUri").asText();
-            assertEquals("ds://prog-cell-a/datasheets/default/resources/work-notes-feed", dsUri);
+            assertEquals("ds://prog-site-a/datasheets/default/resources/work-notes-feed", dsUri);
 
             HttpResponse<String> linkRes = postJson(http, urlB + "/datasheets/default/api/v1/ds", Map.of(
                     "id", "remote-notes",
@@ -403,7 +403,7 @@ class ProgrammaticDatasourceIntegrationTest {
         }
 
         // Restart cellA pointing at same cellADir (bootstrapDemo=true loads existing default datasheet)
-        try (CellEngineServer restarted = new CellEngineServer(new CellConfig("prog-cell-a", "127.0.0.1", 0, cellADir, true, null));
+        try (SiteEngineServer restarted = new SiteEngineServer(new SiteConfig("prog-site-a", "127.0.0.1", 0, cellADir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             restarted.start();
             String urlA = "http://127.0.0.1:" + restarted.getActualPort();
@@ -415,8 +415,8 @@ class ProgrammaticDatasourceIntegrationTest {
 
     @Test
     void extendedMultiTableFkDemoSchemaLookupsAndReferentialIntegrity(@TempDir Path tempDir) throws Exception {
-        CellConfig config = new CellConfig("fk-demo-cell", "127.0.0.1", 0, tempDir, true, null);
-        try (CellEngineServer server = new CellEngineServer(config);
+        SiteConfig config = new SiteConfig("fk-demo-cell", "127.0.0.1", 0, tempDir, true, null);
+        try (SiteEngineServer server = new SiteEngineServer(config);
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -492,13 +492,13 @@ class ProgrammaticDatasourceIntegrationTest {
                     QueryResult.class);
             assertEquals(4, budgetsQr.rowCount());
 
-            // 8. Seeded loopback REST datasources & operations (rest:inventory-api RW/RO, rest:cell-directory RO)
+            // 8. Seeded loopback REST datasources & operations (rest:inventory-api RW/RO, rest:site-directory RO)
             HttpResponse<String> restItemsRes = get(http, baseUrl + "/datasheets/default/api/v1/rest/inventory-api/resources/Items/rows");
             assertEquals(200, restItemsRes.statusCode(), restItemsRes.body());
             QueryResult restItems = JsonSupport.MAPPER.readValue(restItemsRes.body(), QueryResult.class);
             assertEquals(4, restItems.rowCount());
 
-            HttpResponse<String> restEndpointsRes = get(http, baseUrl + "/datasheets/default/api/v1/rest/cell-directory/resources/HostedEndpoints/rows");
+            HttpResponse<String> restEndpointsRes = get(http, baseUrl + "/datasheets/default/api/v1/rest/site-directory/resources/HostedEndpoints/rows");
             assertEquals(200, restEndpointsRes.statusCode(), restEndpointsRes.body());
             assertEquals(9, JsonSupport.MAPPER.readTree(restEndpointsRes.body()).path("rows").size());
 
@@ -507,7 +507,7 @@ class ProgrammaticDatasourceIntegrationTest {
             String cellDirSummaryUrl = null;
             String invApiSummaryUrl = null;
             for (JsonNode rs : cellInfoNode.path("restDatasources")) {
-                if ("cell-directory".equals(rs.path("id").asText())) {
+                if ("site-directory".equals(rs.path("id").asText())) {
                     cellDirSummaryUrl = rs.path("baseUrl").asText();
                 } else if ("inventory-api".equals(rs.path("id").asText())) {
                     invApiSummaryUrl = rs.path("baseUrl").asText();
@@ -520,7 +520,7 @@ class ProgrammaticDatasourceIntegrationTest {
             assertFalse(cellDirSummaryUrl.contains("${DATASHEET_SELF_URL"));
             assertFalse(invApiSummaryUrl.contains("${DATASHEET_SELF_URL"));
 
-            JsonNode cellDirCfgNode = JsonSupport.MAPPER.readTree(get(http, baseUrl + "/datasheets/default/api/v1/rest/cell-directory/config").body());
+            JsonNode cellDirCfgNode = JsonSupport.MAPPER.readTree(get(http, baseUrl + "/datasheets/default/api/v1/rest/site-directory/config").body());
             assertEquals("${DATASHEET_SELF_URL:http://127.0.0.1:8080}/datasheets/${DATASHEET_ID:default}/api/v1", cellDirCfgNode.path("baseUrl").asText());
 
             // 9. Seeded linked ds:// datasources (ds:shared-finance RO, ds:shared-notes RW)

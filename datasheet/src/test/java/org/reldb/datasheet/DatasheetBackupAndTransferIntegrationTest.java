@@ -5,9 +5,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.api.JsonSupport;
 import org.reldb.datasheet.backup.DatasheetBackupService;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.iam.JwtVerifier;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 import java.io.ByteArrayOutputStream;
 import java.net.URI;
@@ -42,7 +42,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * End-to-end integration tests covering full .dsbackup.zip backup/restore, external H2 JDBC snapshots,
- * tamper detection, secret preservation, inactive datasheet backup, Cell-to-Cell Push/Pull (COPY and MIGRATE),
+ * tamper detection, secret preservation, inactive datasheet backup, Site-to-Site Push/Pull (COPY and MIGRATE),
  * offline CLI, external Bash scripts, and MCP tools.
  */
 class DatasheetBackupAndTransferIntegrationTest {
@@ -95,7 +95,7 @@ class DatasheetBackupAndTransferIntegrationTest {
         Path secretBackup = tempDir.resolve("default-secret.dsbackup.zip");
         Path tamperedBackup = tempDir.resolve("default-tampered.dsbackup.zip");
 
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("cell-a", "127.0.0.1", 0, cellDir, true, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("site-a", "127.0.0.1", 0, cellDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -274,14 +274,14 @@ class DatasheetBackupAndTransferIntegrationTest {
         String adminToken = JwtVerifier.signHs256(jwtSecret, Map.of(
                 "sub", "admin@test",
                 "exp", Instant.now().getEpochSecond() + 3600,
-                "roles", List.of("cell-admin")));
+                "roles", List.of("site-admin")));
 
-        CellConfig cfgA = new CellConfig("cell-a", "127.0.0.1", 0, tempDir.resolve("cell-a"), true, null);
-        CellConfig cfgB = new CellConfig("cell-b", "127.0.0.1", 0, tempDir.resolve("cell-b"), false, null,
+        SiteConfig cfgA = new SiteConfig("site-a", "127.0.0.1", 0, tempDir.resolve("site-a"), true, null);
+        SiteConfig cfgB = new SiteConfig("site-b", "127.0.0.1", 0, tempDir.resolve("site-b"), false, null,
                 null, null, true, jwtSecret, null, null, null, null);
 
-        try (CellEngineServer cellA = new CellEngineServer(cfgA);
-             CellEngineServer cellB = new CellEngineServer(cfgB);
+        try (SiteEngineServer cellA = new SiteEngineServer(cfgA);
+             SiteEngineServer cellB = new SiteEngineServer(cfgB);
              HttpClient http = HttpClient.newHttpClient()) {
             cellA.start();
             cellB.start();
@@ -303,28 +303,28 @@ class DatasheetBackupAndTransferIntegrationTest {
 
             // 1. Push COPY from Cell A -> Cell B (with IAM JWT auth on Cell B)
             JsonNode pushed = postJson(http, urlA + "/api/v1/datasheets/ops-ws/transfer", 200, Map.of(
-                    "targetCellUrl", urlB,
+                    "targetSiteUrl", urlB,
                     "bearerToken", adminToken,
                     "targetDatasheetId", "ops-on-b",
                     "mode", "COPY",
                     "overwrite", false,
                     "activate", true,
-                    "rewriteCellReferences", true));
+                    "rewriteSiteReferences", true));
             assertEquals("transferred", pushed.path("status").asText());
             assertEquals("PUSH", pushed.path("direction").asText());
             assertFalse(pushed.path("sourceDeleted").asBoolean());
 
-            // Verify data arrived on Cell B and self-cell ds:// URIs were rewritten from cell-a -> cell-b
+            // Verify data arrived on Cell B and self-cell ds:// URIs were rewritten from site-a -> site-b
             JsonNode rowsOnB = getJsonWithToken(http, urlB + "/datasheets/ops-on-b/api/v1/datasources/inventory/tables/Inventory/rows?limit=20", adminToken);
             assertTrue(rowsOnB.toString().contains("SKU-XFER-1"));
             JsonNode infoOnB = getJsonWithToken(http, urlB + "/datasheets/ops-on-b/api/v1/info", adminToken);
             String activeStr = infoOnB.toString();
-            assertFalse(activeStr.contains("ds://cell-a/"), "Expected cell-a ds:// URIs rewritten on cell-b: " + activeStr);
-            assertEquals(urlB, cellB.getDatasheetManager().getOrLoadRuntime("ops-on-b").getCellRegistry().resolveBaseUrl("cell-b").orElse(""));
+            assertFalse(activeStr.contains("ds://site-a/"), "Expected site-a ds:// URIs rewritten on site-b: " + activeStr);
+            assertEquals(urlB, cellB.getDatasheetManager().getOrLoadRuntime("ops-on-b").getSiteRegistry().resolveBaseUrl("site-b").orElse(""));
 
             // 2. Pull COPY from Cell B -> Cell A under new ID
             JsonNode pulled = postJson(http, urlA + "/api/v1/datasheets/pull", 201, Map.of(
-                    "sourceCellUrl", urlB,
+                    "sourceSiteUrl", urlB,
                     "sourceDatasheetId", "ops-on-b",
                     "bearerToken", adminToken,
                     "targetDatasheetId", "ops-pulled",
@@ -337,7 +337,7 @@ class DatasheetBackupAndTransferIntegrationTest {
 
             // 3. Push MIGRATE from Cell A -> Cell B deletes 'ops-ws' on Cell A after verified transfer
             JsonNode migrated = postJson(http, urlA + "/api/v1/datasheets/ops-ws/transfer", 200, Map.of(
-                    "targetCellUrl", urlB,
+                    "targetSiteUrl", urlB,
                     "bearerToken", adminToken,
                     "targetDatasheetId", "ops-migrated",
                     "mode", "MIGRATE",
@@ -352,7 +352,7 @@ class DatasheetBackupAndTransferIntegrationTest {
             cellA.getDatasheetManager().setDefaultDatasheetId("default");
             cellA.getDatasheetManager().deleteDatasheet("ops-pulled");
             HttpResponse<String> soleErr = postRaw(http, urlA + "/api/v1/datasheets/default/transfer", Map.of(
-                    "targetCellUrl", urlB,
+                    "targetSiteUrl", urlB,
                     "targetDatasheetId", "should-not-exist",
                     "bearerToken", adminToken,
                     "mode", "MIGRATE",
@@ -368,7 +368,7 @@ class DatasheetBackupAndTransferIntegrationTest {
         Path tgtDir = tempDir.resolve("tgt-cell");
         Path outDir = tempDir.resolve("backups");
 
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("cli-cell", "127.0.0.1", 0, srcDir, true, null))) {
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("cli-cell", "127.0.0.1", 0, srcDir, true, null))) {
             server.start();
             server.getDatasheetManager().createDatasheet("second", "Second WS", "Extra", null, null, null);
         }
@@ -413,8 +413,8 @@ class DatasheetBackupAndTransferIntegrationTest {
         Path migrateSh = repoRoot.resolve("scripts/datasheet-migrate.sh");
         Path backupDir = tempDir.resolve("sh-backups");
 
-        try (CellEngineServer cellA = new CellEngineServer(new CellConfig("sh-a", "127.0.0.1", 0, tempDir.resolve("a"), true, null));
-             CellEngineServer cellB = new CellEngineServer(new CellConfig("sh-b", "127.0.0.1", 0, tempDir.resolve("b"), false, null));
+        try (SiteEngineServer cellA = new SiteEngineServer(new SiteConfig("sh-a", "127.0.0.1", 0, tempDir.resolve("a"), true, null));
+             SiteEngineServer cellB = new SiteEngineServer(new SiteConfig("sh-b", "127.0.0.1", 0, tempDir.resolve("b"), false, null));
              HttpClient http = HttpClient.newHttpClient()) {
             cellA.start();
             cellB.start();
@@ -465,7 +465,7 @@ class DatasheetBackupAndTransferIntegrationTest {
                     "direction", "PUSH",
                     "mode", "COPY",
                     "datasheetId", "mcp-restored",
-                    "remoteCellUrl", urlB,
+                    "remoteSiteUrl", urlB,
                     "targetDatasheetId", "mcp-on-b"));
             assertEquals("transferred", mcpXfer.path("structuredContent").path("status").asText());
             assertTrue(cellB.getDatasheetManager().exists("mcp-on-b"));
@@ -568,5 +568,37 @@ class DatasheetBackupAndTransferIntegrationTest {
         JsonNode result = root.path("result");
         assertFalse(result.path("isError").asBoolean(false), "MCP tool error for " + toolName + ": " + resp.body());
         return result;
+    }
+
+    @Test
+    void legacyCellJsonAliasesDeserializeCleanly() throws Exception {
+        var manifest = JsonSupport.MAPPER.readValue(
+                "{\"sourceCellId\":\"legacy-src\",\"datasheetId\":\"default\"}",
+                org.reldb.datasheet.backup.BackupManifest.class);
+        assertEquals("legacy-src", manifest.sourceSiteId());
+
+        var restoreOpts = JsonSupport.MAPPER.readValue(
+                "{\"targetDatasheetId\":\"restored\",\"rewriteCellReferences\":false}",
+                org.reldb.datasheet.backup.RestoreOptions.class);
+        assertFalse(restoreOpts.rewriteSiteReferences());
+
+        var transferReq = JsonSupport.MAPPER.readValue(
+                "{\"targetCellUrl\":\"http://127.0.0.1:9000\",\"peerCellId\":\"peer-1\",\"rewriteCellReferences\":false}",
+                org.reldb.datasheet.backup.DatasheetBackupService.TransferRequest.class);
+        assertEquals("http://127.0.0.1:9000", transferReq.targetSiteUrl());
+        assertEquals("peer-1", transferReq.peerSiteId());
+        assertFalse(transferReq.rewriteSiteReferences());
+
+        var pullReq = JsonSupport.MAPPER.readValue(
+                "{\"remoteCellUrl\":\"http://127.0.0.1:9001\",\"peerCellId\":\"peer-2\",\"rewriteCellReferences\":false}",
+                org.reldb.datasheet.backup.DatasheetBackupService.PullRequest.class);
+        assertEquals("http://127.0.0.1:9001", pullReq.sourceSiteUrl());
+        assertEquals("peer-2", pullReq.peerSiteId());
+        assertFalse(pullReq.rewriteSiteReferences());
+
+        var peer = JsonSupport.MAPPER.readValue(
+                "{\"cellId\":\"legacy-peer\",\"baseUrl\":\"http://127.0.0.1:9002\"}",
+                org.reldb.datasheet.peer.SiteRegistry.PeerSite.class);
+        assertEquals("legacy-peer", peer.siteId());
     }
 }

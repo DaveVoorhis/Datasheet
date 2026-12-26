@@ -3,9 +3,9 @@ package org.reldb.datasheet.tx;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -28,7 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * End-to-end crash recovery tests verifying the persistent 2PC Write-Ahead Recovery Log (WAL)
- * across H2 {@code XAResource} branches, SQLite JDBC branches, and peer Cells.
+ * across H2 {@code XAResource} branches, SQLite JDBC branches, and peer Sites.
  */
 class TwoPhaseCommitWalRecoveryTest {
 
@@ -38,16 +38,16 @@ class TwoPhaseCommitWalRecoveryTest {
         Path partDir = tempDir.resolve("part");
         String h2Url = "jdbc:h2:file:" + tempDir.resolve("coord-ledger").toAbsolutePath();
 
-        CellConfig cfgA = new CellConfig("coord-cell", "127.0.0.1", 0, coordDir, true, null);
-        CellConfig cfgB = new CellConfig("part-cell", "127.0.0.1", 0, partDir, true, null);
+        SiteConfig cfgA = new SiteConfig("coord-cell", "127.0.0.1", 0, coordDir, true, null);
+        SiteConfig cfgB = new SiteConfig("part-cell", "127.0.0.1", 0, partDir, true, null);
 
         String txId;
-        try (CellEngineServer cellB = new CellEngineServer(cfgB);
+        try (SiteEngineServer cellB = new SiteEngineServer(cfgB);
              HttpClient http = HttpClient.newHttpClient()) {
             cellB.start();
             String baseB = "http://127.0.0.1:" + cellB.getActualPort();
 
-            CellEngineServer cellA = new CellEngineServer(cfgA);
+            SiteEngineServer cellA = new SiteEngineServer(cfgA);
             cellA.start();
             String baseA = "http://127.0.0.1:" + cellA.getActualPort();
 
@@ -73,7 +73,7 @@ class TwoPhaseCommitWalRecoveryTest {
             assertTrue(Files.exists(coordDir.resolve("tx-wal").resolve(TxWriteAheadLog.WAL_FILE_NAME)));
 
             // Restart coordinator on same dataDir -> Presumed Abort rolls back both H2 XA and Cell B
-            try (CellEngineServer restartedA = new CellEngineServer(cfgA)) {
+            try (SiteEngineServer restartedA = new SiteEngineServer(cfgA)) {
                 restartedA.start();
                 String restartedBaseA = "http://127.0.0.1:" + restartedA.getActualPort();
 
@@ -99,15 +99,15 @@ class TwoPhaseCommitWalRecoveryTest {
         Path partDir = tempDir.resolve("part");
         String h2Url = "jdbc:h2:file:" + tempDir.resolve("coord-ledger-cf").toAbsolutePath();
 
-        CellConfig cfgA = new CellConfig("coord-cell", "127.0.0.1", 0, coordDir, true, null);
-        CellConfig cfgB = new CellConfig("part-cell", "127.0.0.1", 0, partDir, true, null);
+        SiteConfig cfgA = new SiteConfig("coord-cell", "127.0.0.1", 0, coordDir, true, null);
+        SiteConfig cfgB = new SiteConfig("part-cell", "127.0.0.1", 0, partDir, true, null);
 
-        try (CellEngineServer cellB = new CellEngineServer(cfgB);
+        try (SiteEngineServer cellB = new SiteEngineServer(cfgB);
              HttpClient http = HttpClient.newHttpClient()) {
             cellB.start();
             String baseB = "http://127.0.0.1:" + cellB.getActualPort();
 
-            CellEngineServer cellA = new CellEngineServer(cfgA);
+            SiteEngineServer cellA = new SiteEngineServer(cfgA);
             cellA.start();
             String baseA = "http://127.0.0.1:" + cellA.getActualPort();
 
@@ -140,7 +140,7 @@ class TwoPhaseCommitWalRecoveryTest {
             shutdownH2Immediately(h2Url);
             cellA.close();
 
-            try (CellEngineServer restartedA = new CellEngineServer(cfgA)) {
+            try (SiteEngineServer restartedA = new SiteEngineServer(cfgA)) {
                 restartedA.start();
                 String restartedBaseA = "http://127.0.0.1:" + restartedA.getActualPort();
 
@@ -166,16 +166,16 @@ class TwoPhaseCommitWalRecoveryTest {
         String h2UrlA = "jdbc:h2:file:" + tempDir.resolve("coord-h2").toAbsolutePath();
         String h2UrlB = "jdbc:h2:file:" + tempDir.resolve("part-h2").toAbsolutePath();
 
-        CellConfig cfgA = new CellConfig("coord-cell", "127.0.0.1", 0, coordDir, true, null);
-        CellConfig cfgB = new CellConfig("part-cell", "127.0.0.1", 0, partDir, true, null);
+        SiteConfig cfgA = new SiteConfig("coord-cell", "127.0.0.1", 0, coordDir, true, null);
+        SiteConfig cfgB = new SiteConfig("part-cell", "127.0.0.1", 0, partDir, true, null);
 
-        try (CellEngineServer cellA = new CellEngineServer(cfgA);
+        try (SiteEngineServer cellA = new SiteEngineServer(cfgA);
              HttpClient http = HttpClient.newHttpClient()) {
             cellA.start();
             String baseA = "http://127.0.0.1:" + cellA.getActualPort();
             registerH2XaLedger(http, baseA, "xa-a", h2UrlA);
 
-            CellEngineServer cellB = new CellEngineServer(cfgB);
+            SiteEngineServer cellB = new SiteEngineServer(cfgB);
             cellB.start();
             String baseB = "http://127.0.0.1:" + cellB.getActualPort();
             registerPeer(http, baseA, "part-cell", baseB);
@@ -210,7 +210,7 @@ class TwoPhaseCommitWalRecoveryTest {
             assertTrue(get(http, baseA + "/datasheets/default/api/v1/datasources/xa-a/tables/Ledger/rows").body().contains("CoordSideRow"));
 
             // Restart Participant B on same dataDir -> holds prepared PARTICIPANT record from WAL and H2 IN_DOUBT
-            try (CellEngineServer restartedB = new CellEngineServer(cfgB)) {
+            try (SiteEngineServer restartedB = new SiteEngineServer(cfgB)) {
                 restartedB.start();
                 String restartedBaseB = "http://127.0.0.1:" + restartedB.getActualPort();
 
@@ -247,16 +247,16 @@ class TwoPhaseCommitWalRecoveryTest {
         String h2UrlA = "jdbc:h2:file:" + tempDir.resolve("coord-proactive").toAbsolutePath();
         String h2UrlB = "jdbc:h2:file:" + tempDir.resolve("part-proactive").toAbsolutePath();
 
-        CellConfig cfgA = new CellConfig("coord-cell", "127.0.0.1", 0, coordDir, true, null);
-        CellConfig cfgB = new CellConfig("part-cell", "127.0.0.1", 0, partDir, true, null);
+        SiteConfig cfgA = new SiteConfig("coord-cell", "127.0.0.1", 0, coordDir, true, null);
+        SiteConfig cfgB = new SiteConfig("part-cell", "127.0.0.1", 0, partDir, true, null);
 
-        try (CellEngineServer cellA = new CellEngineServer(cfgA);
+        try (SiteEngineServer cellA = new SiteEngineServer(cfgA);
              HttpClient http = HttpClient.newHttpClient()) {
             cellA.start();
             String baseA = "http://127.0.0.1:" + cellA.getActualPort();
             registerH2XaLedger(http, baseA, "xa-a", h2UrlA);
 
-            CellEngineServer cellB = new CellEngineServer(cfgB);
+            SiteEngineServer cellB = new SiteEngineServer(cfgB);
             cellB.start();
             String baseB = "http://127.0.0.1:" + cellB.getActualPort();
             registerPeer(http, baseA, "part-cell", baseB);
@@ -279,7 +279,7 @@ class TwoPhaseCommitWalRecoveryTest {
             assertEquals(409, postJson(http, baseA + "/api/v1/transactions/" + txId + "/commit", Map.of()).statusCode());
 
             // Restart Participant B -> startup recovery queries Coordinator A, sees COMMITTING, commits its own XA branch!
-            try (CellEngineServer restartedB = new CellEngineServer(cfgB)) {
+            try (SiteEngineServer restartedB = new SiteEngineServer(cfgB)) {
                 restartedB.start();
                 String restartedBaseB = "http://127.0.0.1:" + restartedB.getActualPort();
 
@@ -292,7 +292,7 @@ class TwoPhaseCommitWalRecoveryTest {
                         .contains("ProactivePartRow"));
                 assertEquals(0, countH2InDoubt(h2UrlB));
 
-                // Verify cell:system/Transactions exposes the new columns
+                // Verify site:system/Transactions exposes the new columns
                 JsonNode sysTx = JsonSupport.MAPPER.readTree(
                         get(http, restartedBaseB + "/datasheets/default/api/v1/system/tables/Transactions/rows").body());
                 JsonNode row = null;
@@ -302,7 +302,7 @@ class TwoPhaseCommitWalRecoveryTest {
                         break;
                     }
                 }
-                assertNotNull(row, "Expected transaction row in cell:system/Transactions");
+                assertNotNull(row, "Expected transaction row in site:system/Transactions");
                 assertEquals("PARTICIPANT", row.path("role").asText());
                 assertTrue(row.path("recoveredFromWal").asBoolean());
                 assertTrue(row.path("recoveryAttempts").asInt() >= 1);
@@ -345,7 +345,7 @@ class TwoPhaseCommitWalRecoveryTest {
 
     private static void registerPeer(HttpClient http, String baseUrl, String peerId, String peerUrl) throws Exception {
         HttpResponse<String> res = postJson(http, baseUrl + "/datasheets/default/api/v1/peers",
-                Map.of("cellId", peerId, "baseUrl", peerUrl));
+                Map.of("siteId", peerId, "baseUrl", peerUrl));
         assertEquals(201, res.statusCode(), res.body());
     }
 
@@ -437,5 +437,13 @@ class TwoPhaseCommitWalRecoveryTest {
                 "params", Map.of("name", "manage_transactions", "arguments", args)));
         assertEquals(200, res.statusCode(), res.body());
         return JsonSupport.MAPPER.readTree(res.body()).path("result");
+    }
+
+    @Test
+    void walRecordAndDistributedTransactionAcceptLegacyCoordinatorCellIdAlias() throws Exception {
+        var wal = JsonSupport.MAPPER.readValue(
+                "{\"txId\":\"tx-legacy-1\",\"coordinatorCellId\":\"legacy-coord\",\"state\":\"PREPARED\"}",
+                TxWalRecord.class);
+        assertEquals("legacy-coord", wal.coordinatorSiteId());
     }
 }

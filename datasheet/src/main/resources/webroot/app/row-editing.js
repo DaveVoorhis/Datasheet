@@ -39,10 +39,10 @@ export function resolveCanonicalActiveTableTarget(view = state.activeView) {
         return { datasourceId: bare, tableName: table };
     }
     if (kind === "endpoints") {
-        return { datasourceId: "cell:system", tableName: "Endpoints" };
+        return { datasourceId: "site:system", tableName: "Endpoints" };
     }
     if (kind === "system" && table) {
-        return { datasourceId: "cell:system", tableName: table };
+        return { datasourceId: "site:system", tableName: table };
     }
     if (kind === "form-ds" && id && table) {
         return { datasourceId: id, tableName: table };
@@ -164,7 +164,7 @@ export function handleRowEditingEvent(evt) {
     if (!evt || typeof evt !== "object") {
         return;
     }
-    const activeDsId = state.currentDatasheetId || state.cellInfo?.datasheet?.id || state.cellInfo?.datasheetId || "default";
+    const activeDsId = state.currentDatasheetId || state.siteInfo?.datasheet?.id || state.siteInfo?.datasheetId || "default";
     const evtDatasheetId = evt.row?.datasheetId;
     if (evtDatasheetId && String(evtDatasheetId).toLowerCase() !== String(activeDsId).toLowerCase()) {
         return;

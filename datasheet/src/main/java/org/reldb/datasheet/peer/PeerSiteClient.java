@@ -9,8 +9,8 @@ import org.reldb.datasheet.store.DatasheetRuntime;
 import org.reldb.datasheet.tx.TransactionCoordinator;
 import org.reldb.datasheet.util.HttpEtagCache;
 import org.reldb.datasheet.util.UrlPathSupport;
-import org.reldb.datasheet.sdk.CellResponse;
-import org.reldb.datasheet.sdk.CellUri;
+import org.reldb.datasheet.sdk.SiteResponse;
+import org.reldb.datasheet.sdk.SiteUri;
 
 import java.io.Closeable;
 import java.io.IOException;
@@ -29,11 +29,11 @@ import java.util.Optional;
 import java.util.function.Function;
 
 /**
- * REST/HTTP client for Cell-to-Cell and Cell-to-REST invocations using canonical
- * {@code ds://<cellId>/datasheets/<dsId>/...} URIs, including 2PC participant phase
+ * REST/HTTP client for Site-to-Site and Site-to-REST invocations using canonical
+ * {@code ds://<siteId>/datasheets/<dsId>/...} URIs, including 2PC participant phase
  * callbacks and Bearer JWT propagation.
  */
-public class PeerCellClient implements Closeable {
+public class PeerSiteClient implements Closeable {
 
     public record ParticipantPhaseResponse(boolean ok, String vote, String message) {
     }
@@ -45,53 +45,53 @@ public class PeerCellClient implements Closeable {
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(5))
             .build();
-    private final String localCellId;
+    private final String localSiteId;
     private final Function<String, DatasheetRuntime> localRuntimeLookup;
     @Setter
     private volatile TransactionCoordinator transactionCoordinator;
 
     /**
-     * Per-datasheet peer client backed by a datasheet's own {@link CellRegistry}
-     * and optional same-cell {@link DatasheetRuntime} lookup for local fast-paths across datasheets.
+     * Per-datasheet peer client backed by a datasheet's own {@link SiteRegistry}
+     * and optional same-Site {@link DatasheetRuntime} lookup for local fast-paths across datasheets.
      */
-    public PeerCellClient(
-            CellRegistry registry,
-            String localCellId,
+    public PeerSiteClient(
+            SiteRegistry registry,
+            String localSiteId,
             Function<String, DatasheetRuntime> localRuntimeLookup) {
-        this(registry::resolveBaseUrl, localCellId, localRuntimeLookup);
+        this(registry::resolveBaseUrl, localSiteId, localRuntimeLookup);
     }
 
     /**
-     * Cell-level peer client (e.g. for 2PC recovery/callbacks) resolving peer URLs via a resolver function.
+     * Site-level peer client (e.g. for 2PC recovery/callbacks) resolving peer URLs via a resolver function.
      */
-    public PeerCellClient(
+    public PeerSiteClient(
             Function<String, Optional<String>> peerUrlResolver,
-            String localCellId,
+            String localSiteId,
             Function<String, DatasheetRuntime> localRuntimeLookup) {
         this.peerUrlResolver = peerUrlResolver;
-        this.localCellId = localCellId;
+        this.localSiteId = localSiteId;
         this.localRuntimeLookup = localRuntimeLookup;
     }
 
-    public CellResponse invokeFunction(String rawCellUri, String functionName, Object payload) {
-        CellUri uri = CellUri.parse(rawCellUri);
+    public SiteResponse invokeFunction(String rawSiteUri, String functionName, Object payload) {
+        SiteUri uri = SiteUri.parse(rawSiteUri);
         if (!uri.hasDatasheetScope()) {
-            return CellResponse.failure(400,
-                    "URI must include datasheet scope (ds://<cellId>/datasheets/<dsId>/...): " + rawCellUri);
+            return SiteResponse.failure(400,
+                    "Site URI must include datasheet scope (ds://<siteId>/datasheets/<dsId>/...): " + rawSiteUri);
         }
         if (uri.isEndpointUri() || uri.isRestResourceUri() || uri.isResourceUri()) {
-            return callEndpoint("POST", rawCellUri, Collections.emptyMap(), payload, null);
+            return callEndpoint("POST", rawSiteUri, Collections.emptyMap(), payload, null);
         }
-        Optional<String> baseUrl = resolveBaseUrl(uri.getCellId());
+        Optional<String> baseUrl = resolveBaseUrl(uri.getSiteId());
         if (baseUrl.isEmpty()) {
-            return CellResponse.failure(404, "Unknown peer Cell: " + uri.getCellId());
+            return SiteResponse.failure(404, "Unknown peer Site: " + uri.getSiteId());
         }
 
         String targetFunction = (functionName != null && !functionName.isBlank())
                 ? functionName
                 : uri.getFunctionName();
         if (targetFunction == null || targetFunction.isBlank()) {
-            return CellResponse.failure(400, "No target function specified for URI: " + rawCellUri);
+            return SiteResponse.failure(400, "No target function specified for URI: " + rawSiteUri);
         }
 
         try {
@@ -107,37 +107,37 @@ public class PeerCellClient implements Closeable {
             HttpResponse<String> response = httpClient.send(req.build(), HttpResponse.BodyHandlers.ofString());
             Object body = parseBody(response.body());
             if (response.statusCode() >= 400) {
-                return CellResponse.failure(response.statusCode(), response.body());
+                return SiteResponse.failure(response.statusCode(), response.body());
             }
-            return new CellResponse(response.statusCode(), true, body, null);
+            return new SiteResponse(response.statusCode(), true, body, null);
         } catch (IOException | InterruptedException e) {
             if (e instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
             }
-            return CellResponse.failure(502, "Peer Cell communication error: " + e.getMessage());
+            return SiteResponse.failure(502, "Peer Site communication error: " + e.getMessage());
         }
     }
 
-    public CellResponse callEndpoint(
+    public SiteResponse callEndpoint(
             String method,
-            String rawCellUri,
+            String rawSiteUri,
             Map<String, String> queryParams,
             Object payload,
             String txId) {
-        return callEndpoint(method, rawCellUri, queryParams, null, payload, txId);
+        return callEndpoint(method, rawSiteUri, queryParams, null, payload, txId);
     }
 
-    public CellResponse callEndpoint(
+    public SiteResponse callEndpoint(
             String method,
-            String rawCellUri,
+            String rawSiteUri,
             Map<String, String> queryParams,
             Map<String, String> headers,
             Object payload,
             String txId) {
-        CellUri uri = CellUri.parse(rawCellUri);
+        SiteUri uri = SiteUri.parse(rawSiteUri);
         if (!uri.hasDatasheetScope()) {
-            return CellResponse.failure(400,
-                    "URI must include datasheet scope (ds://<cellId>/datasheets/<dsId>/...): " + rawCellUri);
+            return SiteResponse.failure(400,
+                    "Site URI must include datasheet scope (ds://<siteId>/datasheets/<dsId>/...): " + rawSiteUri);
         }
         String targetDsId = uri.getDatasheetId();
         String verb = (method == null || method.isBlank()) ? "GET" : method.toUpperCase(Locale.ROOT);
@@ -148,29 +148,29 @@ public class PeerCellClient implements Closeable {
         }
         Map<String, String> safeHeaders = filterAllowedOutboundHeaders(headers);
 
-        boolean isLocalCell = localCellId != null && localCellId.equalsIgnoreCase(uri.getCellId());
+        boolean isLocalSite = localSiteId != null && localSiteId.equalsIgnoreCase(uri.getSiteId());
 
-        if (isLocalCell && localRuntimeLookup != null) {
+        if (isLocalSite && localRuntimeLookup != null) {
             DatasheetRuntime targetRt;
             try {
                 targetRt = localRuntimeLookup.apply(targetDsId);
             } catch (Exception e) {
-                return CellResponse.failure(404, "Datasheet not found: " + targetDsId);
+                return SiteResponse.failure(404, "Datasheet not found: " + targetDsId);
             }
             if (targetRt != null) {
                 // Direct in-process fast-path for local external REST connectors
-                if (uri.isRestResourceUri() && targetRt.getRestDataService() != null) {
+                if (uri.isRestResourceUri()) {
                     try {
                         return DatasheetContext.withRuntime(targetRt, () ->
                                 targetRt.getRestDataService().rawRequest(
                                         uri.getRestDatasourceId(), verb, uri.getRestRelativePath(),
                                         mergedQuery, safeHeaders, payload, txId));
                     } catch (Exception e) {
-                        return CellResponse.failure(500, "Local REST invocation failed: " + e.getMessage());
+                        return SiteResponse.failure(500, "Local REST invocation failed: " + e.getMessage());
                     }
                 }
                 // Direct in-process fast-path for local hosted REST endpoints
-                if (uri.isEndpointUri() && targetRt.getEndpointDispatcher() != null) {
+                if (uri.isEndpointUri()) {
                     String rawBody = null;
                     if (payload != null) {
                         try {
@@ -186,23 +186,23 @@ public class PeerCellClient implements Closeable {
                                         verb, uri.getEndpointPath(), mergedQuery, safeHeaders, payload, finalRawBody, txId));
                         Map<String, String> epHeaders = epRes.getHeaders().isEmpty() ? null : epRes.getHeaders();
                         if (epRes.getStatusCode() >= 400) {
-                            return new CellResponse(epRes.getStatusCode(), false, epRes.getBody(), String.valueOf(epRes.getBody()), epHeaders);
+                            return new SiteResponse(epRes.getStatusCode(), false, epRes.getBody(), String.valueOf(epRes.getBody()), epHeaders);
                         }
-                        return new CellResponse(epRes.getStatusCode(), true, epRes.getBody(), null, epHeaders);
+                        return new SiteResponse(epRes.getStatusCode(), true, epRes.getBody(), null, epHeaders);
                     } catch (Exception e) {
-                        return CellResponse.failure(500, "Local endpoint invocation failed: " + e.getMessage());
+                        return SiteResponse.failure(500, "Local endpoint invocation failed: " + e.getMessage());
                     }
                 }
             }
         }
 
-        Optional<String> baseUrl = resolveBaseUrl(uri.getCellId());
+        Optional<String> baseUrl = resolveBaseUrl(uri.getSiteId());
         if (baseUrl.isEmpty()) {
-            return CellResponse.failure(404, "Unknown peer Cell: " + uri.getCellId());
+            return SiteResponse.failure(404, "Unknown peer Site: " + uri.getSiteId());
         }
 
-        if (txId != null && !txId.isBlank() && !isLocalCell && transactionCoordinator != null) {
-            transactionCoordinator.enlistIfManaged(txId, uri.getCellId());
+        if (txId != null && !txId.isBlank() && !isLocalSite && transactionCoordinator != null) {
+            transactionCoordinator.enlistIfManaged(txId, uri.getSiteId());
         }
 
         String dsBase = baseUrl.get() + "/datasheets/" + UrlPathSupport.encodePathSegment(targetDsId);
@@ -210,7 +210,7 @@ public class PeerCellClient implements Closeable {
             if (uri.isRestResourceUri()) {
                 String restDsId = uri.getRestDatasourceId();
                 if (restDsId == null || restDsId.isBlank()) {
-                    return CellResponse.failure(400, "Missing REST datasource id in URI: " + rawCellUri);
+                    return SiteResponse.failure(400, "Missing REST datasource id in URI: " + rawSiteUri);
                 }
                 Map<String, Object> proxyBody = new LinkedHashMap<>();
                 proxyBody.put("method", verb);
@@ -234,7 +234,7 @@ public class PeerCellClient implements Closeable {
                 Map<String, String> respHeaders = HttpEtagCache.extractSafeHeaders(response.headers());
                 if (response.body() != null && !response.body().isBlank()) {
                     try {
-                        CellResponse parsedResp = JsonSupport.MAPPER.readValue(response.body(), CellResponse.class);
+                        SiteResponse parsedResp = JsonSupport.MAPPER.readValue(response.body(), SiteResponse.class);
                         if (parsedResp.headers() == null && !respHeaders.isEmpty()) {
                             return parsedResp.withHeaders(respHeaders);
                         }
@@ -243,7 +243,7 @@ public class PeerCellClient implements Closeable {
                         // Fall through
                     }
                 }
-                return new CellResponse(
+                return new SiteResponse(
                         response.statusCode(),
                         response.statusCode() < 400,
                         response.statusCode() == 304 ? null : parseBody(response.body()),
@@ -263,7 +263,7 @@ public class PeerCellClient implements Closeable {
             } else {
                 for (String seg : uri.getResourceSegments()) {
                     if ("..".equals(seg) || ".".equals(seg)) {
-                        return CellResponse.failure(400, "Invalid path segment in URI: " + rawCellUri);
+                        return SiteResponse.failure(400, "Invalid path segment in URI: " + rawSiteUri);
                     }
                 }
                 targetPath = "/endpoints/" + String.join("/", uri.getResourceSegments().stream()
@@ -289,23 +289,23 @@ public class PeerCellClient implements Closeable {
             HttpResponse<String> response = httpClient.send(req.build(), HttpResponse.BodyHandlers.ofString());
             Map<String, String> respHeaders = HttpEtagCache.extractSafeHeaders(response.headers());
             if (response.statusCode() == 304) {
-                return new CellResponse(304, true, null, null, respHeaders);
+                return new SiteResponse(304, true, null, null, respHeaders);
             }
             Object body = parseBody(response.body());
             if (response.statusCode() >= 400) {
-                return new CellResponse(response.statusCode(), false, body, response.body(), respHeaders);
+                return new SiteResponse(response.statusCode(), false, body, response.body(), respHeaders);
             }
-            return new CellResponse(response.statusCode(), true, body, null, respHeaders);
+            return new SiteResponse(response.statusCode(), true, body, null, respHeaders);
         } catch (IOException | InterruptedException e) {
             if (e instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
             }
-            return CellResponse.failure(502, "Peer Cell endpoint communication error: " + e.getMessage());
+            return SiteResponse.failure(502, "Peer Site endpoint communication error: " + e.getMessage());
         }
     }
 
-    private Optional<String> resolveBaseUrl(String cellId) {
-        return peerUrlResolver == null ? Optional.empty() : peerUrlResolver.apply(cellId);
+    private Optional<String> resolveBaseUrl(String siteId) {
+        return peerUrlResolver == null ? Optional.empty() : peerUrlResolver.apply(siteId);
     }
 
     private static Map<String, String> filterAllowedOutboundHeaders(Map<String, String> headers) {
@@ -331,7 +331,7 @@ public class PeerCellClient implements Closeable {
 
     /**
      * Dispatches a 2PC participant phase callback ({@code prepare}, {@code commit}, or {@code rollback})
-     * to a remote Cell participant identified by {@code participantUri}.
+     * to a remote Site participant identified by {@code participantUri}.
      */
     public ParticipantPhaseResponse sendTxParticipantPhase(String participantUri, String txId, String phase) {
         if (participantUri == null || participantUri.isBlank()) {
@@ -341,17 +341,17 @@ public class PeerCellClient implements Closeable {
         String baseUrl;
         if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
             return new ParticipantPhaseResponse(false, "FAILED",
-                    "Unregistered raw URL participant rejected (register peer in CellRegistry first): " + trimmed);
+                    "Unregistered raw URL participant rejected (register peer in SiteRegistry first): " + trimmed);
         } else {
-            String cellId = trimmed.toLowerCase(Locale.ROOT).startsWith("ds://")
-                    ? CellUri.parse(trimmed).getCellId()
+            String siteId = trimmed.toLowerCase(Locale.ROOT).startsWith("ds://")
+                    ? SiteUri.parse(trimmed).getSiteId()
                     : trimmed;
-            if (localCellId != null && localCellId.equalsIgnoreCase(cellId)) {
-                return new ParticipantPhaseResponse(true, "LOCAL", "Local Cell handled via branch manager");
+            if (localSiteId != null && localSiteId.equalsIgnoreCase(siteId)) {
+                return new ParticipantPhaseResponse(true, "LOCAL", "Local Site handled via branch manager");
             }
-            Optional<String> resolved = resolveBaseUrl(cellId);
+            Optional<String> resolved = resolveBaseUrl(siteId);
             if (resolved.isEmpty()) {
-                return new ParticipantPhaseResponse(false, "FAILED", "Unknown peer Cell participant: " + participantUri);
+                return new ParticipantPhaseResponse(false, "FAILED", "Unknown peer Site participant: " + participantUri);
             }
             baseUrl = resolved.get();
         }
@@ -363,8 +363,8 @@ public class PeerCellClient implements Closeable {
                     .timeout(Duration.ofSeconds(15))
                     .header("Accept", "application/json")
                     .POST(HttpRequest.BodyPublishers.noBody());
-            if (localCellId != null && !localCellId.isBlank()) {
-                req.header("X-Datasheet-Coordinator", localCellId);
+            if (localSiteId != null && !localSiteId.isBlank()) {
+                req.header("X-Datasheet-Coordinator", localSiteId);
             }
             applyAuth(req);
             HttpResponse<String> response = httpClient.send(req.build(), HttpResponse.BodyHandlers.ofString());
@@ -398,17 +398,17 @@ public class PeerCellClient implements Closeable {
     }
 
     /**
-     * Queries a remote coordinator Cell for the authoritative decision state of {@code txId}
+     * Queries a remote coordinator Site for the authoritative decision state of {@code txId}
      * during participant crash recovery.
      */
-    public TxDecisionResponse queryTxDecision(String coordinatorCellId, String txId) {
-        if (coordinatorCellId == null || coordinatorCellId.isBlank() || txId == null || txId.isBlank()) {
-            return new TxDecisionResponse(false, "UNKNOWN", "Blank coordinatorCellId or txId");
+    public TxDecisionResponse queryTxDecision(String coordinatorSiteId, String txId) {
+        if (coordinatorSiteId == null || coordinatorSiteId.isBlank() || txId == null || txId.isBlank()) {
+            return new TxDecisionResponse(false, "UNKNOWN", "Blank coordinatorSiteId or txId");
         }
-        String cleanCoord = coordinatorCellId.trim();
+        String cleanCoord = coordinatorSiteId.trim();
         Optional<String> resolved = resolveBaseUrl(cleanCoord);
         if (resolved.isEmpty()) {
-            return new TxDecisionResponse(false, "UNKNOWN", "Unknown coordinator Cell: " + cleanCoord);
+            return new TxDecisionResponse(false, "UNKNOWN", "Unknown coordinator Site: " + cleanCoord);
         }
         try {
             String url = resolved.get() + "/api/v1/transactions/" + UrlPathSupport.encodePathSegment(txId);
@@ -484,7 +484,7 @@ public class PeerCellClient implements Closeable {
         }
     }
 
-    private static String buildResourceApiPath(CellUri uri, String verb) {
+    private static String buildResourceApiPath(SiteUri uri, String verb) {
         var segs = uri.getResourceSegments();
         if (segs.size() <= 1) {
             return "/api/v1/resources";

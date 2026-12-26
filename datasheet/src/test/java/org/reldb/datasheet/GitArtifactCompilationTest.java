@@ -4,7 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 
 import java.io.File;
 import java.net.ServerSocket;
@@ -22,7 +22,7 @@ import java.util.concurrent.locks.LockSupport;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 /**
  * Integration tests for Milestone 1: Dynamic Git commit artifact compilation,
@@ -34,18 +34,18 @@ class GitArtifactCompilationTest {
             package org.reldb.datasheet.dynamic;
 
             import org.reldb.datasheet.sdk.ActionResponse;
-            import org.reldb.datasheet.sdk.CellContext;
-            import org.reldb.datasheet.sdk.CellPlugin;
+            import org.reldb.datasheet.sdk.SiteContext;
+            import org.reldb.datasheet.sdk.SitePlugin;
             import org.reldb.datasheet.sdk.TriggerEvent;
 
-            public class CustomMarginGuard implements CellPlugin {
+            public class CustomMarginGuard implements SitePlugin {
                 @Override
                 public String getName() {
                     return "CustomMarginGuard";
                 }
 
                 @Override
-                public void onAttach(CellContext context) {
+                public void onAttach(SiteContext context) {
                 }
 
                 @Override
@@ -63,7 +63,7 @@ class GitArtifactCompilationTest {
             package org.reldb.datasheet.dynamic;
 
             import org.reldb.datasheet.sdk.ActionResponse;
-            import org.reldb.datasheet.sdk.CellContext;
+            import org.reldb.datasheet.sdk.SiteContext;
             import org.reldb.datasheet.sdk.EndpointRequest;
             import org.reldb.datasheet.sdk.EndpointResponse;
             import org.reldb.datasheet.sdk.QueryResult;
@@ -74,7 +74,7 @@ class GitArtifactCompilationTest {
             import java.util.Map;
 
             public class WorkerGitQuotePlugin implements RestEndpointPlugin {
-                private CellContext context;
+                private SiteContext context;
 
                 @Override
                 public String getName() {
@@ -82,7 +82,7 @@ class GitArtifactCompilationTest {
                 }
 
                 @Override
-                public void onAttach(CellContext context) {
+                public void onAttach(SiteContext context) {
                     this.context = context;
                 }
 
@@ -97,7 +97,7 @@ class GitArtifactCompilationTest {
                     Object count = qr.getRows().isEmpty() ? 0 : qr.getRows().get(0).get("cnt");
                     Map<String, Object> body = new LinkedHashMap<>();
                     body.put("plugin", "WorkerGitQuotePlugin");
-                    body.put("cellId", context.getCellId());
+                    body.put("siteId", context.getSiteId());
                     body.put("inventoryCount", count);
                     return EndpointResponse.ok(body);
                 }
@@ -106,8 +106,8 @@ class GitArtifactCompilationTest {
 
     @Test
     void compilesTwoGitCommitsOfJavaPluginAndIsolatesByCommitHash(@TempDir Path tempDir) throws Exception {
-        CellConfig config = new CellConfig("git-art-cell", "127.0.0.1", 0, tempDir, true, null);
-        try (CellEngineServer server = new CellEngineServer(config);
+        SiteConfig config = new SiteConfig("git-art-cell", "127.0.0.1", 0, tempDir, true, null);
+        try (SiteEngineServer server = new SiteEngineServer(config);
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -216,10 +216,10 @@ class GitArtifactCompilationTest {
         Files.createDirectories(workerPluginDir);
 
         Path cellDir = tempDir.resolve("cell");
-        CellConfig config = new CellConfig("git-worker-cell", "127.0.0.1", 0, cellDir, true, null);
+        SiteConfig config = new SiteConfig("git-worker-site", "127.0.0.1", 0, cellDir, true, null);
 
         Process workerProc = null;
-        try (CellEngineServer server = new CellEngineServer(config);
+        try (SiteEngineServer server = new SiteEngineServer(config);
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -274,7 +274,7 @@ class GitArtifactCompilationTest {
             assertEquals(200, epCall.statusCode(), epCall.body());
             JsonNode epJson = JsonSupport.MAPPER.readTree(epCall.body());
             assertEquals("WorkerGitQuotePlugin", epJson.get("plugin").asText());
-            assertEquals("git-worker-cell", epJson.get("cellId").asText());
+            assertEquals("git-worker-site", epJson.get("siteId").asText());
             assertEquals(4, epJson.get("inventoryCount").asInt());
         } finally {
             if (workerProc != null) {
@@ -294,10 +294,10 @@ class GitArtifactCompilationTest {
             sdkClasses = Path.of("..", "sdk", "target", "classes").toAbsolutePath().normalize();
         }
         String cp = workerClasses + File.pathSeparator + sdkClasses + File.pathSeparator + System.getProperty("java.class.path");
-        ProcessBuilder pb = new ProcessBuilder(javaBin, "-cp", cp, "org.reldb.datasheet.worker.CellWorkerMain");
+        ProcessBuilder pb = new ProcessBuilder(javaBin, "-cp", cp, "org.reldb.datasheet.worker.SiteWorkerMain");
         pb.environment().put("DATASHEET_WORKER_PORT", String.valueOf(port));
-        pb.environment().put("DATASHEET_CELL_ID", "git-worker-cell");
-        pb.environment().put("DATASHEET_CELL_API_URL", cellApiUrl);
+        pb.environment().put("DATASHEET_SITE_ID", "git-worker-site");
+        pb.environment().put("DATASHEET_SITE_API_URL", cellApiUrl);
         pb.environment().put("DATASHEET_PLUGIN_DIR", pluginDir.toString());
         pb.redirectErrorStream(true);
         pb.redirectOutput(logFile.toFile());

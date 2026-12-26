@@ -6,9 +6,9 @@
 
 **The Datasheet** is a distributed, database-agnostic, editable grid and polyglot logic platform for building live data workbenches, APIs, reports, and standalone applications.
 
-Instead of splitting relational databases, spreadsheets, application UIs, reporting tools, REST APIs, and source control across separate stacks, The Datasheet brings them together inside a single collaborative workspace built on the **Uniform Cell Architecture**.
+Instead of splitting relational databases, spreadsheets, application UIs, reporting tools, REST APIs, and source control across separate stacks, The Datasheet brings them together inside a single collaborative workspace built on the **Uniform Site Architecture**.
 
-Whether you want to edit a SQLite or PostgreSQL table like a spreadsheet, generate a form-driven application for your team, publish analytical PDF and interactive HTML reports, or host validated REST endpoints backed by Java, Python, or Node.js logic, you use the same self-contained **Cell Engine**.
+Whether you want to edit a SQLite or PostgreSQL table like a spreadsheet, generate a form-driven application for your team, publish analytical PDF and interactive HTML reports, or host validated REST endpoints backed by Java, Python, or Node.js logic, you use the same self-contained **Site Engine**.
 
 ![The Datasheet workbench showing the Inventory SQL table](assets/screenshots/workbench-grid.png)
 
@@ -19,9 +19,9 @@ Whether you want to edit a SQLite or PostgreSQL table like a spreadsheet, genera
 - [Getting Started and First Tour](getting-started.md) — Build or download The Datasheet, launch it locally, and tour the seeded demo workspace.
 - [Tutorial: Building an Application](building-applications.md) — Step-by-step guide to creating an Equipment Lending Tracker with tables, lookups, Views, Forms, a Summary Report, and a deployable Application.
 - [Setting Up a Local Datasheet](local-setup.md) — Run locally as a desktop app, fat JAR, or daemon; manage workspaces; connect SQL, files, and REST APIs; and wire up AI assistants via MCP.
-- [Setting Up a Hosted Datasheet](hosted-setup.md) — Deploy a shared server behind HTTPS with OIDC/OAuth 2.0 or JWT IAM, granular RBAC, external IAM database storage, Dockerized workers, and multi-Cell sharing.
-- [Cell Logic, Plugins and Hosted APIs](cell-logic-and-apis.md) — Write validation hooks, hosted REST endpoints, form and report code-behind, programmatic datasources, and custom column types in Java, Python, or Node.js.
-- [Reference: CLI, Config, URIs and Shortcuts](reference.md) — Complete tables for command-line flags, environment variables, `ds://` URIs, filter syntax, keyboard shortcuts, `cell:system` tables, and troubleshooting.
+- [Setting Up a Hosted Datasheet](hosted-setup.md) — Deploy a shared server behind HTTPS with OIDC/OAuth 2.0 or JWT IAM, granular RBAC, external IAM database storage, Dockerized workers, and multi-Site sharing.
+- [Datasheet Logic, Plugins and Hosted APIs](logic-and-apis.md) — Write validation hooks, hosted REST endpoints, form and report code-behind, programmatic datasources, and custom column types in Java, Python, or Node.js.
+- [Reference: CLI, Config, URIs and Shortcuts](reference.md) — Complete tables for command-line flags, environment variables, `ds://` URIs, filter syntax, keyboard shortcuts, `site:system` tables, and troubleshooting.
 
 ## On This Page
 
@@ -48,11 +48,11 @@ Everything runs identically in every deployment, whether on an individual workst
 
 ## Three Core Ideas
 
-### 1. Uniform Cell Architecture
+### 1. Uniform Site Architecture
 
-Every instance of The Datasheet — whether a local desktop workbench, a background service, a dedicated app server, or a shared team host — runs the exact same **Cell Engine**. There is no separate "desktop edition" and "server edition" to reconcile when you move from prototyping to production.
+Every instance of The Datasheet — whether a local desktop workbench, a background service, a dedicated app server, or a shared team host — runs the exact same **Site Engine**. There is no separate "desktop edition" and "server edition" to reconcile when you move from prototyping to production.
 
-A single Cell can host multiple live **Datasheets** at once, exposing the same web workbench, REST API, real-time sync, hosted endpoints, and **Model Context Protocol (MCP)** server for AI assistants — or locking down cleanly to a focused end-user **Application Player**. Every Datasheet and resource shares a uniform `ds://` address, so linking data across workspaces or remote Cells works the same way as working locally.
+A single Site can host multiple live **Datasheets** at once, exposing the same web workbench, REST API, real-time sync, hosted endpoints, and **Model Context Protocol (MCP)** server for AI assistants — or locking down cleanly to a focused end-user **Application Player**. Every Datasheet and resource shares a uniform `ds://` address, so linking data across workspaces or remote Sites works the same way as working locally.
 
 ### 2. Unified Virtual Grid
 
@@ -61,11 +61,11 @@ Whether data lives in a relational database, a flat file, a web API, or custom c
 - **SQL Databases** — connect SQLite or H2 (both bundled), PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, or Sybase with tracked Liquibase schema migrations, native SQL views, stored procedures and functions, and an **Editable ERD**
 - **Files** — work directly with `.csv`, `.txt`, `.xls`, and `.xlsx` files without brittle import scripts
 - **External REST APIs** — connect JSON APIs manually or by importing an OpenAPI specification
-- **Linked `ds://` Feeds** — subscribe to live tables shared by other Datasheets or remote Cells
+- **Linked `ds://` Feeds** — subscribe to live tables shared by other Datasheets or remote Sites
 - **Programmatic Sources** — back tables with custom Java, Python, or Node.js plugins
 - **Git Repositories** — browse commits, branches, and source files as queryable grids
 - **Views & Migrations** — query and join across sources using SQL, a visual Relational Graph, or Query by Example (QBE) with optional runtime parameters, and copy/migrate tables or convert between Datasheet Views and SQL Views via Liquibase
-- **Workspace Artifacts & System Registries** — even Forms, Summary Reports, Applications, and internal Cell registries can be inspected and queried as grids (organized into collapsible hierarchical sidebar groups)
+- **Workspace Artifacts & System Registries** — even Forms, Summary Reports, Applications, and internal Site registries can be inspected and queried as grids (organized into collapsible hierarchical sidebar groups)
 
 ![Visual Relational Graph View editor for orders-pipeline](assets/screenshots/view-graph-editor.png)
 
@@ -85,30 +85,30 @@ Edit in the built-in Code Workbench or open the workspace directly in your own I
 
 | Term | Meaning |
 | --- | --- |
-| **Cell** | An autonomous instance of The Datasheet — identical in every deployment, whether on an individual workstation or shared server — that hosts one or more **Datasheets**. |
-| **Datasheet** | A workspace hosted by a Cell containing datasources, Views, Updates, Forms, Summary Reports, Applications, Cell Logic, hosted APIs, and shared resources. |
-| **Datasource** | A connected source of structured data — such as a relational database, file, external API, linked feed from another Cell, programmatic source, or repository — presented through a unified grid. |
+| **Site** | An autonomous instance of The Datasheet — identical in every deployment, whether on an individual workstation or shared server — that hosts one or more **Datasheets**. |
+| **Datasheet** | A workspace hosted by a Site containing datasources, Views, Updates, Forms, Summary Reports, Applications, Datasheet Logic, hosted APIs, and shared resources. |
+| **Datasource** | A connected source of structured data — such as a relational database, file, external API, linked feed from another Site, programmatic source, or repository — presented through a unified grid. |
 | **View** | A derived query across one or more datasources — live or materialized, and optionally parameterized — authored textually or visually. |
 | **Update** | A reusable, optionally parameterized write operation that inserts, merges, or deletes data across datasources, with preview support before changes are committed. |
 | **Form** | A grid-based user interface for viewing, entering, and acting on data, supporting input controls, formulas, master-detail subforms, lookups, API actions, and optional code-behind logic. |
 | **Summary Report** | A structured analytical report over one or more datasources or Views, supporting grouped sections, summaries and subtotals, narrative text, charts, and multi-format export. |
 | **Application** | A versioned, deployable end-user package built from a Datasheet's Forms and Summary Reports, presented as a focused application without exposing workbench or administration tools. |
-| **Cell Logic** | Version-controlled executable code within a Datasheet — such as validation hooks, dynamic lookups, custom data types, programmatic datasources, form and report code-behind, and hosted API handlers. |
-| **`ds://` URI** | A location-transparent address that uniquely identifies any Datasheet or resource hosted by a local or remote Cell. |
+| **Datasheet Logic** | Version-controlled executable code within a Datasheet — such as validation hooks, dynamic lookups, custom data types, programmatic datasources, form and report code-behind, and hosted API handlers. |
+| **`ds://` URI** | A location-transparent address that uniquely identifies any Datasheet or resource hosted by a local or remote Site. |
 
 Examples of `ds://` URIs you can paste straight into the location bar:
 
-- `ds://local-cell/datasheets/default` — open a Datasheet workspace
-- `ds://local-cell/datasheets/default/inventory/Inventory` — browse a SQL table grid
-- `ds://local-cell/datasheets/default/inventory/sql` — open an interactive SQL session
-- `ds://local-cell/datasheets/default/inventory/erd` — view and edit the database entity-relationship diagram
-- `ds://local-cell/datasheets/default/fulfillment/procedures/CalculateFreightQuote` — inspect and execute a stored function
-- `ds://local-cell/datasheets/default/file:regional-sales/regional-sales` — browse a CSV file datasource
-- `ds://local-cell/datasheets/default/views/inventory-stock-search?min_stock=50` — invoke a parameterized View
-- `ds://local-cell/datasheets/default/forms/order-entry-master-detail` — open a master-detail Form
-- `ds://local-cell/datasheets/default/reports/inventory-executive-summary` — open a Summary Report
-- `ds://local-cell/datasheets/default/apps/operations-portal` — inspect an Application
-- `ds://local-cell/datasheets/default/endpoints/quotes/SKU-1001?qty=4` — address a hosted REST endpoint
+- `ds://local-site/datasheets/default` — open a Datasheet workspace
+- `ds://local-site/datasheets/default/inventory/Inventory` — browse a SQL table grid
+- `ds://local-site/datasheets/default/inventory/sql` — open an interactive SQL session
+- `ds://local-site/datasheets/default/inventory/erd` — view and edit the database entity-relationship diagram
+- `ds://local-site/datasheets/default/fulfillment/procedures/CalculateFreightQuote` — inspect and execute a stored function
+- `ds://local-site/datasheets/default/file:regional-sales/regional-sales` — browse a CSV file datasource
+- `ds://local-site/datasheets/default/views/inventory-stock-search?min_stock=50` — invoke a parameterized View
+- `ds://local-site/datasheets/default/forms/order-entry-master-detail` — open a master-detail Form
+- `ds://local-site/datasheets/default/reports/inventory-executive-summary` — open a Summary Report
+- `ds://local-site/datasheets/default/apps/operations-portal` — inspect an Application
+- `ds://local-site/datasheets/default/endpoints/quotes/SKU-1001?qty=4` — address a hosted REST endpoint
 
 ## What You Can Build
 

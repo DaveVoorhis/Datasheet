@@ -3,7 +3,7 @@ import { apiJson, fetchSchemaColumnsForDatasourceTable, fetchTablesForDatasource
 import { collectAllDatasources } from "../shared/datasource-meta.js";
 import { createInlineFilterFieldBuilder, createRuntimeFilterController } from "../shared/filter-expression-builder.js";
 import { closeWorkspacePanel, els, openWorkspacePanel } from "./dom.js";
-import { clearWorkspaceGrid, collectUniqueGroups, loadCellInfo } from "./sidebar.js";
+import { clearWorkspaceGrid, collectUniqueGroups, loadSiteInfo } from "./sidebar.js";
 import { state } from "./state.js";
 import {
     confirmDestructiveAction,
@@ -225,7 +225,7 @@ async function downloadReportExportFormat(format) {
 }
 
 function collectAvailableDatasources() {
-    return collectAllDatasources(state.cellInfo, {
+    return collectAllDatasources(state.siteInfo, {
         includeGit: false,
         includeSystemChildren: false,
         includeCountsInViewsLabel: true
@@ -402,7 +402,7 @@ function renderReportEditorTabContent() {
                 <label class="form-field"><span>Group (optional)</span>
                     <input id="rpt-ed-group" type="text" list="reports-group-datalist" value="${escapeHtml(draft.group || "")}" placeholder="e.g. Sales/Invoicing">
                     <datalist id="reports-group-datalist">
-                        ${collectUniqueGroups(state.cellInfo?.reports || []).map(g => `<option value="${escapeHtml(g)}"></option>`).join("")}
+                        ${collectUniqueGroups(state.siteInfo?.reports || []).map(g => `<option value="${escapeHtml(g)}"></option>`).join("")}
                     </datalist>
                 </label>
                 <label class="form-field"><span>Primary Datasource</span>
@@ -1372,7 +1372,7 @@ async function saveReportFromEditor() {
         if (typeof appActions.refreshCodeWorkspaceState === "function") {
             await appActions.refreshCodeWorkspaceState({ includeFiles: true, includeGit: false });
         }
-        await loadCellInfo({ autoOpenDefault: false });
+        await loadSiteInfo({ autoOpenDefault: false });
         await openReportView(saved);
     } finally {
         gridDesigner?.closeDrawers();
@@ -1403,7 +1403,7 @@ async function deleteActiveOrEditingReport(targetId) {
     if (state.activeView?.kind === "report" && state.activeView.id.toLowerCase() === targetId.toLowerCase()) {
         clearWorkspaceGrid({ clearLastDisplayed: true });
     }
-    await loadCellInfo({ autoOpenDefault: false });
+    await loadSiteInfo({ autoOpenDefault: false });
     showBanner("ok", `Deleted report '${targetId}'.`);
 }
 
@@ -1426,7 +1426,7 @@ async function duplicateEditingReport() {
     gridDesigner?.closeDrawers();
     gridDesigner?.hidePreview();
     closeWorkspacePanel(els.reportEditorPanel);
-    await loadCellInfo({ autoOpenDefault: false });
+    await loadSiteInfo({ autoOpenDefault: false });
     await openReportView(dup);
     showBanner("ok", `Created duplicate report '${dup.id}'.`);
 }
@@ -1443,14 +1443,14 @@ export function wireReportsEvents() {
     });
     els.editReportBtn?.addEventListener("click", () => {
         if (state.activeView?.kind !== "report") return;
-        const r = (state.cellInfo?.reports || []).find(
+        const r = (state.siteInfo?.reports || []).find(
             x => String(x.id || "").toLowerCase() === String(state.activeView.id || "").toLowerCase()
         ) || state.activeView.meta;
         if (r) void openReportEditor(r);
     });
     els.reportCodeBtn?.addEventListener("click", () => {
         if (state.activeView?.kind !== "report") return;
-        const r = (state.cellInfo?.reports || []).find(
+        const r = (state.siteInfo?.reports || []).find(
             x => String(x.id || "").toLowerCase() === String(state.activeView.id || "").toLowerCase()
         ) || state.activeView.meta;
         if (r) void appActions.openCodeForReport?.(r);

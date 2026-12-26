@@ -16,7 +16,7 @@ import org.reldb.datasheet.report.ReportChart;
 import org.reldb.datasheet.report.ReportDefinition;
 import org.reldb.datasheet.report.ReportSection;
 import org.reldb.datasheet.util.InMemoryGridQueryEngine;
-import org.reldb.datasheet.sdk.CellUri;
+import org.reldb.datasheet.sdk.SiteUri;
 import org.reldb.datasheet.sdk.ColumnMetadata;
 import org.reldb.datasheet.sdk.QueryResult;
 import org.reldb.datasheet.sdk.TableMetadata;
@@ -41,7 +41,7 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class ApplicationService {
 
-    private final String cellId;
+    private final String siteId;
     private final ApplicationCatalog catalog;
     private final FormCatalog formCatalog;
     @Setter
@@ -50,11 +50,11 @@ public class ApplicationService {
     private volatile ReportCatalog reportCatalog;
 
     public ApplicationService(
-            String cellId,
+            String siteId,
             ApplicationCatalog catalog,
             FormCatalog formCatalog,
             ReportCatalog reportCatalog) {
-        this(cellId, catalog, formCatalog);
+        this(siteId, catalog, formCatalog);
         this.reportCatalog = reportCatalog;
     }
 
@@ -1208,7 +1208,7 @@ public class ApplicationService {
         String encodedDs = org.reldb.datasheet.util.UrlPathSupport.encodePathSegment(datasheetId);
         String encodedApp = org.reldb.datasheet.util.UrlPathSupport.encodePathSegment(app.id());
         row.put("launchPath", "/datasheets/" + encodedDs + "/apps/" + encodedApp);
-        row.put("uri", CellUri.forApp(cellId, datasheetId, app.id()).toString());
+        row.put("uri", SiteUri.forApp(siteId, datasheetId, app.id()).toString());
         row.put("properties", app.properties().isEmpty() ? null : app.properties());
         row.put("icon", app.icon());
         row.put("iconUrl", app.hasIcon()
@@ -1361,7 +1361,7 @@ public class ApplicationService {
             return Optional.empty();
         }
         try {
-            CellUri parsed = CellUri.parse(rawUri);
+            SiteUri parsed = SiteUri.parse(rawUri);
             if (parsed.isFormUri() && parsed.getFormId() != null) {
                 return Optional.of(FormDefinition.normalizeId(parsed.getFormId()));
             }
@@ -1375,7 +1375,7 @@ public class ApplicationService {
             return Optional.empty();
         }
         try {
-            CellUri parsed = CellUri.parse(rawUri);
+            SiteUri parsed = SiteUri.parse(rawUri);
             if (parsed.isReportUri() && parsed.getReportId() != null) {
                 return Optional.of(ReportDefinition.normalizeId(parsed.getReportId()));
             }

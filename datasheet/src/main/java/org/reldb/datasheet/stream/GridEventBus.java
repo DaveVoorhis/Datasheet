@@ -24,7 +24,7 @@ public class GridEventBus {
         void close();
     }
 
-    private final String cellId;
+    private final String siteId;
     private final AtomicLong sequence = new AtomicLong(0);
     private final List<Consumer<GridChangeEvent>> subscribers = new CopyOnWriteArrayList<>();
 
@@ -53,7 +53,7 @@ public class GridEventBus {
             String txId) {
         GridChangeEvent event = new GridChangeEvent(
                 sequence.incrementAndGet(),
-                cellId,
+                siteId,
                 (datasheetId == null || datasheetId.isBlank()) ? null : datasheetId.trim(),
                 eventType,
                 datasourceId,
@@ -75,7 +75,7 @@ public class GridEventBus {
         publishForDatasheet(datasheetId, eventType, datasourceId, tableName, null, null, null);
     }
 
-    public void publishCellEvent(String eventType, String datasourceId, String tableName, String txId) {
+    public void publishSiteEvent(String eventType, String datasourceId, String tableName, String txId) {
         publishForDatasheet(null, eventType, datasourceId, tableName, null, null, txId);
     }
 
@@ -85,7 +85,7 @@ public class GridEventBus {
 
     public GridEventBus forDatasheet(String datasheetId) {
         GridEventBus parent = this;
-        return new GridEventBus(cellId) {
+        return new GridEventBus(siteId) {
             @Override
             public Subscription subscribe(Consumer<GridChangeEvent> listener) {
                 return parent.subscribe(listener);

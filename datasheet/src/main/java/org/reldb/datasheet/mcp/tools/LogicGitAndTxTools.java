@@ -29,7 +29,7 @@ import static org.reldb.datasheet.mcp.McpArgs.optText;
 import static org.reldb.datasheet.mcp.McpArgs.requireText;
 
 /**
- * MCP tools for CellLogic hooks, Git-as-a-Database files, plugin artifact builds, polyglot workers, and 2PC transactions.
+ * MCP tools for Datasheet Logic hooks, Git-as-a-Database files, plugin artifact builds, polyglot workers, and 2PC transactions.
  */
 @RequiredArgsConstructor
 public class LogicGitAndTxTools implements McpToolModule {
@@ -40,15 +40,15 @@ public class LogicGitAndTxTools implements McpToolModule {
     public void register(Consumer<ToolSpec> registrar) {
         registrar.accept(new ToolSpec(
                 "manage_plugin_hook",
-                "Manage CellPlugin Hooks",
-                "List available CellPlugins and active table/column hooks, register a new validation/logic hook, or remove an existing hook.",
+                "Manage SitePlugin Hooks",
+                "List available SitePlugins and active table/column hooks, register a new validation/logic hook, or remove an existing hook.",
                 schema(Map.of(
                         "action", enumProp("Operation to perform", List.of("list", "register", "delete")),
                         "hookId", prop("string", "Hook ID (required for delete, optional for register)"),
                         "datasourceId", prop("string", "Target datasource ID (required for register)"),
                         "tableName", prop("string", "Target table name (required for register)"),
                         "columnName", prop("string", "Optional column name (omit for row-level hook)"),
-                        "pluginName", prop("string", "CellPlugin name (required for register)"),
+                        "pluginName", prop("string", "SitePlugin name (required for register)"),
                         "className", prop("string", "Optional plugin class name"),
                         "gitRepo", prop("string", "Optional Git repo name"),
                         "gitCommitHash", prop("string", "Optional Git commit hash"),
@@ -60,7 +60,7 @@ public class LogicGitAndTxTools implements McpToolModule {
         registrar.accept(new ToolSpec(
                 "git_file",
                 "Git-as-a-Database File Operations",
-                "List, read, or commit files in a Cell Git repository (e.g. 'code' or 'ops-policies'). Committing 'endpoints.json' automatically hot-reloads hosted REST endpoints.",
+                "List, read, or commit files in a Site Git repository (e.g. 'code' or 'ops-policies'). Committing 'endpoints.json' automatically hot-reloads hosted REST endpoints.",
                 schema(Map.of(
                         "action", enumProp("Operation to perform", List.of("list", "read", "commit")),
                         "repo", prop("string", "Git repository name (default: 'code')"),
@@ -90,7 +90,7 @@ public class LogicGitAndTxTools implements McpToolModule {
         registrar.accept(new ToolSpec(
                 "manage_workers",
                 "Manage Polyglot Runtime Workers",
-                "List, register, or remove polyglot worker nodes (jvm-container, python, js) in this Cell's worker pool.",
+                "List, register, or remove polyglot worker nodes (jvm-container, python, js) in this Site's worker pool.",
                 schema(Map.of(
                         "action", enumProp("Operation to perform (default: list)", List.of("list", "register", "remove")),
                         "id", prop("string", "Worker ID (required for remove; optional for register)"),
@@ -109,7 +109,7 @@ public class LogicGitAndTxTools implements McpToolModule {
                                 "begin", "enlist", "prepare", "commit", "rollback", "get", "list",
                                 "recover", "wal_status", "compact_wal")),
                         "txId", prop("string", "Transaction ID (required for enlist/prepare/commit/rollback/get)"),
-                        "participantUri", prop("string", "Participant Cell base URL or local:<dsId> branch (required for enlist)")
+                        "participantUri", prop("string", "Participant Site base URL or local:<dsId> branch (required for enlist)")
                 ), List.of("action")),
                 writeHints(true),
                 this::handleManageTransactions));
@@ -141,7 +141,7 @@ public class LogicGitAndTxTools implements McpToolModule {
     private Map<String, Object> handleManageCodeWorkspace(JsonNode args) throws Exception {
         CodeWorkspaceManager cwm = ctx.getCodeWorkspaceManager();
         if (cwm == null) {
-            throw new IllegalStateException("CodeWorkspaceManager is not configured on this Cell");
+            throw new IllegalStateException("CodeWorkspaceManager is not configured on this Site");
         }
         String action = requireText(args, "action").toLowerCase(Locale.ROOT);
         return switch (action) {
@@ -275,7 +275,7 @@ public class LogicGitAndTxTools implements McpToolModule {
         ctx.requireAdmin();
         var artifactService = ctx.getArtifactService();
         if (artifactService == null) {
-            throw new IllegalStateException("GitArtifactService is not configured on this Cell");
+            throw new IllegalStateException("GitArtifactService is not configured on this Site");
         }
         String rawRepo = optText(args, "repo");
         String repo = rawRepo == null ? "code" : rawRepo;
@@ -296,7 +296,7 @@ public class LogicGitAndTxTools implements McpToolModule {
     private Map<String, Object> handleManageWorkers(JsonNode args) {
         var workerPool = ctx.getWorkerPool();
         if (workerPool == null) {
-            throw new IllegalStateException("WorkerPoolRegistry is not configured on this Cell");
+            throw new IllegalStateException("WorkerPoolRegistry is not configured on this Site");
         }
         String action = requireText(args, "action").toLowerCase(Locale.ROOT);
         return switch (action) {
@@ -326,7 +326,7 @@ public class LogicGitAndTxTools implements McpToolModule {
     private Map<String, Object> handleManageTransactions(JsonNode args) {
         var txCoordinator = ctx.getTxCoordinator();
         if (txCoordinator == null) {
-            throw new IllegalStateException("TransactionCoordinator is not configured on this Cell");
+            throw new IllegalStateException("TransactionCoordinator is not configured on this Site");
         }
         if (ctx.isAuthEnabled()) {
             ctx.requireAdmin();

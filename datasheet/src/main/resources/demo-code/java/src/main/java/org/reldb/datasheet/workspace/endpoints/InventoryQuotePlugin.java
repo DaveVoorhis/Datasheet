@@ -1,7 +1,7 @@
 package org.reldb.datasheet.workspace.endpoints;
 
 import org.reldb.datasheet.sdk.ActionResponse;
-import org.reldb.datasheet.sdk.CellContext;
+import org.reldb.datasheet.sdk.SiteContext;
 import org.reldb.datasheet.sdk.EndpointRequest;
 import org.reldb.datasheet.sdk.EndpointResponse;
 import org.reldb.datasheet.sdk.LookupOption;
@@ -15,22 +15,22 @@ import java.util.Map;
 
 /**
  * Sample {@link RestEndpointPlugin} demonstrating RESTful {@code GET}, {@code POST},
- * {@code PUT}, and {@code PATCH} endpoints backed by the {@link CellContext} membrane.
+ * {@code PUT}, and {@code PATCH} endpoints backed by the {@link SiteContext} membrane.
  *
  * <p>Supported operations:</p>
  * <ul>
  *     <li>{@code GET} with path parameter {@code sku} and optional query parameters {@code qty}, {@code discount}:
  *         computes an itemized price quote from the {@code Inventory} table.</li>
  *     <li>{@code PATCH} or {@code PUT} with path parameter {@code sku} and JSON body {@code {"price": ...}}:
- *         updates the item's price via {@link CellContext#updateRow}, ensuring hooks such as
+ *         updates the item's price via {@link SiteContext#updateRow}, ensuring hooks such as
  *         {@code PriceGuardPlugin} are enforced identically to Grid UI edits.</li>
  *     <li>{@code POST} with JSON body {@code {"sku": ..., "name": ..., ...}}:
- *         inserts a new item via {@link CellContext#insertRow} and returns HTTP {@code 201}.</li>
+ *         inserts a new item via {@link SiteContext#insertRow} and returns HTTP {@code 201}.</li>
  * </ul>
  */
 public class InventoryQuotePlugin implements RestEndpointPlugin {
 
-    private volatile CellContext context;
+    private volatile SiteContext context;
 
     @Override
     public String getName() {
@@ -38,14 +38,14 @@ public class InventoryQuotePlugin implements RestEndpointPlugin {
     }
 
     @Override
-    public void onAttach(CellContext context) {
+    public void onAttach(SiteContext context) {
         this.context = context;
     }
 
     @Override
     public EndpointResponse handleRequest(EndpointRequest request) {
         if (context == null) {
-            return EndpointResponse.error(500, "Plugin not attached to a CellContext");
+            return EndpointResponse.error(500, "Plugin not attached to a SiteContext");
         }
         String method = request.getMethod();
         return switch (method) {
@@ -93,7 +93,7 @@ public class InventoryQuotePlugin implements RestEndpointPlugin {
         double total = round2(subtotal * (1.0 - discount));
 
         Map<String, Object> quote = new LinkedHashMap<>();
-        quote.put("cellId", context.getCellId());
+        quote.put("siteId", context.getSiteId());
         quote.put("sku", qr.getValue(0, "sku").asString());
         quote.put("name", qr.getValue(0, "name").asString());
         quote.put("unitPrice", unitPrice);
@@ -103,7 +103,7 @@ public class InventoryQuotePlugin implements RestEndpointPlugin {
         quote.put("total", total);
         quote.put("inStock", stock >= qty);
         quote.put("availableStock", stock);
-        return EndpointResponse.ok(quote).withHeader("X-Datasheet-Cell", context.getCellId());
+        return EndpointResponse.ok(quote).withHeader("X-Datasheet-Site", context.getSiteId());
     }
 
     private EndpointResponse handleUpdatePrice(EndpointRequest request) {

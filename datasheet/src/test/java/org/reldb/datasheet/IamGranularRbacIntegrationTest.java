@@ -4,9 +4,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.iam.JwtVerifier;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -32,7 +32,7 @@ class IamGranularRbacIntegrationTest {
 
     @Test
     void enforcesGranularPermissionsDenyOverridesFilteringSessionsAndLifecycle(@TempDir Path tempDir) throws Exception {
-        CellConfig cfg = new CellConfig("cell-rbac", "127.0.0.1", 0, tempDir.resolve("cell"), true, null)
+        SiteConfig cfg = new SiteConfig("cell-rbac", "127.0.0.1", 0, tempDir.resolve("cell"), true, null)
                 .withAuth(true, SECRET, null, null, "https://issuer.local", "ds");
         long now = Instant.now().getEpochSecond();
         String adminTok = JwtVerifier.signHs256(SECRET, Map.of(
@@ -44,7 +44,7 @@ class IamGranularRbacIntegrationTest {
         String appUserTok = JwtVerifier.signHs256(SECRET, Map.of(
                 "sub", "appuser", "iss", "https://issuer.local", "aud", "ds", "exp", now + 600, "roles", List.of("app-ops-app-user")));
 
-        try (CellEngineServer server = new CellEngineServer(cfg);
+        try (SiteEngineServer server = new SiteEngineServer(cfg);
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String base = "http://127.0.0.1:" + server.getActualPort();

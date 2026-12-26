@@ -4,12 +4,12 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * The entry point for application logic ("Cell Logic") hosted within a Datasheet Cell.
+ * The entry point for application logic ("Datasheet Logic") hosted within a Datasheet Site.
  *
- * <p>Implementations may be packaged in a JAR, versioned in a Cell's Git repository,
+ * <p>Implementations may be packaged in a JAR, versioned in a Datasheet's Git repository,
  * and executed either in-process or inside an isolated runtime container.</p>
  */
-public interface CellPlugin {
+public interface SitePlugin {
 
     /**
      * Human-readable unique identifier for this plugin. Defaults to the simple class name.
@@ -27,12 +27,12 @@ public interface CellPlugin {
     }
 
     /**
-     * Called when the Cell Engine (or containerized worker) initializes the plugin.
+     * Called when the Site Engine (or containerized worker) initializes the plugin.
      *
      * @param context membrane API providing access to data sources, metadata,
-     *                distributed transactions, and remote Cells
+     *                distributed transactions, and remote Sites
      */
-    void onAttach(CellContext context);
+    void onAttach(SiteContext context);
 
     /**
      * Triggered when a grid or data operation occurs (e.g., cell update, row insert, delete).

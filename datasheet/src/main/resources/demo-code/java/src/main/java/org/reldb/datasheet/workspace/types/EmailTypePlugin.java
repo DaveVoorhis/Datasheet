@@ -1,6 +1,6 @@
 package org.reldb.datasheet.workspace.types;
 
-import org.reldb.datasheet.sdk.CellContext;
+import org.reldb.datasheet.sdk.SiteContext;
 import org.reldb.datasheet.sdk.DatasheetType;
 import org.reldb.datasheet.sdk.DatasheetTypeDefinition;
 import org.reldb.datasheet.sdk.DatasheetTypePlugin;
@@ -37,7 +37,7 @@ public class EmailTypePlugin implements DatasheetTypePlugin {
     }
 
     @Override
-    public void onAttach(CellContext context) {
+    public void onAttach(SiteContext context) {
         // Stateless validator/formatter
     }
 

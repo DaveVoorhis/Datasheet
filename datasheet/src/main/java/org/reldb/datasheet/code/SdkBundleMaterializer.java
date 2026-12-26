@@ -7,7 +7,7 @@ import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import lombok.extern.slf4j.Slf4j;
 import org.reldb.datasheet.server.EngineVersion;
 import org.reldb.datasheet.util.FileTreeSupport;
-import org.reldb.datasheet.sdk.CellPlugin;
+import org.reldb.datasheet.sdk.SitePlugin;
 import org.reldb.datasheet.sdk.SdkVersion;
 
 import java.io.IOException;
@@ -46,7 +46,7 @@ public class SdkBundleMaterializer {
     private static final String DEFAULT_JACKSON_VERSION = "2.21.10";
 
     private static final String PYTHON_TYPES_PY = """
-            \"""TypedDict contracts matching the Datasheet Cell SDK HTTP worker payloads.\"""
+            \"""TypedDict contracts matching the Datasheet SDK HTTP worker payloads.\"""
 
             from typing import Any, Dict, List, Optional, TypedDict
 
@@ -206,7 +206,7 @@ public class SdkBundleMaterializer {
     private static final String PYTHON_INIT_PY = """
             \"""Datasheet Python SDK (auto-provisioned locally in code/.sdk/python).\"""
 
-            from .cell_context import RestCellContext
+            from .site_context import RestCellContext, RestSiteContext
             from .types import (
                 ActionResponse,
                 DatasheetTypeRequest,
@@ -223,6 +223,7 @@ public class SdkBundleMaterializer {
             )
 
             __all__ = [
+                "RestSiteContext",
                 "RestCellContext",
                 "TriggerEvent",
                 "ActionResponse",
@@ -242,9 +243,9 @@ public class SdkBundleMaterializer {
     private static final String JS_INDEX_JS = """
             "use strict";
 
-            const { RestCellContext } = require("./cell-context");
+            const { RestSiteContext, RestCellContext } = require("./site-context");
 
-            module.exports = { RestCellContext };
+            module.exports = { RestSiteContext, RestCellContext };
             """;
 
     private static final String JS_INDEX_DTS = """
@@ -413,8 +414,10 @@ public class SdkBundleMaterializer {
                 definitions?: Array<Record<string, unknown>>;
             }
 
-            export declare class RestCellContext {
-                constructor(cellId: string, cellApiBaseUrl: string, defaultDatasourceId?: string | null, authToken?: string | null);
+            export declare class RestSiteContext {
+                constructor(siteId: string, siteApiBaseUrl: string, defaultDatasourceId?: string | null, authToken?: string | null);
+                getSiteId(): string;
+                /** @deprecated Use getSiteId() */
                 getCellId(): string;
                 joinTransaction(txId: string | null): void;
                 getActiveTransactionId(): string | null;
@@ -423,7 +426,12 @@ public class SdkBundleMaterializer {
                 insertRow(tableName: string, values: Record<string, unknown>, datasourceId?: string | null): Promise<ActionResponse>;
                 updateRow(tableName: string, rowKey: string, updates: Record<string, unknown>, datasourceId?: string | null): Promise<ActionResponse>;
                 deleteRow(tableName: string, rowKey: string, datasourceId?: string | null): Promise<ActionResponse>;
+                callRemoteSite(siteUri: string, fn: string, payload?: unknown): Promise<Record<string, unknown>>;
+                /** @deprecated Use callRemoteSite() */
+                callRemoteCell(cellUri: string, fn: string, payload?: unknown): Promise<Record<string, unknown>>;
             }
+            /** @deprecated Use RestSiteContext */
+            export declare const RestCellContext: typeof RestSiteContext;
             """;
 
     /**
@@ -445,7 +453,8 @@ public class SdkBundleMaterializer {
         if (Files.isRegularFile(markerFile)
                 && Files.isRegularFile(sdkJarPath)
                 && Files.isRegularFile(sdkPomPath)
-                && Files.isRegularFile(pyPkgDir.resolve("cell_context.py"))
+                && Files.isRegularFile(pyPkgDir.resolve("site_context.py"))
+                && Files.isRegularFile(jsPkgDir.resolve("site-context.js"))
                 && Files.isRegularFile(jsPkgDir.resolve("index.d.ts"))
                 && Files.isRegularFile(libDir.resolve(sdkJarPath.getFileName().toString()))) {
             String current = Files.readString(markerFile, StandardCharsets.UTF_8);
@@ -478,28 +487,28 @@ public class SdkBundleMaterializer {
 
         // 5. Python SDK
         String pyContext = loadBundledOrRepoFile(
-                BUNDLE_PREFIX + "workers/python/cell_context.py",
-                "worker-python/cell_context.py");
+                BUNDLE_PREFIX + "workers/python/site_context.py",
+                "worker-python/site_context.py");
         FileTreeSupport.writeStringAtomically(pyPkgDir.resolve("__init__.py"), PYTHON_INIT_PY);
-        FileTreeSupport.writeStringAtomically(pyPkgDir.resolve("cell_context.py"), pyContext);
+        FileTreeSupport.writeStringAtomically(pyPkgDir.resolve("site_context.py"), pyContext);
         FileTreeSupport.writeStringAtomically(pyPkgDir.resolve("types.py"), PYTHON_TYPES_PY);
 
         // 6. JS SDK
         String jsContext = loadBundledOrRepoFile(
-                BUNDLE_PREFIX + "workers/js/cell-context.js",
-                "worker-js/cell-context.js");
+                BUNDLE_PREFIX + "workers/js/site-context.js",
+                "worker-js/site-context.js");
         String jsPkgJson = """
                 {
                   "name": "datasheet-sdk",
                   "version": "%s",
-                  "description": "Datasheet Cell SDK for Node.js plugins (provisioned locally)",
+                  "description": "Datasheet SDK for Node.js plugins (provisioned locally)",
                   "main": "index.js",
                   "types": "index.d.ts"
                 }
                 """.formatted(sdkVersion);
         FileTreeSupport.writeStringAtomically(jsPkgDir.resolve("package.json"), jsPkgJson);
         FileTreeSupport.writeStringAtomically(jsPkgDir.resolve("index.js"), JS_INDEX_JS);
-        FileTreeSupport.writeStringAtomically(jsPkgDir.resolve("cell-context.js"), jsContext);
+        FileTreeSupport.writeStringAtomically(jsPkgDir.resolve("site-context.js"), jsContext);
         FileTreeSupport.writeStringAtomically(jsPkgDir.resolve("index.d.ts"), JS_INDEX_DTS);
 
         FileTreeSupport.writeStringAtomically(markerFile, expectedMarker);
@@ -625,7 +634,7 @@ public class SdkBundleMaterializer {
         if (copyClasspathResourceIfPresent(resource, destJar)) {
             return;
         }
-        Path codeSourcePath = resolveCodeSourcePath(CellPlugin.class);
+        Path codeSourcePath = resolveCodeSourcePath(SitePlugin.class);
         if (codeSourcePath != null && Files.isRegularFile(codeSourcePath)
                 && codeSourcePath.getFileName().toString().startsWith("datasheet-sdk-")) {
             Files.copy(codeSourcePath, destJar, java.nio.file.StandardCopyOption.REPLACE_EXISTING);

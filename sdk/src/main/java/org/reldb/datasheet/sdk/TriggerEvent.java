@@ -13,7 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * Describes a data or grid event dispatched to a {@link CellPlugin}.
+ * Describes a data or grid event dispatched to a {@link SitePlugin}.
  */
 @Getter
 @EqualsAndHashCode

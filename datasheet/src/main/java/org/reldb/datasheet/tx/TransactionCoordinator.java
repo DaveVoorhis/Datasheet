@@ -4,7 +4,7 @@ import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.reldb.datasheet.iam.IamContext;
 import org.reldb.datasheet.iam.IamPrincipal;
-import org.reldb.datasheet.peer.PeerCellClient;
+import org.reldb.datasheet.peer.PeerSiteClient;
 import org.reldb.datasheet.stream.GridEventBus;
 
 import javax.transaction.xa.Xid;
@@ -26,11 +26,11 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
 
 /**
- * Two-Phase Commit (2PC) coordinator and participant handler hosted on each Cell,
+ * Two-Phase Commit (2PC) coordinator and participant handler hosted on each Site,
  * backed by an optional durable CRC32-framed {@link TxWriteAheadLog} for crash recovery.
  *
  * <p>Coordinates both local {@link TxBranchManager} JDBC/{@code XAResource} branches
- * and remote peer Cells via {@code /api/v1/transactions/participant/:txId/{prepare,commit,rollback}}.</p>
+ * and remote peer Sites via {@code /api/v1/transactions/participant/:txId/{prepare,commit,rollback}}.</p>
  */
 @Slf4j
 public class TransactionCoordinator implements AutoCloseable {
@@ -52,11 +52,11 @@ public class TransactionCoordinator implements AutoCloseable {
             Map<String, Integer> untrackedXaBranchCounts) {
     }
 
-    private final String cellId;
+    private final String siteId;
     private final TxWriteAheadLog wal;
     private final Map<String, DistributedTransaction> transactions = new ConcurrentHashMap<>();
     private final ScheduledExecutorService reaper = Executors.newSingleThreadScheduledExecutor(r -> {
-        Thread t = new Thread(r, "cell-tx-reaper");
+        Thread t = new Thread(r, "site-tx-reaper");
         t.setDaemon(true);
         return t;
     });
@@ -65,18 +65,18 @@ public class TransactionCoordinator implements AutoCloseable {
     private volatile BiConsumer<String, DistributedTransaction.State> beforePhase2Hook;
 
     @Setter
-    private volatile PeerCellClient peerClient;
+    private volatile PeerSiteClient peerClient;
     @Setter
     private volatile TxBranchManager branchManager;
     @Setter
     private volatile GridEventBus eventBus;
 
-    public TransactionCoordinator(String cellId) {
-        this(cellId, null);
+    public TransactionCoordinator(String siteId) {
+        this(siteId, null);
     }
 
-    public TransactionCoordinator(String cellId, Path walDir) {
-        this.cellId = cellId;
+    public TransactionCoordinator(String siteId, Path walDir) {
+        this.siteId = siteId;
         this.wal = walDir == null ? null : new TxWriteAheadLog(walDir);
     }
 
@@ -234,14 +234,14 @@ public class TransactionCoordinator implements AutoCloseable {
                         }
                     } else if (tx.isRecoveredFromWal() && state == DistributedTransaction.State.PREPARED) {
                         scanned++;
-                        String coordId = tx.getCoordinatorCellId();
+                        String coordId = tx.getCoordinatorSiteId();
                         if (peerClient != null
                                 && coordId != null
                                 && !coordId.isBlank()
                                 && !UNKNOWN_COORDINATOR.equals(coordId)
-                                && (cellId == null || !cellId.equalsIgnoreCase(coordId))) {
+                                && (siteId == null || !siteId.equalsIgnoreCase(coordId))) {
                             tx.incrementRecoveryAttempts();
-                            PeerCellClient.TxDecisionResponse dec = peerClient.queryTxDecision(coordId, tx.getTxId());
+                            PeerSiteClient.TxDecisionResponse dec = peerClient.queryTxDecision(coordId, tx.getTxId());
                             if (dec.reachable()) {
                                 String decState = dec.state() == null ? "" : dec.state().trim().toUpperCase(Locale.ROOT);
                                 if ("COMMITTED".equals(decState) || "COMMITTING".equals(decState)) {
@@ -310,7 +310,7 @@ public class TransactionCoordinator implements AutoCloseable {
     public DistributedTransaction begin() {
         ensureReaperStarted();
         String txId = "tx-" + UUID.randomUUID();
-        DistributedTransaction tx = new DistributedTransaction(txId, cellId, DistributedTransaction.Role.COORDINATOR);
+        DistributedTransaction tx = new DistributedTransaction(txId, siteId, DistributedTransaction.Role.COORDINATOR);
         IamPrincipal principal = IamContext.currentPrincipal();
         if (principal != null && principal.subject() != null && !principal.subject().isBlank()) {
             tx.setOwnerSubject(principal.subject());
@@ -392,7 +392,7 @@ public class TransactionCoordinator implements AutoCloseable {
                     continue;
                 }
                 if (peerClient != null) {
-                    PeerCellClient.ParticipantPhaseResponse resp = peerClient.sendTxParticipantPhase(participant, txId, "prepare");
+                    PeerSiteClient.ParticipantPhaseResponse resp = peerClient.sendTxParticipantPhase(participant, txId, "prepare");
                     if (!resp.ok()) {
                         tx.setParticipantState(participant, DistributedTransaction.ParticipantStatus.FAILED);
                         String reason = "Participant '" + participant + "' prepare failed: " + resp.message();
@@ -515,7 +515,7 @@ public class TransactionCoordinator implements AutoCloseable {
                 continue;
             }
             if (peerClient != null) {
-                PeerCellClient.ParticipantPhaseResponse resp = peerClient.sendTxParticipantPhase(participant, txId, "commit");
+                PeerSiteClient.ParticipantPhaseResponse resp = peerClient.sendTxParticipantPhase(participant, txId, "commit");
                 if (!resp.ok()) {
                     tx.setParticipantState(participant, DistributedTransaction.ParticipantStatus.FAILED);
                     if (commitError == null) {
@@ -546,7 +546,7 @@ public class TransactionCoordinator implements AutoCloseable {
         tx.markCommitted();
         appendWal(TxWalRecord.RecordType.TX_COMMITTED, tx);
         if (eventBus != null) {
-            eventBus.publishCellEvent("TX_COMMITTED", null, null, txId);
+            eventBus.publishSiteEvent("TX_COMMITTED", null, null, txId);
         }
         return tx;
     }
@@ -641,7 +641,7 @@ public class TransactionCoordinator implements AutoCloseable {
             boolean mustConfirm = requireRemoteConfirm || currentStatus == DistributedTransaction.ParticipantStatus.PREPARED;
             if (peerClient != null) {
                 try {
-                    PeerCellClient.ParticipantPhaseResponse resp = peerClient.sendTxParticipantPhase(participant, txId, "rollback");
+                    PeerSiteClient.ParticipantPhaseResponse resp = peerClient.sendTxParticipantPhase(participant, txId, "rollback");
                     if (!resp.ok()) {
                         if (mustConfirm) {
                             tx.setParticipantState(participant, DistributedTransaction.ParticipantStatus.FAILED);
@@ -686,7 +686,7 @@ public class TransactionCoordinator implements AutoCloseable {
         tx.markRolledBack(reason);
         appendWal(TxWalRecord.RecordType.TX_ROLLED_BACK, tx);
         if (eventBus != null) {
-            eventBus.publishCellEvent("TX_ROLLED_BACK", null, null, txId);
+            eventBus.publishSiteEvent("TX_ROLLED_BACK", null, null, txId);
         }
         return tx;
     }
@@ -803,7 +803,7 @@ public class TransactionCoordinator implements AutoCloseable {
 
     // ==================== Participant-side 2PC Callbacks ====================
 
-    public Map<String, Object> prepareParticipant(String txId, String coordinatorCellId) {
+    public Map<String, Object> prepareParticipant(String txId, String coordinatorSiteId) {
         ensureReaperStarted();
         DistributedTransaction existing = transactions.get(txId);
         if (existing == null && (branchManager == null || !branchManager.hasBranches(txId))) {
@@ -813,9 +813,9 @@ public class TransactionCoordinator implements AutoCloseable {
             }
             return participantResponse(txId, "READ_ONLY", "READ_ONLY");
         }
-        String effectiveCoordinator = (coordinatorCellId == null || coordinatorCellId.isBlank())
+        String effectiveCoordinator = (coordinatorSiteId == null || coordinatorSiteId.isBlank())
                 ? UNKNOWN_COORDINATOR
-                : coordinatorCellId.trim();
+                : coordinatorSiteId.trim();
         DistributedTransaction tx = transactions.computeIfAbsent(
                 txId,
                 id -> new DistributedTransaction(id, effectiveCoordinator, DistributedTransaction.Role.PARTICIPANT));
@@ -884,7 +884,7 @@ public class TransactionCoordinator implements AutoCloseable {
                 branchManager.commit(txId);
             }
             if (hadBranches && eventBus != null) {
-                eventBus.publishCellEvent("TX_COMMITTED", null, null, txId);
+                eventBus.publishSiteEvent("TX_COMMITTED", null, null, txId);
             }
             return participantResponse(txId, "COMMITTED", "COMMITTED");
         }
@@ -965,7 +965,7 @@ public class TransactionCoordinator implements AutoCloseable {
         tx.markCommitted();
         appendWal(TxWalRecord.RecordType.TX_COMMITTED, tx);
         if (hadWork && eventBus != null) {
-            eventBus.publishCellEvent("TX_COMMITTED", null, null, txId);
+            eventBus.publishSiteEvent("TX_COMMITTED", null, null, txId);
         }
     }
 
@@ -1051,7 +1051,7 @@ public class TransactionCoordinator implements AutoCloseable {
         tx.markRolledBack(reason);
         appendWal(TxWalRecord.RecordType.TX_ROLLED_BACK, tx);
         if (eventBus != null) {
-            eventBus.publishCellEvent("TX_ROLLED_BACK", null, null, txId);
+            eventBus.publishSiteEvent("TX_ROLLED_BACK", null, null, txId);
         }
     }
 
@@ -1095,7 +1095,7 @@ public class TransactionCoordinator implements AutoCloseable {
         if (peerClient != null) {
             for (String remote : preparedRemote) {
                 try {
-                    PeerCellClient.ParticipantPhaseResponse resp = peerClient.sendTxParticipantPhase(remote, txId, "rollback");
+                    PeerSiteClient.ParticipantPhaseResponse resp = peerClient.sendTxParticipantPhase(remote, txId, "rollback");
                     if (resp.ok()) {
                         tx.setParticipantState(remote, DistributedTransaction.ParticipantStatus.ROLLED_BACK);
                     } else {
@@ -1118,7 +1118,7 @@ public class TransactionCoordinator implements AutoCloseable {
         tx.markRolledBack(reason);
         appendWal(TxWalRecord.RecordType.TX_ROLLED_BACK, tx);
         if (eventBus != null) {
-            eventBus.publishCellEvent("TX_ROLLED_BACK", null, null, txId);
+            eventBus.publishSiteEvent("TX_ROLLED_BACK", null, null, txId);
         }
     }
 
@@ -1209,7 +1209,7 @@ public class TransactionCoordinator implements AutoCloseable {
     private Map<String, Object> participantResponse(String txId, String vote, String status) {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("txId", txId);
-        out.put("cellId", cellId);
+        out.put("siteId", siteId);
         out.put("vote", vote);
         out.put("status", status);
         return out;
@@ -1228,7 +1228,7 @@ public class TransactionCoordinator implements AutoCloseable {
 
     private boolean isLocalParticipant(String participantUri) {
         return isLocalBranchParticipant(participantUri)
-                || (cellId != null && cellId.equalsIgnoreCase(participantUri));
+                || (siteId != null && siteId.equalsIgnoreCase(participantUri));
     }
 
     private DistributedTransaction require(String txId) {

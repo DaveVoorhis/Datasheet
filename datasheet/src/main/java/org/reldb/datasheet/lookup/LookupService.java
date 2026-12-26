@@ -7,7 +7,7 @@ import org.reldb.datasheet.execution.LogicExecutor;
 import org.reldb.datasheet.iam.IamService;
 import org.reldb.datasheet.provider.DataProviderRegistry;
 import org.reldb.datasheet.provider.GridDataProvider;
-import org.reldb.datasheet.sdk.CellContext;
+import org.reldb.datasheet.sdk.SiteContext;
 import org.reldb.datasheet.sdk.ColumnLookupMetadata;
 import org.reldb.datasheet.sdk.ColumnMetadata;
 import org.reldb.datasheet.sdk.DatasheetType;
@@ -250,7 +250,7 @@ public class LookupService {
         if (iamService != null) {
             iamService.requirePluginPermission(lookup.pluginName(), "invoke");
         }
-        CellContext ctx = mutationService.createContext(datasourceId, null);
+        SiteContext ctx = mutationService.createContext(datasourceId, null);
         Map<String, Object> params = new LinkedHashMap<>();
         if (rowContext != null) {
             params.putAll(rowContext);

@@ -22,7 +22,7 @@ function loadPersistedColOrders() {
 export const state = {
     currentDatasheetId: null,
     /** @type {any} */
-    cellInfo: null,
+    siteInfo: null,
     /** @type {any} */
     activeView: null, // { kind: 'sql'|'rest'|'rest-ops'|'endpoints'|'system'|'git'|'ds', id, table, meta }
     showSystemDatasources: readStorage("datasheet.showSystemDatasources", "false") === "true",

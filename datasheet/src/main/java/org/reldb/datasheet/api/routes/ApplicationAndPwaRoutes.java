@@ -59,7 +59,7 @@ public class ApplicationAndPwaRoutes implements RouteModule {
         router.get(RouterSupport.DS_PREFIX + "/api/v1/applications/standalone").blockingHandler(s.blockingDs(this::handleGetStandaloneApplication), false);
         router.post(RouterSupport.DS_PREFIX + "/api/v1/applications").blockingHandler(s.blockingDs(this::handleCreateApplication), false);
         router.post(RouterSupport.DS_PREFIX + "/api/v1/applications/icon/generate").blockingHandler(s.blockingDs(this::handleGenerateAppIconPreview), false);
-        router.post("/api/v1/applications/deploy").blockingHandler(s.blocking(this::handleCellDeployApplication), false);
+        router.post("/api/v1/applications/deploy").blockingHandler(s.blocking(this::handleSiteDeployApplication), false);
         router.post(RouterSupport.DS_PREFIX + "/api/v1/applications/deploy").blockingHandler(s.blockingDs(this::handleDeployApplication), false);
         router.get(RouterSupport.DS_PREFIX + "/api/v1/applications/tables").blockingHandler(s.blockingDs(this::handleListAppCatalogTables), false);
         router.get(RouterSupport.DS_PREFIX + "/api/v1/applications/tables/:table/schema").blockingHandler(s.blockingDs(this::handleAppCatalogSchema), false);
@@ -111,7 +111,7 @@ public class ApplicationAndPwaRoutes implements RouteModule {
                 : s.datasheetManager.getDefaultDatasheetId();
     }
 
-    private void handleCellDeployApplication(RoutingContext ctx) {
+    private void handleSiteDeployApplication(RoutingContext ctx) {
         String targetDsId = ctx.queryParams().get("targetDatasheetId");
         if (targetDsId == null || targetDsId.isBlank()) {
             try {
@@ -346,10 +346,6 @@ public class ApplicationAndPwaRoutes implements RouteModule {
     }
 
     private Optional<ApplicationDefinition> resolvePublicApp(RoutingContext ctx, DatasheetRuntime rt, String requestedAppId) {
-        if (rt.getApplicationService() == null) {
-            JsonSupport.sendError(ctx, 503, "ApplicationService unavailable");
-            return Optional.empty();
-        }
         String standaloneAppId = s.config.standaloneAppId();
         if (standaloneAppId != null) {
             if (requestedAppId == null
@@ -637,9 +633,6 @@ public class ApplicationAndPwaRoutes implements RouteModule {
     }
 
     private boolean isHostedEndpointAllowedInStandalone(DatasheetRuntime rt, String fullPath, HttpMethod method, String standaloneAppId) {
-        if (rt.getApplicationService() == null || rt.getApplicationCatalog() == null) {
-            return false;
-        }
         boolean isRead = HttpMethod.GET.equals(method) || HttpMethod.HEAD.equals(method);
         if (isStandaloneAppReadOnly(rt, standaloneAppId) && !isRead) {
             return false;
@@ -697,8 +690,7 @@ public class ApplicationAndPwaRoutes implements RouteModule {
     }
 
     private boolean isRestOperationAllowedInStandalone(DatasheetRuntime rt, String standaloneAppId, String restId, String opName, boolean ro) {
-        if (restId == null || restId.isBlank() || opName == null || opName.isBlank()
-                || rt.getApplicationService() == null || rt.getApplicationCatalog() == null) {
+        if (restId == null || restId.isBlank() || opName == null || opName.isBlank()) {
             return false;
         }
         Optional<ApplicationDefinition> appOpt = rt.getApplicationCatalog().find(standaloneAppId);
@@ -796,7 +788,7 @@ public class ApplicationAndPwaRoutes implements RouteModule {
     }
 
     private boolean isViewAllowedInStandalone(DatasheetRuntime rt, String appId, String viewId) {
-        if (viewId == null || viewId.isBlank() || rt.getApplicationService() == null || rt.getApplicationCatalog() == null) {
+        if (viewId == null || viewId.isBlank()) {
             return false;
         }
         Optional<ApplicationDefinition> appOpt = rt.getApplicationCatalog().find(appId);
@@ -814,7 +806,7 @@ public class ApplicationAndPwaRoutes implements RouteModule {
     }
 
     private boolean isTableAllowedInStandalone(DatasheetRuntime rt, String appId, String datasourceId, String tableName) {
-        if (datasourceId == null || tableName == null || rt.getApplicationService() == null || rt.getApplicationCatalog() == null) {
+        if (datasourceId == null || tableName == null) {
             return false;
         }
         Optional<ApplicationDefinition> appOpt = rt.getApplicationCatalog().find(appId);
@@ -886,7 +878,7 @@ public class ApplicationAndPwaRoutes implements RouteModule {
             addTableKey(allowed, "views", viewName);
         }
         // Include registered lookup targets referenced by any allowed table
-        if (rt.getLookupRegistry() != null && !allowed.isEmpty()) {
+        if (!allowed.isEmpty()) {
             List<ColumnLookupConfig> allLookups = rt.getLookupRegistry().listAll();
             for (ColumnLookupConfig lkp : allLookups) {
                 if (lkp != null && allowed.contains(canonicalTableKey(lkp.datasourceId(), lkp.tableName()))) {
@@ -918,16 +910,10 @@ public class ApplicationAndPwaRoutes implements RouteModule {
     }
 
     private boolean isStandaloneAppReadOnly(DatasheetRuntime rt, String appId) {
-        if (rt.getApplicationCatalog() == null) {
-            return false;
-        }
         return rt.getApplicationCatalog().find(appId).map(ApplicationDefinition::isReadOnly).orElse(false);
     }
 
     private boolean isFormAllowedInStandalone(DatasheetRuntime rt, String appId, String requestedFormId) {
-        if (rt.getApplicationService() == null || rt.getApplicationCatalog() == null) {
-            return false;
-        }
         Optional<ApplicationDefinition> appOpt = rt.getApplicationCatalog().find(appId);
         if (appOpt.isEmpty()) {
             return false;
@@ -938,9 +924,6 @@ public class ApplicationAndPwaRoutes implements RouteModule {
     }
 
     private boolean isReportAllowedInStandalone(DatasheetRuntime rt, String appId, String requestedReportId) {
-        if (rt.getApplicationService() == null || rt.getApplicationCatalog() == null) {
-            return false;
-        }
         Optional<ApplicationDefinition> appOpt = rt.getApplicationCatalog().find(appId);
         if (appOpt.isEmpty()) {
             return false;
@@ -951,8 +934,7 @@ public class ApplicationAndPwaRoutes implements RouteModule {
     }
 
     private boolean isUpdateAllowedInStandalone(DatasheetRuntime rt, String appId, String requestedUpdateId) {
-        if (requestedUpdateId == null || requestedUpdateId.isBlank()
-                || rt.getApplicationService() == null || rt.getApplicationCatalog() == null) {
+        if (requestedUpdateId == null || requestedUpdateId.isBlank()) {
             return false;
         }
         Optional<ApplicationDefinition> appOpt = rt.getApplicationCatalog().find(appId);
@@ -973,10 +955,6 @@ public class ApplicationAndPwaRoutes implements RouteModule {
     }
 
     private void handleListApplications(RoutingContext ctx, DatasheetRuntime rt) {
-        if (rt.getApplicationService() == null) {
-            JsonSupport.sendError(ctx, 503, "ApplicationService unavailable");
-            return;
-        }
         List<Map<String, Object>> filtered = s.buildApplicationSummaries(rt).stream()
                 .filter(a -> s.canReadResource(IamResourceType.APPLICATION, String.valueOf(a.get("id"))))
                 .toList();
@@ -986,10 +964,6 @@ public class ApplicationAndPwaRoutes implements RouteModule {
     private void handleGetStandaloneApplication(RoutingContext ctx, DatasheetRuntime rt) {
         if (s.config.standaloneAppId() == null) {
             JsonSupport.sendJson(ctx, 200, Map.of("standaloneMode", false));
-            return;
-        }
-        if (rt.getApplicationService() == null) {
-            JsonSupport.sendError(ctx, 503, "ApplicationService unavailable");
             return;
         }
         try {
@@ -1005,10 +979,6 @@ public class ApplicationAndPwaRoutes implements RouteModule {
     }
 
     private void handleGetApplication(RoutingContext ctx, DatasheetRuntime rt) {
-        if (rt.getApplicationService() == null) {
-            JsonSupport.sendError(ctx, 503, "ApplicationService unavailable");
-            return;
-        }
         String id = ctx.pathParam("id");
         try {
             s.iamService.requireResourcePermission(IamResourceType.APPLICATION, id, IamAction.READ);
@@ -1022,10 +992,6 @@ public class ApplicationAndPwaRoutes implements RouteModule {
     }
 
     private void handleCreateApplication(RoutingContext ctx, DatasheetRuntime rt) {
-        if (rt.getApplicationService() == null) {
-            JsonSupport.sendError(ctx, 503, "ApplicationService unavailable");
-            return;
-        }
         try {
             s.iamService.requireResourcePermission(IamResourceType.APPLICATION, "*", IamAction.ALTER);
             JsonNode body = JsonSupport.readBodyTree(ctx);
@@ -1051,10 +1017,6 @@ public class ApplicationAndPwaRoutes implements RouteModule {
     }
 
     private void handleUpdateApplication(RoutingContext ctx, DatasheetRuntime rt) {
-        if (rt.getApplicationService() == null) {
-            JsonSupport.sendError(ctx, 503, "ApplicationService unavailable");
-            return;
-        }
         String id = ctx.pathParam("id");
         try {
             s.iamService.requireResourcePermission(IamResourceType.APPLICATION, id, IamAction.ALTER);
@@ -1104,10 +1066,6 @@ public class ApplicationAndPwaRoutes implements RouteModule {
     }
 
     private void handleRenameApplication(RoutingContext ctx, DatasheetRuntime rt) {
-        if (rt.getApplicationService() == null) {
-            JsonSupport.sendError(ctx, 503, "ApplicationService unavailable");
-            return;
-        }
         String oldId = ctx.pathParam("id");
         try {
             s.iamService.requireResourcePermission(IamResourceType.APPLICATION, oldId, IamAction.ALTER);
@@ -1139,10 +1097,6 @@ public class ApplicationAndPwaRoutes implements RouteModule {
     }
 
     private void handleDuplicateApplication(RoutingContext ctx, DatasheetRuntime rt) {
-        if (rt.getApplicationService() == null) {
-            JsonSupport.sendError(ctx, 503, "ApplicationService unavailable");
-            return;
-        }
         String sourceId = ctx.pathParam("id");
         try {
             s.iamService.requireResourcePermission(IamResourceType.APPLICATION, sourceId, IamAction.READ);
@@ -1171,10 +1125,6 @@ public class ApplicationAndPwaRoutes implements RouteModule {
     }
 
     private void handleDeleteApplication(RoutingContext ctx, DatasheetRuntime rt) {
-        if (rt.getApplicationService() == null) {
-            JsonSupport.sendError(ctx, 503, "ApplicationService unavailable");
-            return;
-        }
         String id = ctx.pathParam("id");
         try {
             s.iamService.requireResourcePermission(IamResourceType.APPLICATION, id, IamAction.DELETE);
@@ -1202,10 +1152,6 @@ public class ApplicationAndPwaRoutes implements RouteModule {
     }
 
     private void handleGetAppIcon(RoutingContext ctx, DatasheetRuntime rt) {
-        if (rt.getApplicationService() == null) {
-            JsonSupport.sendError(ctx, 503, "ApplicationService unavailable");
-            return;
-        }
         String id = ctx.pathParam("id");
         try {
             ApplicationDefinition app = rt.getApplicationService().getApplication(id);
@@ -1289,10 +1235,6 @@ public class ApplicationAndPwaRoutes implements RouteModule {
     }
 
     private void handleUploadAppIcon(RoutingContext ctx, DatasheetRuntime rt) {
-        if (rt.getApplicationService() == null) {
-            JsonSupport.sendError(ctx, 503, "ApplicationService unavailable");
-            return;
-        }
         String id = ctx.pathParam("id");
         try {
             s.iamService.requireAdmin();
@@ -1337,10 +1279,6 @@ public class ApplicationAndPwaRoutes implements RouteModule {
     }
 
     private void handleGenerateAppIcon(RoutingContext ctx, DatasheetRuntime rt) {
-        if (rt.getApplicationService() == null) {
-            JsonSupport.sendError(ctx, 503, "ApplicationService unavailable");
-            return;
-        }
         String id = ctx.pathParam("id");
         try {
             s.iamService.requireAdmin();
@@ -1395,10 +1333,6 @@ public class ApplicationAndPwaRoutes implements RouteModule {
     }
 
     private void handleDeleteAppIcon(RoutingContext ctx, DatasheetRuntime rt) {
-        if (rt.getApplicationService() == null) {
-            JsonSupport.sendError(ctx, 503, "ApplicationService unavailable");
-            return;
-        }
         String id = ctx.pathParam("id");
         try {
             s.iamService.requireResourcePermission(IamResourceType.APPLICATION, id, IamAction.ALTER);
@@ -1431,10 +1365,6 @@ public class ApplicationAndPwaRoutes implements RouteModule {
     }
 
     private void handleGetApplicationRuntime(RoutingContext ctx, DatasheetRuntime rt) {
-        if (rt.getApplicationService() == null) {
-            JsonSupport.sendError(ctx, 503, "ApplicationService unavailable");
-            return;
-        }
         String id = ctx.pathParam("id");
         try {
             s.iamService.requireResourcePermission(IamResourceType.APPLICATION, id, IamAction.READ);
@@ -1449,12 +1379,10 @@ public class ApplicationAndPwaRoutes implements RouteModule {
                 }
             }
             List<Map<String, Object>> updates = new ArrayList<>();
-            if (rt.getUpdateCatalog() != null && rt.getUpdateService() != null) {
-                for (String updateId : resolved.referencedUpdateIds()) {
-                    if (s.canReadResource(IamResourceType.UPDATE, updateId)) {
-                        rt.getUpdateCatalog().findEntry(updateId)
-                                .ifPresent(entry -> updates.add(rt.getUpdateService().summaryMap(entry)));
-                    }
+            for (String updateId : resolved.referencedUpdateIds()) {
+                if (s.canReadResource(IamResourceType.UPDATE, updateId)) {
+                    rt.getUpdateCatalog().findEntry(updateId)
+                            .ifPresent(entry -> updates.add(rt.getUpdateService().summaryMap(entry)));
                 }
             }
             List<FormDefinition> visibleForms = resolved.forms().stream()
@@ -1466,9 +1394,9 @@ public class ApplicationAndPwaRoutes implements RouteModule {
             boolean effectiveReadOnly = app.isReadOnly()
                     || (s.iamService.isAuthEnabled() && !s.iamService.hasResourcePermission(
                             s.iamService.currentPrincipalOrDefault(), IamResourceType.APPLICATION, app.id(), IamAction.WRITE));
-            List<DatasheetTypeDefinition> types = rt.getTypeService() != null ? rt.getTypeService().listAllTypes() : List.of();
+            List<DatasheetTypeDefinition> types = rt.getTypeService().listAllTypes();
             Map<String, Object> out = new LinkedHashMap<>();
-            out.put("cellId", s.config.cellId());
+            out.put("siteId", s.config.siteId());
             out.put("standaloneMode", s.config.standaloneAppId() != null);
             if (s.config.standaloneAppId() != null) {
                 out.put("standaloneAppId", s.config.standaloneAppId());
@@ -1497,10 +1425,6 @@ public class ApplicationAndPwaRoutes implements RouteModule {
     }
 
     private void handleReleaseApplication(RoutingContext ctx, DatasheetRuntime rt) {
-        if (rt.getApplicationService() == null) {
-            JsonSupport.sendError(ctx, 503, "ApplicationService unavailable");
-            return;
-        }
         String id = ctx.pathParam("id");
         try {
             s.iamService.requireResourcePermission(IamResourceType.APPLICATION, id, IamAction.ALTER);
@@ -1519,7 +1443,7 @@ public class ApplicationAndPwaRoutes implements RouteModule {
             ApplicationService.ReleaseResult res = rt.getApplicationService().releaseApplication(
                     id, bump, explicitVersion, notes, channel, target, forceBump);
             String codeCommitHash = null;
-            if (pinCode && rt.getCodeWorkspaceManager() != null) {
+            if (pinCode) {
                 codeCommitHash = rt.getCodeWorkspaceManager()
                         .commitSnapshotIfDirty("Release " + res.version())
                         .orElse(null);
@@ -1550,10 +1474,6 @@ public class ApplicationAndPwaRoutes implements RouteModule {
     }
 
     private void handleListAppReleases(RoutingContext ctx, DatasheetRuntime rt) {
-        if (rt.getApplicationService() == null) {
-            JsonSupport.sendError(ctx, 503, "ApplicationService unavailable");
-            return;
-        }
         String id = ctx.pathParam("id");
         try {
             s.iamService.requireResourcePermission(IamResourceType.APPLICATION, id, IamAction.READ);
@@ -1626,7 +1546,7 @@ public class ApplicationAndPwaRoutes implements RouteModule {
     }
 
     private void handleExportAppBundle(RoutingContext ctx, DatasheetRuntime rt) {
-        if (rt.getApplicationPackageService() == null || rt.getApplicationService() == null) {
+        if (rt.getApplicationPackageService() == null) {
             JsonSupport.sendError(ctx, 503, "ApplicationPackageService unavailable");
             return;
         }
@@ -1650,7 +1570,7 @@ public class ApplicationAndPwaRoutes implements RouteModule {
     }
 
     private void handleExportAppStandalone(RoutingContext ctx, DatasheetRuntime rt) {
-        if (rt.getApplicationPackageService() == null || rt.getApplicationService() == null) {
+        if (rt.getApplicationPackageService() == null) {
             JsonSupport.sendError(ctx, 503, "ApplicationPackageService unavailable");
             return;
         }
@@ -1758,16 +1678,16 @@ public class ApplicationAndPwaRoutes implements RouteModule {
         try {
             s.iamService.requireResourcePermission(IamResourceType.APPLICATION, id, IamAction.ALTER);
             JsonNode body = JsonSupport.readBodyTree(ctx);
-            String targetCellUrl = RouterSupport.firstText(body, "targetCellUrl", "baseUrl");
-            if (targetCellUrl == null || targetCellUrl.isBlank()) {
-                String peerCellId = RouterSupport.firstText(body, "peerCellId", "cellId");
-                if (peerCellId != null && !peerCellId.isBlank()) {
-                    targetCellUrl = rt.getCellRegistry().resolveBaseUrl(peerCellId.trim())
-                            .orElseThrow(() -> new IllegalArgumentException("Unknown peer Cell: " + peerCellId));
+            String targetSiteUrl = RouterSupport.firstText(body, "targetSiteUrl", "targetCellUrl", "baseUrl");
+            if (targetSiteUrl == null || targetSiteUrl.isBlank()) {
+                String peerSiteId = RouterSupport.firstText(body, "peerSiteId", "siteId", "peerCellId", "cellId");
+                if (peerSiteId != null && !peerSiteId.isBlank()) {
+                    targetSiteUrl = rt.getSiteRegistry().resolveBaseUrl(peerSiteId.trim())
+                            .orElseThrow(() -> new IllegalArgumentException("Unknown peer Site: " + peerSiteId));
                 }
             }
-            if (targetCellUrl == null || targetCellUrl.isBlank()) {
-                JsonSupport.sendError(ctx, 400, "Either 'targetCellUrl' or 'peerCellId' is required");
+            if (targetSiteUrl == null || targetSiteUrl.isBlank()) {
+                JsonSupport.sendError(ctx, 400, "Either 'targetSiteUrl' or 'peerSiteId' is required");
                 return;
             }
             String bearerToken = RouterSupport.firstText(body, "bearerToken", "token");
@@ -1781,8 +1701,8 @@ public class ApplicationAndPwaRoutes implements RouteModule {
                     RouterSupport.firstText(body, "targetDatasheetId"),
                     body.path("overwrite").asBoolean(false),
                     body.path("activate").asBoolean(true));
-            Map<String, Object> result = rt.getApplicationPackageService().deployToRemoteCell(
-                    id, targetCellUrl, bearerToken, options, redactSecrets, bump, notes, forceBump);
+            Map<String, Object> result = rt.getApplicationPackageService().deployToRemoteSite(
+                    id, targetSiteUrl, bearerToken, options, redactSecrets, bump, notes, forceBump);
             if (result.containsKey("release")) {
                 if (s.eventBus != null) {
                     s.eventBus.publishForDatasheet(rt.getId(), "APP_SAVED", ApplicationSchemas.APPLICATIONS_DATASOURCE_ID,
@@ -1827,10 +1747,6 @@ public class ApplicationAndPwaRoutes implements RouteModule {
     }
 
     private void handleListPerAppTables(RoutingContext ctx, DatasheetRuntime rt) {
-        if (rt.getApplicationService() == null) {
-            JsonSupport.sendError(ctx, 503, "ApplicationService unavailable");
-            return;
-        }
         String dsId = ApplicationSchemas.APP_PREFIX + ApplicationDefinition.normalizeId(ctx.pathParam("id"));
         try {
             s.iamService.requireResourcePermission(IamResourceType.APPLICATION, ctx.pathParam("id"), IamAction.READ);

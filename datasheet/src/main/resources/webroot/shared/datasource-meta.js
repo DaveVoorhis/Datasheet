@@ -14,11 +14,11 @@
  */
 
 /**
- * Collects a normalized, deduplicated list of available datasources from `cellInfo`.
+ * Collects a normalized, deduplicated list of available datasources from `siteInfo`.
  * Derived views are consolidated under the single `"views"` datasource entry so
  * selectors never collapse multiple views into a single mislabeled option.
  *
- * @param {any} cellInfo
+ * @param {any} siteInfo
  * @param {{
  *   includeGit?: boolean,
  *   includeSystemChildren?: boolean,
@@ -27,14 +27,14 @@
  * }} [options]
  * @returns {DatasourceCatalogEntry[]}
  */
-export function collectAllDatasources(cellInfo, options = {}) {
+export function collectAllDatasources(siteInfo, options = {}) {
     const {
         includeGit = false,
         includeSystemChildren = true,
         excludeDerivedId = null,
         includeCountsInViewsLabel = false
     } = options;
-    const info = cellInfo || {};
+    const info = siteInfo || {};
     /** @type {DatasourceCatalogEntry[]} */
     const out = [];
     const seen = new Set();
@@ -69,7 +69,7 @@ export function collectAllDatasources(cellInfo, options = {}) {
         const id = ext.datasourceId || `ds:${ext.id}`;
         push({
             id,
-            label: `${id} (ds://${ext.cellId ? ` · ${ext.cellId}` : ""})`,
+            label: `${id} (ds://${(ext.siteId || ext.cellId) ? ` · ${ext.siteId || ext.cellId}` : ""})`,
             kind: "DS",
             tables: ext.tables || [],
             queryable: Boolean(ext.allowQuery)
@@ -124,7 +124,7 @@ export function collectAllDatasources(cellInfo, options = {}) {
     }
 
     if (info.systemDatasource) {
-        const sysId = info.systemDatasource.id || "cell:system";
+        const sysId = info.systemDatasource.id || "site:system";
         push({
             id: sysId,
             label: `${sysId} (System)`,
@@ -134,7 +134,7 @@ export function collectAllDatasources(cellInfo, options = {}) {
         });
     }
     for (const sysDs of info.systemDatasources || []) {
-        if (!sysDs?.id || sysDs.id === "cell:system") continue;
+        if (!sysDs?.id || sysDs.id === "site:system" || sysDs.id === "cell:system") continue;
         push({
             id: sysDs.id,
             label: `${sysDs.id} (System)`,

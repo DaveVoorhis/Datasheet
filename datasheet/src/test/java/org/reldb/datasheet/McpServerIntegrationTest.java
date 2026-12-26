@@ -5,7 +5,7 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.mcp.McpStdioTransport;
 
 import java.io.BufferedReader;
@@ -29,14 +29,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 class McpServerIntegrationTest {
 
     @Test
     void mcpStreamableHttpCreatesManagesAndUsesDatasheets(@TempDir Path tempDir) throws Exception {
-        CellConfig config = new CellConfig("mcp-cell", "127.0.0.1", 0, tempDir, true, null);
-        try (CellEngineServer server = new CellEngineServer(config);
+        SiteConfig config = new SiteConfig("mcp-cell", "127.0.0.1", 0, tempDir, true, null);
+        try (SiteEngineServer server = new SiteEngineServer(config);
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -44,7 +44,7 @@ class McpServerIntegrationTest {
 
             // 0. Cell info advertises MCP endpoints
             HttpResponse<String> cellInfoRes = http.send(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/cell/info")).GET().build(),
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/site/info")).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, cellInfoRes.statusCode());
             JsonNode cellInfo = JsonSupport.MAPPER.readTree(cellInfoRes.body());
@@ -246,8 +246,8 @@ class McpServerIntegrationTest {
         mockApi.start();
         String mockBaseUrl = "http://127.0.0.1:" + mockApi.getAddress().getPort();
 
-        try (CellEngineServer cellA = new CellEngineServer(new CellConfig("cell-a", "127.0.0.1", 0, tempDir.resolve("a"), true, null));
-             CellEngineServer cellB = new CellEngineServer(new CellConfig("cell-b", "127.0.0.1", 0, tempDir.resolve("b"), false, null));
+        try (SiteEngineServer cellA = new SiteEngineServer(new SiteConfig("site-a", "127.0.0.1", 0, tempDir.resolve("a"), true, null));
+             SiteEngineServer cellB = new SiteEngineServer(new SiteConfig("site-b", "127.0.0.1", 0, tempDir.resolve("b"), false, null));
              HttpClient http = HttpClient.newHttpClient()) {
             cellA.start();
             cellB.start();
@@ -289,11 +289,11 @@ class McpServerIntegrationTest {
             JsonNode discovered = callTool(http, mcpB, null, 4, "discover_peer_resources", Map.of(
                     "target", "http://127.0.0.1:" + cellA.getActualPort()));
             assertFalse(discovered.path("isError").asBoolean());
-            assertEquals("cell-a", discovered.path("structuredContent").path("cellId").asText());
+            assertEquals("site-a", discovered.path("structuredContent").path("siteId").asText());
 
             JsonNode linked = callTool(http, mcpB, null, 5, "link_ds_resource", Map.of(
                     "id", "shared-inv",
-                    "resourceUri", "ds://cell-a/datasheets/default/resources/inv-share",
+                    "resourceUri", "ds://site-a/datasheets/default/resources/inv-share",
                     "peerBaseUrl", "http://127.0.0.1:" + cellA.getActualPort()));
             assertFalse(linked.path("isError").asBoolean());
             assertEquals("ds:shared-inv", linked.path("structuredContent").path("datasourceId").asText());
@@ -532,6 +532,8 @@ class McpServerIntegrationTest {
                     {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}
                     {"jsonrpc":"2.0","method":"notifications/initialized"}
                     {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_datasources","arguments":{}}}
+                    {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_site_info","arguments":{}}}
+                    {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_cell_info","arguments":{}}}
                     """;
             ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
             McpStdioTransport stdio = new McpStdioTransport(
@@ -541,9 +543,13 @@ class McpServerIntegrationTest {
             stdio.run();
 
             String[] lines = outBuf.toString(StandardCharsets.UTF_8).trim().split("\\R");
-            assertEquals(2, lines.length); // notification produces no output
-            assertEquals("cell-a", JsonSupport.MAPPER.readTree(lines[1])
-                    .path("result").path("structuredContent").path("cellId").asText());
+            assertEquals(4, lines.length); // notification produces no output
+            assertEquals("site-a", JsonSupport.MAPPER.readTree(lines[1])
+                    .path("result").path("structuredContent").path("siteId").asText());
+            assertEquals("site-a", JsonSupport.MAPPER.readTree(lines[2])
+                    .path("result").path("structuredContent").path("siteId").asText());
+            assertEquals("site-a", JsonSupport.MAPPER.readTree(lines[3])
+                    .path("result").path("structuredContent").path("siteId").asText());
         } finally {
             mockApi.stop(0);
         }

@@ -14,7 +14,7 @@ import {
 import { apiJson } from "./api.js";
 import { canAddColumns } from "./view-state.js";
 import { openSqlTable, reloadActiveViewRows } from "./views-loader.js";
-import { clearWorkspaceGrid, loadCellInfo } from "./sidebar.js";
+import { clearWorkspaceGrid, loadSiteInfo } from "./sidebar.js";
 import { runWithRenameLiveGuard } from "./iam-stream-logic.js";
 
 export function renderSqlTablesPicker() {
@@ -113,7 +113,7 @@ export async function includeAllSqlTables() {
             state.sqlSelectedTables = new Set(res.data.tables || state.sqlDiscoveredTables);
             els.sqlTestResult.className = "inline-status ok";
             els.sqlTestResult.textContent = `Automatically including all ${state.sqlDiscoveredTables.length} existing table(s).`;
-            await loadCellInfo();
+            await loadSiteInfo();
         } else {
             els.sqlTestResult.className = "inline-status error";
             els.sqlTestResult.textContent = res.data?.error || `Sync failed (${res.status})`;
@@ -228,7 +228,7 @@ export async function renameSqlDatasource() {
     const finalId = res.data.bareNewId || res.data.newId || newId;
     migrateDatasourceViewStateKeys(["sql"], editingId, finalId);
     closeWorkspacePanel(els.sqlModal);
-    await loadCellInfo({ autoOpenDefault: !wasActive });
+    await loadSiteInfo({ autoOpenDefault: !wasActive });
     if (wasActiveSql && activeTable) {
         await openSqlTable(finalId, activeTable);
     } else if (wasActiveErd) {
@@ -308,7 +308,7 @@ export async function submitConnectSql() {
         return;
     }
     closeWorkspacePanel(els.sqlModal);
-    await loadCellInfo();
+    await loadSiteInfo();
     if (editingId && state.activeView && state.activeView.kind === "sql" && state.activeView.id === editingId) {
         await reloadActiveViewRows();
     } else if (editingId && state.activeView && state.activeView.kind === "erd" && state.activeView.id === editingId) {
@@ -341,13 +341,13 @@ export async function disconnectSqlDatasource() {
         if (state.activeView && (state.activeView.kind === "sql" || state.activeView.kind === "erd") && state.activeView.id === editingId) {
             clearWorkspaceGrid({ clearLastDisplayed: true });
         }
-        await loadCellInfo({ autoOpenDefault: false });
+        await loadSiteInfo({ autoOpenDefault: false });
         showBanner("ok", `Removed SQL database connection '${editingId}'.`);
     });
 }
 
 export function getSqlDatasourceTables(datasourceId) {
-    const ds = (state.cellInfo?.datasources || []).find(d => d.id === datasourceId);
+    const ds = (state.siteInfo?.datasources || []).find(d => d.id === datasourceId);
     return Array.isArray(ds?.tables) ? ds.tables : [];
 }
 
@@ -919,10 +919,10 @@ export async function submitCreateTable() {
         createTableOptions = null;
         closeWorkspacePanel(els.tableModal);
         if (shouldStayInErd) {
-            await loadCellInfo({ autoOpenDefault: false, refreshErd: false });
+            await loadSiteInfo({ autoOpenDefault: false, refreshErd: false });
             await appActions.refreshActiveErdView?.({ preserveView: false, selectEntity: createdName });
         } else {
-            await loadCellInfo();
+            await loadSiteInfo();
             await openSqlTable(dsId, createdName);
         }
         showBanner("ok", `Created table '${createdName}' in '${dsId}'.`);
@@ -999,7 +999,7 @@ export function openAddColumnModal(target = null) {
 export function previewSqlTypeForActiveDatasource(datasheetType, datasourceId = state.activeView?.id) {
     const customDef = getCustomTypeDef(datasheetType);
     const effectiveType = customDef?.baseType || datasheetType;
-    const ds = (state.cellInfo?.datasources || []).find(d => d.id === datasourceId);
+    const ds = (state.siteInfo?.datasources || []).find(d => d.id === datasourceId);
     const product = String(ds?.databaseProduct || "").toLowerCase();
     const sqlite = product.includes("sqlite");
     const postgres = product.includes("postgresql");
@@ -1138,7 +1138,7 @@ export async function submitAddColumn() {
     addColumnTarget = null;
     els.addColModal.classList.add("hidden");
     if (fromErd) {
-        await loadCellInfo({ autoOpenDefault: false, refreshErd: false });
+        await loadSiteInfo({ autoOpenDefault: false, refreshErd: false });
         await appActions.refreshActiveErdView?.({ preserveView: true, selectEntity: table });
     } else {
         await openSqlTable(id, table);

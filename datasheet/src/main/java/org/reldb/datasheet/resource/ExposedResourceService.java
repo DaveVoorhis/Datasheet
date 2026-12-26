@@ -22,8 +22,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
 /**
- * Registry and policy-enforcement facade for datasources exposed by this Datasheet Cell
- * as named {@code ds://<cellId>/resources/<resourceName>} URI resources.
+ * Registry and policy-enforcement facade for datasources exposed by this Datasheet Site
+ * as named {@code ds://<siteId>/resources/<resourceName>} URI resources.
  *
  * <p>Delegates uniformly to {@link DataProviderRegistry} so any registered {@link GridDataProvider}
  * (SQL, REST, Git, linked {@code ds://}, or future custom providers) is exposable without
@@ -44,7 +44,7 @@ public class ExposedResourceService {
     @Setter
     private volatile DatasheetTypeService typeService;
 
-    public ExposedDatasourceResource expose(String cellId, ExposedResourceRequest req) throws Exception {
+    public ExposedDatasourceResource expose(String siteId, ExposedResourceRequest req) throws Exception {
         if (req == null || req.datasourceId() == null || req.datasourceId().isBlank()) {
             throw new IllegalArgumentException("datasourceId must not be blank");
         }
@@ -80,7 +80,7 @@ public class ExposedResourceService {
                 existing != null ? existing.createdAt() : null);
         resources.put(storedName, resource);
         log.info("Exposed datasource '{}' ({}) as {}",
-                resource.datasourceId(), resource.sourceKind(), resource.uriForCell(cellId, datasheetId));
+                resource.datasourceId(), resource.sourceKind(), resource.uriForSite(siteId, datasheetId));
         return resource;
     }
 
@@ -240,16 +240,16 @@ public class ExposedResourceService {
         return count;
     }
 
-    public List<Map<String, Object>> listSummaries(String cellId) {
+    public List<Map<String, Object>> listSummaries(String siteId) {
         return resources.values().stream()
                 .sorted((a, b) -> a.resourceName().compareToIgnoreCase(b.resourceName()))
-                .map(res -> toSummary(cellId, res, false))
+                .map(res -> toSummary(siteId, res, false))
                 .toList();
     }
 
-    public Map<String, Object> describeResource(String cellId, String resourceName) {
+    public Map<String, Object> describeResource(String siteId, String resourceName) {
         ExposedDatasourceResource res = requireEnabled(resourceName);
-        return toSummary(cellId, res, true);
+        return toSummary(siteId, res, true);
     }
 
     public List<String> listTables(String resourceName) throws Exception {
@@ -375,11 +375,11 @@ public class ExposedResourceService {
         return provider.executeQuery(res.datasourceId(), sql, params);
     }
 
-    public Map<String, Object> toSummary(String cellId, ExposedDatasourceResource res, boolean throwOnTableError) {
+    public Map<String, Object> toSummary(String siteId, ExposedDatasourceResource res, boolean throwOnTableError) {
         GridDataProvider provider = resolveQuietly(res.datasourceId());
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("resourceName", res.resourceName());
-        map.put("resourceUri", res.uriForCell(cellId, datasheetId));
+        map.put("resourceUri", res.uriForSite(siteId, datasheetId));
         map.put("datasheetId", datasheetId);
         map.put("datasourceId", res.datasourceId());
         map.put("sourceKind", res.sourceKind());

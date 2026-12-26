@@ -45,9 +45,9 @@ public class DerivedViewTools implements McpToolModule {
         registrar.accept(new ToolSpec(
                 "create_derived_datasource",
                 "Create Derived View",
-                "Create or preview a derived View ('views/<id>', URI 'ds://<cellId>/views/<id>') from existing datasources via SQL (SQL_QUERY / CROSS_SOURCE_SQL), relational Graph (GRAPH), or Query-by-Example (QBE). Supports live virtual or materialized (and optionally editable) SQLite snapshots.",
+                "Create or preview a derived View ('views/<id>', URI 'ds://<siteId>/views/<id>') from existing datasources via SQL (SQL_QUERY / CROSS_SOURCE_SQL), relational Graph (GRAPH), or Query-by-Example (QBE). Supports live virtual or materialized (and optionally editable) SQLite snapshots.",
                 schema(Map.ofEntries(
-                        Map.entry("id", prop("string", "View name / ID (addressed under datasourceId='views', tableName='<id>', URI 'ds://<cellId>/views/<id>')")),
+                        Map.entry("id", prop("string", "View name / ID (addressed under datasourceId='views', tableName='<id>', URI 'ds://<siteId>/views/<id>')")),
                         Map.entry("definitionMode", enumProp("Authoring mode (default: SQL)", List.of("SQL", "GRAPH", "QBE"))),
                         Map.entry("kind", enumProp("Derivation execution kind", List.of("SQL_QUERY", "CROSS_SOURCE_SQL"))),
                         Map.entry("sourceDatasourceId", prop("string", "Query-capable datasource ID for SQL_QUERY")),

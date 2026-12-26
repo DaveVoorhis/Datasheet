@@ -26,17 +26,18 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Route module for Cell-level info/datasheet lifecycle and per-datasheet workspace info.
+ * Route module for Site-level info/datasheet lifecycle and per-datasheet workspace info.
  */
 @RequiredArgsConstructor
-public class CellInfoAndDatasheetRoutes implements RouteModule {
+public class SiteInfoAndDatasheetRoutes implements RouteModule {
 
     private final RouterSupport s;
 
     @Override
     public void register(Router router) {
-        // Cell-level routes
-        router.get("/api/v1/cell/info").blockingHandler(s.blocking(this::handleCellInfo), false);
+        // Site-level routes (keep /api/v1/cell/info as backward-compatible alias)
+        router.get("/api/v1/site/info").blockingHandler(s.blocking(this::handleSiteInfo), false);
+        router.get("/api/v1/cell/info").blockingHandler(s.blocking(this::handleSiteInfo), false);
         router.get("/api/v1/datasheets").blockingHandler(s.blocking(this::handleListDatasheets), false);
         router.post("/api/v1/datasheets").blockingHandler(s.blocking(this::handleCreateDatasheet), false);
         router.post("/api/v1/datasheets/mount").blockingHandler(s.blocking(this::handleMountDatasheet), false);
@@ -53,7 +54,7 @@ public class CellInfoAndDatasheetRoutes implements RouteModule {
         router.get(RouterSupport.DS_PREFIX + "/api/v1/info").blockingHandler(s.blockingDs(this::handleDatasheetInfo), false);
     }
 
-    private void handleCellInfo(RoutingContext ctx) {
+    private void handleSiteInfo(RoutingContext ctx) {
         IamPrincipal principal = s.iamService.currentPrincipalOrDefault();
         boolean isAdmin = !s.iamService.isAuthEnabled() || s.iamService.isAdmin(principal);
         String defaultId = s.datasheetManager.getDefaultDatasheetId();
@@ -62,12 +63,12 @@ public class CellInfoAndDatasheetRoutes implements RouteModule {
             dsSummaries = stripPathKeys(dsSummaries);
         }
         Map<String, Object> info = new LinkedHashMap<>();
-        info.put("cellId", s.config.cellId());
+        info.put("siteId", s.config.siteId());
         info.put("engineVersion", EngineVersion.versionString());
         info.put("sdkVersion", SdkVersion.versionString());
         info.put("versions", EngineVersion.toMetadataMap());
         if (isAdmin) {
-            info.put("cellDataDir", s.config.dataDir().toAbsolutePath().normalize().toString());
+            info.put("siteDataDir", s.config.dataDir().toAbsolutePath().normalize().toString());
         }
         info.put("baseUrl", s.resolveRequestBaseUrl(ctx));
         info.put("runtimeMode", (s.config.workerBaseUrl() == null || s.config.workerBaseUrl().isBlank())
@@ -99,7 +100,7 @@ public class CellInfoAndDatasheetRoutes implements RouteModule {
         String dsBasePath = "/datasheets/" + encDs;
 
         Map<String, Object> info = new LinkedHashMap<>();
-        info.put("cellId", s.config.cellId());
+        info.put("siteId", s.config.siteId());
         info.put("datasheetId", dsId);
         info.put("defaultDatasheetId", s.datasheetManager.getDefaultDatasheetId());
         info.put("loadedDatasheetIds", s.datasheetManager.getLoadedDatasheetIds());
@@ -107,7 +108,7 @@ public class CellInfoAndDatasheetRoutes implements RouteModule {
         info.put("sdkVersion", SdkVersion.versionString());
         info.put("versions", EngineVersion.toMetadataMap());
         if (isAdmin) {
-            info.put("cellDataDir", s.config.dataDir().toAbsolutePath().normalize().toString());
+            info.put("siteDataDir", s.config.dataDir().toAbsolutePath().normalize().toString());
         }
         info.put("baseUrl", s.resolveRequestBaseUrl(ctx));
         info.put("runtimeMode", (s.config.workerBaseUrl() == null || s.config.workerBaseUrl().isBlank())
@@ -136,7 +137,7 @@ public class CellInfoAndDatasheetRoutes implements RouteModule {
                         || s.iamService.hasTablePermission(principal, "views", String.valueOf(v.get("id")), "read")).toList();
         List<Map<String, Object>> updatesList = rt.getUpdateService().listSummaries().stream()
                 .filter(u -> s.canReadResource(IamResourceType.UPDATE, String.valueOf(u.get("id")))).toList();
-        List<Map<String, Object>> exposedList = rt.getExposedResourceService().listSummaries(s.config.cellId()).stream()
+        List<Map<String, Object>> exposedList = rt.getExposedResourceService().listSummaries(s.config.siteId()).stream()
                 .filter(r -> s.canReadDatasource(String.valueOf(r.get("datasourceId")))).toList();
         List<Map<String, Object>> extDs = rt.getExternalDsCatalog().listSummaries().stream()
                 .filter(d -> s.canReadDatasource(String.valueOf(d.get("datasourceId")))).toList();
@@ -198,7 +199,7 @@ public class CellInfoAndDatasheetRoutes implements RouteModule {
         info.put("workers", s.workerPool.listAll());
         info.put("artifacts", rt.getGitArtifactService().listArtifacts());
         info.put("codeWorkspace", rt.getCodeWorkspaceManager().getWorkspaceSummary(isAdmin));
-        info.put("peers", rt.getCellRegistry().listPeers());
+        info.put("peers", rt.getSiteRegistry().listPeers());
         info.put("datasheetTypes", rt.getTypeService().listAllTypes());
         info.put("sharedTypes", rt.getTypeService().listSharedTypes());
         info.put("systemDatasource", s.buildSystemDatasourceSummary());
@@ -237,7 +238,7 @@ public class CellInfoAndDatasheetRoutes implements RouteModule {
                     cloneFromId,
                     customDataDir == null ? null : Path.of(customDataDir),
                     customCodeDir);
-            s.eventBus.publishCellEvent("DATASHEET_CREATED", null, created.id(), null);
+            s.eventBus.publishSiteEvent("DATASHEET_CREATED", null, created.id(), null);
             JsonSupport.sendJson(ctx, 201, Map.of(
                     "status", "created",
                     "defaultDatasheetId", s.datasheetManager.getDefaultDatasheetId(),
@@ -263,7 +264,7 @@ public class CellInfoAndDatasheetRoutes implements RouteModule {
             }
             String idOverride = RouterSupport.textOrNull(body, "id");
             DatasheetManifest mounted = s.datasheetManager.mountDatasheet(Path.of(dir), idOverride);
-            s.eventBus.publishCellEvent("DATASHEET_CREATED", null, mounted.id(), null);
+            s.eventBus.publishSiteEvent("DATASHEET_CREATED", null, mounted.id(), null);
             JsonSupport.sendJson(ctx, 201, Map.of(
                     "status", "mounted",
                     "defaultDatasheetId", s.datasheetManager.getDefaultDatasheetId(),
@@ -331,7 +332,7 @@ public class CellInfoAndDatasheetRoutes implements RouteModule {
         boolean deleteFiles = Boolean.parseBoolean(ctx.queryParams().get("deleteFiles"));
         try {
             s.datasheetManager.deleteDatasheet(id, deleteFiles);
-            s.eventBus.publishCellEvent("DATASHEET_DELETED", null, id, null);
+            s.eventBus.publishSiteEvent("DATASHEET_DELETED", null, id, null);
             JsonSupport.sendJson(ctx, 200, Map.of(
                     "status", "deleted",
                     "id", id,

@@ -12,7 +12,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -27,7 +27,7 @@ import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertTha
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 class EndpointFormsIntegrationAndPlaywrightTest {
 
@@ -52,7 +52,7 @@ class EndpointFormsIntegrationAndPlaywrightTest {
 
     @Test
     void formSpecInvokeGenerateRenameAndMcpWorkForBothScopes(@TempDir Path tempDir) throws Exception {
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("ep-form-cell", "127.0.0.1", 0, tempDir, true, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("ep-form-cell", "127.0.0.1", 0, tempDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -181,7 +181,7 @@ class EndpointFormsIntegrationAndPlaywrightTest {
     @Test
     void standaloneAppAllowsReferencedEndpointsAndOperationsOnly(@TempDir Path tempDir) throws Exception {
         // Seed forms & standalone app referencing hosted getQuote and external REST getQuote
-        try (CellEngineServer setup = new CellEngineServer(new CellConfig("sa-ep-cell", "127.0.0.1", 0, tempDir, true, null));
+        try (SiteEngineServer setup = new SiteEngineServer(new SiteConfig("sa-ep-cell", "127.0.0.1", 0, tempDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             setup.start();
             String baseUrl = "http://127.0.0.1:" + setup.getActualPort();
@@ -203,8 +203,8 @@ class EndpointFormsIntegrationAndPlaywrightTest {
                     "readOnly", true)).statusCode());
         }
 
-        try (CellEngineServer standalone = new CellEngineServer(
-                new CellConfig("sa-ep-cell", "127.0.0.1", 0, tempDir, true, null).withStandaloneApp("quote-only-app"));
+        try (SiteEngineServer standalone = new SiteEngineServer(
+                new SiteConfig("sa-ep-cell", "127.0.0.1", 0, tempDir, true, null).withStandaloneApp("quote-only-app"));
              HttpClient http = HttpClient.newHttpClient()) {
             standalone.start();
             String baseUrl = "http://127.0.0.1:" + standalone.getActualPort();
@@ -247,7 +247,7 @@ class EndpointFormsIntegrationAndPlaywrightTest {
 
     @Test
     void playwrightTryEndpointAndGeneratedFormsWorkEndToEnd(@TempDir Path tempDir) throws Exception {
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("pw-ep-cell", "127.0.0.1", 0, tempDir, true, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("pw-ep-cell", "127.0.0.1", 0, tempDir, true, null));
              BrowserContext ctx = browser.newContext();
              Page page = ctx.newPage()) {
             server.start();
@@ -256,11 +256,11 @@ class EndpointFormsIntegrationAndPlaywrightTest {
             page.onPageError(pageErrors::add);
 
             page.navigate(baseUrl);
-            assertThat(page.locator("#cell-badge")).containsText("pw-ep-cell");
+            assertThat(page.locator("#site-badge")).containsText("pw-ep-cell");
 
             // 1. Hosted Endpoint Try Endpoint: Form tab active by default, live URL sync, invoke GET /quotes/:sku
             page.locator("#endpoints-nav .nav-item").click();
-            assertThat(page.locator("#grid-title")).hasText("cell:system / Endpoints");
+            assertThat(page.locator("#grid-title")).hasText("site:system / Endpoints");
 
             Locator quoteRow = page.locator("#grid-body tr", new Page.LocatorOptions().setHasText("ep-get-quote"));
             quoteRow.locator("button", new Locator.LocatorOptions().setHasText("Try")).click();
@@ -366,9 +366,9 @@ class EndpointFormsIntegrationAndPlaywrightTest {
             assertThat(page.locator("#form-editor-id")).hasValue("rest-inventory-api-adjustskuprice-form");
             page.locator("#form-editor-close").click();
 
-            // 6. rest:cell-directory / Operations Try Endpoint fills workspace below location bar and closes via Escape
-            page.locator("#rest-nav .nav-item[data-nav-key=\"rest-ops:cell-directory:Operations\"]").click();
-            assertThat(page.locator("#grid-title")).hasText("rest:cell-directory / Operations");
+            // 6. rest:site-directory / Operations Try Endpoint fills workspace below location bar and closes via Escape
+            page.locator("#rest-nav .nav-item[data-nav-key=\"rest-ops:site-directory:Operations\"]").click();
+            assertThat(page.locator("#grid-title")).hasText("rest:site-directory / Operations");
             page.locator("#grid-body tr").nth(0).locator("button", new Locator.LocatorOptions().setHasText("Try")).click();
             assertThat(page.locator("#try-endpoint")).isVisible();
             assertTryEndpointFillsWorkspaceBelowLocationBar(page);

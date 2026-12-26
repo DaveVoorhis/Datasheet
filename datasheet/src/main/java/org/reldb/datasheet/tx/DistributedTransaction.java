@@ -1,5 +1,6 @@
 package org.reldb.datasheet.tx;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Getter;
 import lombok.Setter;
@@ -15,7 +16,7 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * Represents a distributed Two-Phase Commit (2PC) transaction coordinated by or participating on a Cell.
+ * Represents a distributed Two-Phase Commit (2PC) transaction coordinated by or participating on a Site.
  */
 public final class DistributedTransaction {
 
@@ -52,8 +53,9 @@ public final class DistributedTransaction {
     private final String txId;
 
     @Getter
-    @JsonProperty("coordinatorCellId")
-    private final String coordinatorCellId;
+    @JsonProperty("coordinatorSiteId")
+    @JsonAlias("coordinatorCellId")
+    private final String coordinatorSiteId;
 
     @Getter
     @JsonProperty("role")
@@ -92,17 +94,17 @@ public final class DistributedTransaction {
     @JsonProperty("recoveryAttempts")
     private volatile int recoveryAttempts;
 
-    public DistributedTransaction(String txId, String coordinatorCellId) {
-        this(txId, coordinatorCellId, Role.COORDINATOR, Instant.now());
+    public DistributedTransaction(String txId, String coordinatorSiteId) {
+        this(txId, coordinatorSiteId, Role.COORDINATOR, Instant.now());
     }
 
-    public DistributedTransaction(String txId, String coordinatorCellId, Role role) {
-        this(txId, coordinatorCellId, role, Instant.now());
+    public DistributedTransaction(String txId, String coordinatorSiteId, Role role) {
+        this(txId, coordinatorSiteId, role, Instant.now());
     }
 
-    private DistributedTransaction(String txId, String coordinatorCellId, Role role, Instant createdAt) {
+    private DistributedTransaction(String txId, String coordinatorSiteId, Role role, Instant createdAt) {
         this.txId = Objects.requireNonNull(txId, "txId must not be null");
-        this.coordinatorCellId = coordinatorCellId;
+        this.coordinatorSiteId = coordinatorSiteId;
         this.role = role == null ? Role.COORDINATOR : role;
         this.createdAt = createdAt == null ? Instant.now() : createdAt;
         this.updatedAt = this.createdAt;
@@ -111,7 +113,7 @@ public final class DistributedTransaction {
     static DistributedTransaction reconstruct(TxWalRecord rec) {
         DistributedTransaction tx = new DistributedTransaction(
                 rec.txId(),
-                rec.coordinatorCellId(),
+                rec.coordinatorSiteId(),
                 rec.role() == null ? Role.COORDINATOR : rec.role(),
                 rec.createdAt() == null ? rec.timestamp() : rec.createdAt());
         tx.recoveredFromWal = true;
@@ -289,7 +291,7 @@ public final class DistributedTransaction {
                 type,
                 txId,
                 role,
-                coordinatorCellId,
+                coordinatorSiteId,
                 ownerSubject,
                 createdAt,
                 state,

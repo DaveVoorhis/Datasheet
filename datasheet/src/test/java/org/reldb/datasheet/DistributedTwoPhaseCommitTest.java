@@ -4,7 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -16,31 +16,31 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 /**
  * Integration tests for Milestone 4: Full Two-Phase Commit (2PC) coordinator and
  * participant callbacks across H2 {@code XAResource} branches, SQLite JDBC branches,
- * and remote peer Cells.
+ * and remote peer Sites.
  */
 class DistributedTwoPhaseCommitTest {
 
     @Test
     void coordinates2PcCommitRollbackAndAbortAcrossLocalXaAndRemoteParticipantCell(@TempDir Path tempDir) throws Exception {
-        CellConfig cfgA = new CellConfig("coord-cell", "127.0.0.1", 0, tempDir.resolve("coord"), true, null);
-        CellConfig cfgB = new CellConfig("part-cell", "127.0.0.1", 0, tempDir.resolve("part"), true, null);
+        SiteConfig cfgA = new SiteConfig("coord-cell", "127.0.0.1", 0, tempDir.resolve("coord"), true, null);
+        SiteConfig cfgB = new SiteConfig("part-cell", "127.0.0.1", 0, tempDir.resolve("part"), true, null);
 
-        try (CellEngineServer cellA = new CellEngineServer(cfgA);
-             CellEngineServer cellB = new CellEngineServer(cfgB);
+        try (SiteEngineServer cellA = new SiteEngineServer(cfgA);
+             SiteEngineServer cellB = new SiteEngineServer(cfgB);
              HttpClient http = HttpClient.newHttpClient()) {
             cellA.start();
             cellB.start();
             String baseA = "http://127.0.0.1:" + cellA.getActualPort();
             String baseB = "http://127.0.0.1:" + cellB.getActualPort();
 
-            // Register Peer Cell B on Coordinator A and an H2 XA datasource on Cell A
+            // Register Peer Site B on Coordinator A and an H2 XA datasource on Cell A
             assertEquals(201, postJson(http, baseA + "/datasheets/default/api/v1/peers",
-                    Map.of("cellId", "part-cell", "baseUrl", baseB)).statusCode());
+                    Map.of("siteId", "part-cell", "baseUrl", baseB)).statusCode());
 
             String h2Url = "jdbc:h2:file:" + tempDir.resolve("xa-ledger").toAbsolutePath() + ";DB_CLOSE_DELAY=-1";
             HttpResponse<String> regH2 = postJson(http, baseA + "/datasheets/default/api/v1/datasources", Map.of(

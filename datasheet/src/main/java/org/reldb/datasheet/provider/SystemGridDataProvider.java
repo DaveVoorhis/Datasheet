@@ -11,7 +11,7 @@ import org.reldb.datasheet.catalog.DatasourceCatalog;
 import org.reldb.datasheet.catalog.DatasourceConfig;
 import org.reldb.datasheet.catalog.SchemaIntrospector;
 import org.reldb.datasheet.util.InMemoryGridQueryEngine;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.store.DatasheetManager;
 import org.reldb.datasheet.derived.DerivedDatasourceCatalog;
 import org.reldb.datasheet.derived.DerivedDatasourceConfig;
@@ -28,7 +28,7 @@ import org.reldb.datasheet.form.FormDefinition;
 import org.reldb.datasheet.form.FormSchemas;
 import org.reldb.datasheet.git.GitGridSchemas;
 import org.reldb.datasheet.git.GitRepositoryManager;
-import org.reldb.datasheet.peer.CellRegistry;
+import org.reldb.datasheet.peer.SiteRegistry;
 import org.reldb.datasheet.programmatic.ProgrammaticDataService;
 import org.reldb.datasheet.programmatic.ProgrammaticDatasourceCatalog;
 import org.reldb.datasheet.programmatic.ProgrammaticDatasourceConfig;
@@ -59,14 +59,14 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * {@link GridDataProvider} exposing a Cell's internal structures (hosted endpoints,
+ * {@link GridDataProvider} exposing a Site's internal structures (hosted endpoints,
  * plugin hooks, available plugins, datasources, datasheets, REST operations, exposed {@code ds://}
- * resources, peers, and 2PC transactions) under the {@code cell:system} virtual datasource.
+ * resources, peers, and 2PC transactions) under the {@code site:system} virtual datasource.
  */
 @RequiredArgsConstructor
 public class SystemGridDataProvider implements GridDataProvider {
 
-    private final CellConfig config;
+    private final SiteConfig config;
     private final DatasourceCatalog catalog;
     private final RestDatasourceCatalog restCatalog;
     private final ExternalDsCatalog externalDsCatalog;
@@ -78,7 +78,7 @@ public class SystemGridDataProvider implements GridDataProvider {
     private final HookRegistry hookRegistry;
     private final LogicExecutor logicExecutor;
     private final EndpointRegistry endpointRegistry;
-    private final CellRegistry cellRegistry;
+    private final SiteRegistry siteRegistry;
     private final TransactionCoordinator txCoordinator;
     private final DatasheetManager datasheetManager;
     @Setter
@@ -100,8 +100,12 @@ public class SystemGridDataProvider implements GridDataProvider {
 
     @Override
     public boolean supportsDatasource(String datasourceId) {
-        return datasourceId != null
-                && SystemSchemas.SYSTEM_DATASOURCE_ID.equalsIgnoreCase(datasourceId.trim());
+        if (datasourceId == null) {
+            return false;
+        }
+        String trimmed = datasourceId.trim();
+        return SystemSchemas.SYSTEM_DATASOURCE_ID.equalsIgnoreCase(trimmed)
+                || SystemSchemas.LEGACY_SYSTEM_DATASOURCE_ID.equalsIgnoreCase(trimmed);
     }
 
     @Override
@@ -218,16 +222,19 @@ public class SystemGridDataProvider implements GridDataProvider {
                         optBoolean(values, "readOnly"),
                         optBoolean(values, "allowQuery"),
                         optBoolean(values, "enabled"));
-                var saved = exposedResourceService.expose(config.cellId(), req);
+                var saved = exposedResourceService.expose(config.siteId(), req);
                 yield findByPrimaryKey(SystemSchemas.SYSTEM_DATASOURCE_ID, canonical, saved.resourceName())
                         .orElse(Map.of("resourceName", saved.resourceName()));
             }
             case SystemSchemas.TABLE_PEERS -> {
-                String cellId = requireString(values, "cellId");
+                String siteId = optString(values, "siteId");
+                if (siteId == null || siteId.isBlank()) {
+                    siteId = requireString(values, "cellId");
+                }
                 String baseUrl = requireString(values, "baseUrl");
-                cellRegistry.register(cellId, baseUrl);
-                yield findByPrimaryKey(SystemSchemas.SYSTEM_DATASOURCE_ID, canonical, cellId)
-                        .orElse(Map.of("cellId", cellId, "baseUrl", baseUrl));
+                siteRegistry.register(siteId, baseUrl);
+                yield findByPrimaryKey(SystemSchemas.SYSTEM_DATASOURCE_ID, canonical, siteId)
+                        .orElse(Map.of("siteId", siteId, "baseUrl", baseUrl));
             }
             case SystemSchemas.TABLE_DATASHEETS -> {
                 String id = requireString(values, "id");
@@ -287,11 +294,11 @@ public class SystemGridDataProvider implements GridDataProvider {
                 return 1;
             }
             case SystemSchemas.TABLE_PEERS -> {
-                if (cellRegistry.resolveBaseUrl(primaryKey).isEmpty()) {
+                if (siteRegistry.resolveBaseUrl(primaryKey).isEmpty()) {
                     throw new IllegalArgumentException("Peer not found: " + primaryKey);
                 }
                 String baseUrl = requireString(updates, "baseUrl");
-                cellRegistry.register(primaryKey, baseUrl);
+                siteRegistry.register(primaryKey, baseUrl);
                 return 1;
             }
             case SystemSchemas.TABLE_DATASHEETS -> {
@@ -345,10 +352,10 @@ public class SystemGridDataProvider implements GridDataProvider {
             case SystemSchemas.TABLE_HOOKS -> hookRegistry.remove(primaryKey) ? 1 : 0;
             case SystemSchemas.TABLE_EXPOSED_RESOURCES -> exposedResourceService.unexpose(primaryKey) ? 1 : 0;
             case SystemSchemas.TABLE_PEERS -> {
-                if (config.cellId().equalsIgnoreCase(primaryKey)) {
-                    throw new IllegalArgumentException("Cannot remove self cell entry '" + primaryKey + "'");
+                if (config.siteId().equalsIgnoreCase(primaryKey)) {
+                    throw new IllegalArgumentException("Cannot remove self site entry '" + primaryKey + "'");
                 }
-                yield cellRegistry.remove(primaryKey) ? 1 : 0;
+                yield siteRegistry.remove(primaryKey) ? 1 : 0;
             }
             case SystemSchemas.TABLE_DATASHEETS -> {
                 datasheetManager.deleteDatasheet(primaryKey);
@@ -608,7 +615,7 @@ public class SystemGridDataProvider implements GridDataProvider {
                 true,
                 false,
                 false,
-                "Cell system tables for " + config.cellId(),
+                "Site system tables for " + config.siteId(),
                 SystemSchemas.virtualTables()));
 
         return rows;
@@ -693,7 +700,7 @@ public class SystemGridDataProvider implements GridDataProvider {
 
     private List<Map<String, Object>> loadExposedResourceRows() {
         List<Map<String, Object>> rows = new ArrayList<>();
-        for (Map<String, Object> summary : exposedResourceService.listSummaries(config.cellId())) {
+        for (Map<String, Object> summary : exposedResourceService.listSummaries(config.siteId())) {
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("resourceName", summary.get("resourceName"));
             row.put("datasourceId", summary.get("datasourceId"));
@@ -712,9 +719,9 @@ public class SystemGridDataProvider implements GridDataProvider {
 
     private List<Map<String, Object>> loadPeerRows() {
         List<Map<String, Object>> rows = new ArrayList<>();
-        for (CellRegistry.PeerCell peer : cellRegistry.listPeers()) {
+        for (SiteRegistry.PeerSite peer : siteRegistry.listPeers()) {
             Map<String, Object> row = new LinkedHashMap<>();
-            row.put("cellId", peer.cellId());
+            row.put("siteId", peer.siteId());
             row.put("baseUrl", peer.baseUrl());
             rows.add(row);
         }
@@ -727,7 +734,7 @@ public class SystemGridDataProvider implements GridDataProvider {
                 .map(tx -> {
                     Map<String, Object> row = new LinkedHashMap<>();
                     row.put("txId", tx.getTxId());
-                    row.put("coordinatorCellId", tx.getCoordinatorCellId());
+                    row.put("coordinatorSiteId", tx.getCoordinatorSiteId());
                     row.put("state", tx.getState().name());
                     row.put("participants", List.copyOf(tx.getParticipants()));
                     row.put("createdAt", tx.getCreatedAt().toString());
@@ -754,7 +761,7 @@ public class SystemGridDataProvider implements GridDataProvider {
                     row.put("shareable", def.shareable());
                     row.put("pluginName", def.pluginName());
                     row.put("runtime", def.runtime());
-                    row.put("sourceCellId", def.sourceCellId());
+                    row.put("sourceSiteId", def.sourceSiteId());
                     row.put("sourceUri", def.sourceUri());
                     row.put("description", def.description());
                     return row;

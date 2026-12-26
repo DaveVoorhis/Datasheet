@@ -33,14 +33,15 @@ import java.util.Set;
 /**
  * Multi-issuer JWT verifier built on {@code nimbus-jose-jwt}, supporting:
  * <ul>
- *     <li>Internal short-lived Cell forwarding tokens (for cross-Cell {@code ds://} and worker propagation)</li>
+ *     <li>Internal short-lived Site forwarding tokens (for cross-Site {@code ds://} and worker propagation)</li>
  *     <li>Enabled external OIDC providers routed by {@code iss} with dynamic JWKS rotation and strict role mapping</li>
  *     <li>Legacy offline {@link JwtVerifier} (HS/RS/ES via static secret, PEM, or offline JWKS)</li>
  * </ul>
  */
 public class MultiIssuerJwtVerifier {
 
-    public static final String INTERNAL_ISSUER_PREFIX = "datasheet-cell:";
+    public static final String INTERNAL_ISSUER_PREFIX = "datasheet-site:";
+    public static final String LEGACY_INTERNAL_ISSUER_PREFIX = "datasheet-cell:";
     private static final long CLOCK_SKEW_SECONDS = 30L;
 
     private final byte[] internalSecretBytes;
@@ -49,13 +50,13 @@ public class MultiIssuerJwtVerifier {
     private final OidcDiscoveryCache discoveryCache;
 
     public MultiIssuerJwtVerifier(
-            String cellId,
+            String siteId,
             String sessionSecret,
             String legacyJwtSecret,
             JwtVerifier legacyVerifier,
             OidcDiscoveryCache discoveryCache) {
-        String effectiveCellId = (cellId == null || cellId.isBlank()) ? "local-cell" : cellId.trim();
-        this.internalIssuer = INTERNAL_ISSUER_PREFIX + effectiveCellId;
+        String effectiveSiteId = (siteId == null || siteId.isBlank()) ? "local-site" : siteId.trim();
+        this.internalIssuer = INTERNAL_ISSUER_PREFIX + effectiveSiteId;
         String chosenSecret = firstNonBlank(sessionSecret, legacyJwtSecret);
         if (chosenSecret != null) {
             byte[] raw = chosenSecret.getBytes(StandardCharsets.UTF_8);
@@ -96,7 +97,7 @@ public class MultiIssuerJwtVerifier {
                 cb.claim("name", principal.displayName());
             }
             if (principal.admin()) {
-                cb.claim("cell_admin", true);
+                cb.claim("site_admin", true);
             }
             SignedJWT jwt = new SignedJWT(new JWSHeader(JWSAlgorithm.HS256), cb.build());
             JWSSigner signer = new MACSigner(internalSecretBytes);
@@ -121,8 +122,8 @@ public class MultiIssuerJwtVerifier {
         }
         String iss = claims.getIssuer();
 
-        // 1. Internal Cell forwarding token
-        if (iss != null && iss.startsWith(INTERNAL_ISSUER_PREFIX)) {
+        // 1. Internal Site forwarding token
+        if (iss != null && (iss.startsWith(INTERNAL_ISSUER_PREFIX) || iss.startsWith(LEGACY_INTERNAL_ISSUER_PREFIX))) {
             return verifyInternalToken(jwt, claims);
         }
 
@@ -168,7 +169,7 @@ public class MultiIssuerJwtVerifier {
         try {
             JWSVerifier verifier = new MACVerifier(internalSecretBytes);
             if (!jwt.verify(verifier)) {
-                throw new SecurityException("Invalid internal Cell JWT signature");
+                throw new SecurityException("Invalid internal Site JWT signature");
             }
             validateTimeClaims(claims);
             String sub = claims.getSubject();
@@ -176,7 +177,8 @@ public class MultiIssuerJwtVerifier {
             String providerId = stringClaim(claims, "provider_id");
             String email = stringClaim(claims, "email");
             String name = stringClaim(claims, "name");
-            boolean isAdmin = Boolean.TRUE.equals(claims.getBooleanClaim("cell_admin"));
+            boolean isAdmin = Boolean.TRUE.equals(claims.getBooleanClaim("site_admin"))
+                    || Boolean.TRUE.equals(claims.getBooleanClaim("cell_admin"));
             Set<String> roles = new LinkedHashSet<>();
             List<String> claimRoles = claims.getStringListClaim("roles");
             if (claimRoles != null) {
@@ -189,7 +191,7 @@ public class MultiIssuerJwtVerifier {
         } catch (SecurityException se) {
             throw se;
         } catch (Exception e) {
-            throw new SecurityException("Invalid internal Cell JWT: " + e.getMessage(), e);
+            throw new SecurityException("Invalid internal Site JWT: " + e.getMessage(), e);
         }
     }
 

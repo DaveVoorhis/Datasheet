@@ -14,7 +14,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 
 /**
- * Tracks active Web UI frontend tabs/sessions connected to a Cell Engine instance.
+ * Tracks active Web UI frontend tabs/sessions connected to a Site Engine instance.
  *
  * <p>When a shutdown listener is registered (default non-{@code --daemon} launch mode),
  * closing the last active frontend session triggers an orderly backend shutdown after a

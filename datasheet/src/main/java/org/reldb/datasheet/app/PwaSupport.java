@@ -528,7 +528,7 @@ public final class PwaSupport {
                 <body>
                   <main class="card">
                     <h1>${safeTitle}</h1>
-                    <p>The Datasheet Cell Engine is currently unreachable or offline. Cached shell assets are unavailable for this route right now.</p>
+                    <p>The Datasheet Site Engine is currently unreachable or offline. Cached shell assets are unavailable for this route right now.</p>
                     <button type="button" onclick="window.location.reload()">Retry Connection</button>
                   </main>
                   <script>

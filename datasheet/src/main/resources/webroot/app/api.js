@@ -41,9 +41,9 @@ function storeEtagCacheEntry(key, etag, data, headers) {
 
 export function getCurrentDatasheetId() {
     const id = state.currentDatasheetId
-        || state.cellInfo?.datasheetId
-        || state.cellInfo?.datasheet?.id
-        || state.cellInfo?.defaultDatasheetId
+        || state.siteInfo?.datasheetId
+        || state.siteInfo?.datasheet?.id
+        || state.siteInfo?.defaultDatasheetId
         || "default";
     return String(id).trim() || "default";
 }
@@ -66,12 +66,13 @@ function isPathOrPrefix(pathname, base) {
     return pathname === base || pathname.startsWith(`${base}/`);
 }
 
-function isCellLevelApiPath(pathname) {
+function isSiteLevelApiPath(pathname) {
     if (pathname === "/api/v1/health"
             || pathname === "/api/v1/version"
             || pathname === "/api/v1/heartbeat"
             || pathname === "/api/v1/startup-status"
             || pathname === "/api/v1/startup-events"
+            || pathname === "/api/v1/site/info"
             || pathname === "/api/v1/cell/info") {
         return true;
     }
@@ -98,7 +99,7 @@ export function resolveApiUrl(url, dsId = getCurrentDatasheetId()) {
     const pathname = qIdx >= 0 ? raw.slice(0, qIdx) : raw;
     const suffix = qIdx >= 0 ? raw.slice(qIdx) : "";
     if (pathname.startsWith("/api/v1/")) {
-        if (isCellLevelApiPath(pathname)) {
+        if (isSiteLevelApiPath(pathname)) {
             return raw;
         }
         return dsUrl(`${pathname}${suffix}`, dsId);
@@ -193,7 +194,7 @@ export async function apiJson(url, options = {}) {
             etag: null,
             headers: {},
             networkError: true,
-            data: { error: `Unable to reach Cell Engine server (${reason})` }
+            data: { error: `Unable to reach Site Engine server (${reason})` }
         };
     }
 
@@ -245,7 +246,7 @@ export async function apiJson(url, options = {}) {
             etag,
             headers: respHeaders,
             networkError: true,
-            data: { error: `Unable to reach Cell Engine server (${reason})` }
+            data: { error: `Unable to reach Site Engine server (${reason})` }
         };
     }
 
@@ -277,7 +278,7 @@ export async function apiJson(url, options = {}) {
             etag,
             headers: respHeaders,
             networkError: true,
-            data: { error: `Cell Engine server unavailable (${reason})` }
+            data: { error: `Site Engine server unavailable (${reason})` }
         };
     }
 
@@ -312,8 +313,8 @@ export async function apiJson(url, options = {}) {
 export async function fetchTablesForDatasource(datasourceId, retryFn = null) {
     if (!datasourceId) return [];
     const lower = datasourceId.toLowerCase();
-    if (lower === "cell:system") {
-        return (state.cellInfo?.systemDatasource?.tables || []).map(t => t.name);
+    if (lower === "site:system" || lower === "cell:system") {
+        return (state.siteInfo?.systemDatasource?.tables || []).map(t => t.name);
     }
     if (lower === "forms") {
         return ["Forms", "Form_Columns", "Form_Rows", "Form_Cells"];
@@ -334,21 +335,21 @@ export async function fetchTablesForDatasource(datasourceId, retryFn = null) {
         return ["Application", "Forms", "Reports", "Releases"];
     }
     if (lower === "views") {
-        return (state.cellInfo?.derivedDatasources || []).map(d => d.id);
+        return (state.siteInfo?.derivedDatasources || []).map(d => d.id);
     }
     if (lower.startsWith("rest:")) {
         const bare = datasourceId.slice(5);
-        const rs = (state.cellInfo?.restDatasources || []).find(r => r.id.toLowerCase() === bare.toLowerCase());
+        const rs = (state.siteInfo?.restDatasources || []).find(r => r.id.toLowerCase() === bare.toLowerCase());
         return (rs?.resources || []).map(r => r.name);
     }
     if (lower.startsWith("ds:")) {
         const bare = datasourceId.slice(3);
-        const ds = (state.cellInfo?.dsDatasources || []).find(d => d.id.toLowerCase() === bare.toLowerCase());
+        const ds = (state.siteInfo?.dsDatasources || []).find(d => d.id.toLowerCase() === bare.toLowerCase());
         return ds?.tables || [];
     }
     if (lower.startsWith("prog:")) {
         const bare = datasourceId.slice(5);
-        const prog = (state.cellInfo?.programmaticDatasources || []).find(p => p.id.toLowerCase() === bare.toLowerCase());
+        const prog = (state.siteInfo?.programmaticDatasources || []).find(p => p.id.toLowerCase() === bare.toLowerCase());
         if (prog && Array.isArray(prog.tables)) {
             return prog.tables;
         }
@@ -360,7 +361,7 @@ export async function fetchTablesForDatasource(datasourceId, retryFn = null) {
     }
     if (lower.startsWith("file:")) {
         const bare = datasourceId.slice(5);
-        const f = (state.cellInfo?.fileDatasources || []).find(x => x.id.toLowerCase() === bare.toLowerCase());
+        const f = (state.siteInfo?.fileDatasources || []).find(x => x.id.toLowerCase() === bare.toLowerCase());
         if (f && Array.isArray(f.tables)) {
             return f.tables;
         }
@@ -386,7 +387,7 @@ function resolveSchemaUrlForDatasourceTable(datasourceId, tableName) {
     const tbl = encodeURIComponent(String(tableName || "").trim());
     if (!raw || !tableName) return null;
     const lower = raw.toLowerCase();
-    if (lower === "cell:system") {
+    if (lower === "site:system" || lower === "cell:system") {
         return `/api/v1/system/tables/${tbl}/schema`;
     }
     if (lower === "views") {

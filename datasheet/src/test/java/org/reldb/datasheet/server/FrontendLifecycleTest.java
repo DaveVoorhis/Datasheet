@@ -9,7 +9,7 @@ import io.vertx.core.Vertx;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.Datasheet;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 
 import java.io.IOException;
 import java.net.ServerSocket;
@@ -158,9 +158,9 @@ class FrontendLifecycleTest {
 
     @Test
     void playwrightReloadAndMultipleTabsOnlyTriggerShutdownAfterLastTabCloses() throws Exception {
-        CellConfig config = new CellConfig("fe-pw-cell", "127.0.0.1", 0, tempDir.resolve("pw"), false, null);
+        SiteConfig config = new SiteConfig("fe-pw-cell", "127.0.0.1", 0, tempDir.resolve("pw"), false, null);
         CountDownLatch shutdownLatch = new CountDownLatch(1);
-        try (CellEngineServer server = new CellEngineServer(config);
+        try (SiteEngineServer server = new SiteEngineServer(config);
              Playwright playwright = Playwright.create();
              Browser browser = playwright.chromium().launch(new BrowserType.LaunchOptions().setHeadless(true));
              BrowserContext context = browser.newContext()) {
@@ -170,19 +170,19 @@ class FrontendLifecycleTest {
 
             Page tab1 = context.newPage();
             tab1.navigate(baseUrl + "/");
-            assertThat(tab1.locator("#cell-badge")).containsText("fe-pw-cell");
+            assertThat(tab1.locator("#site-badge")).containsText("fe-pw-cell");
             awaitCondition(() -> server.getFrontendSessionTracker().activeClientCount() == 1);
 
             // Reloading the page must not shut down the backend
             tab1.reload();
-            assertThat(tab1.locator("#cell-badge")).containsText("fe-pw-cell");
+            assertThat(tab1.locator("#site-badge")).containsText("fe-pw-cell");
             assertFalse(shutdownLatch.await(3500, TimeUnit.MILLISECONDS), "Page reload must not close backend");
             awaitCondition(() -> server.getFrontendSessionTracker().activeClientCount() == 1);
 
             // Open a second tab; closing the first tab must leave the backend running
             Page tab2 = context.newPage();
             tab2.navigate(baseUrl + "/");
-            assertThat(tab2.locator("#cell-badge")).containsText("fe-pw-cell");
+            assertThat(tab2.locator("#site-badge")).containsText("fe-pw-cell");
             awaitCondition(() -> server.getFrontendSessionTracker().activeClientCount() == 2);
 
             tab1.close(new Page.CloseOptions().setRunBeforeUnload(true));

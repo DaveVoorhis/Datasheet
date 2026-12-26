@@ -3,8 +3,8 @@ package org.reldb.datasheet.resource;
 import lombok.Getter;
 
 /**
- * Propagates a remote {@code 422 REJECTED} verdict from a peer Datasheet Cell's
- * {@code CellPlugin} hook across {@code ds://} resource mutations.
+ * Propagates a remote {@code 422 REJECTED} verdict from a peer Datasheet Site's
+ * {@code SitePlugin} hook across {@code ds://} resource mutations.
  */
 @Getter
 public class RemoteRejectionException extends RuntimeException {

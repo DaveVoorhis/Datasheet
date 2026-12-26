@@ -1,19 +1,19 @@
 package org.reldb.datasheet.workspace.hooks;
 
 import org.reldb.datasheet.sdk.ActionResponse;
-import org.reldb.datasheet.sdk.CellContext;
-import org.reldb.datasheet.sdk.CellPlugin;
+import org.reldb.datasheet.sdk.SiteContext;
+import org.reldb.datasheet.sdk.SitePlugin;
 import org.reldb.datasheet.sdk.TriggerEvent;
 
 import java.util.Locale;
 
 /**
- * Editable cell-logic hook guarding Inventory.price inside the live code/ workspace.
+ * Editable datasheet-logic hook guarding Inventory.price inside the live code/ workspace.
  * Edit here in your IDE or inside Datasheet's Code Workbench to hot-reload live.
  */
-public class PriceGuardPlugin implements CellPlugin {
+public class PriceGuardPlugin implements SitePlugin {
     private static final double MAX_INCREASE_FACTOR = 1.20;
-    private volatile CellContext ctx;
+    private volatile SiteContext ctx;
 
     @Override
     public String getName() {
@@ -21,7 +21,7 @@ public class PriceGuardPlugin implements CellPlugin {
     }
 
     @Override
-    public void onAttach(CellContext context) {
+    public void onAttach(SiteContext context) {
         this.ctx = context;
     }
 

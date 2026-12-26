@@ -1,7 +1,7 @@
 package org.reldb.datasheet.workspace.forms.inventory.catalog;
 
 import org.reldb.datasheet.sdk.ActionResponse;
-import org.reldb.datasheet.sdk.CellContext;
+import org.reldb.datasheet.sdk.SiteContext;
 import org.reldb.datasheet.sdk.FormCodeBehindPlugin;
 import org.reldb.datasheet.sdk.FormEventRequest;
 import org.reldb.datasheet.sdk.FormEventResponse;
@@ -16,7 +16,7 @@ import java.util.Map;
  */
 public class InventoryFormCodeBehindPlugin implements FormCodeBehindPlugin {
 
-    private volatile CellContext ctx;
+    private volatile SiteContext ctx;
 
     @Override
     public String getName() {
@@ -29,7 +29,7 @@ public class InventoryFormCodeBehindPlugin implements FormCodeBehindPlugin {
     }
 
     @Override
-    public void onAttach(CellContext context) {
+    public void onAttach(SiteContext context) {
         this.ctx = context;
     }
 
@@ -86,7 +86,7 @@ public class InventoryFormCodeBehindPlugin implements FormCodeBehindPlugin {
 
     public FormEventResponse btnRestock_Click(FormEventRequest req) {
         if (ctx == null) {
-            return FormEventResponse.message("Form plugin is not attached to a CellContext", "error");
+            return FormEventResponse.message("Form plugin is not attached to a SiteContext", "error");
         }
         Integer stock = req.getIntValue("stock");
         String pk = (req.getPrimaryKey() != null && !req.getPrimaryKey().isBlank())

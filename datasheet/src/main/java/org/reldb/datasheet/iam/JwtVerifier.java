@@ -301,7 +301,7 @@ public class JwtVerifier {
         extractStrings(claims.get("permissions"), permissions);
 
         boolean admin = Boolean.TRUE.equals(claims.get("admin"))
-                || roles.stream().anyMatch(r -> "admin".equalsIgnoreCase(r) || "cell-admin".equalsIgnoreCase(r))
+                || roles.stream().anyMatch(r -> "admin".equalsIgnoreCase(r) || "site-admin".equalsIgnoreCase(r) || "cell-admin".equalsIgnoreCase(r))
                 || permissions.contains("*");
 
         return new IamPrincipal(subject, roles, scopes, permissions, claims, true, admin);

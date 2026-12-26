@@ -200,11 +200,11 @@
  * @property {() => boolean} [isAppReadOnly]
  * @property {(url: string, options?: any) => Promise<any>} apiJson
  * @property {(data: any, status?: any) => string} formatApiErrorMessage
- * @property {() => any} getCellInfo
+ * @property {() => any} getSiteInfo
  * @property {() => {datasourceId: string, tableName: string}|null} getActiveBindableTarget
  * @property {(panelEl: HTMLElement|null) => void} openWorkspacePanel
  * @property {(panelEl: HTMLElement|null) => void} closeWorkspacePanel
- * @property {(opts?: any) => Promise<any>} loadCellInfo
+ * @property {(opts?: any) => Promise<any>} loadSiteInfo
  * @property {(form: FormDef, opts?: any) => Promise<any>} openFormView
  * @property {(form: FormDef, filterText: string) => Promise<any>} openFormWithFilter
  * @property {(formId: string) => Promise<any>} openFormDatasource

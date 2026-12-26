@@ -6,7 +6,7 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -23,7 +23,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 /**
  * End-to-end integration tests for connecting additional SQL databases, creating SQL tables,
@@ -36,10 +36,10 @@ class DatabaseAndOpenApiUpgradeTest {
 
     @Test
     void connectAdditionalDatabaseCreateTableAndCrudRows() throws Exception {
-        CellConfig config = new CellConfig("upgrade-cell", "127.0.0.1", 0, tempDir.resolve("cell-data"), true, null);
+        SiteConfig config = new SiteConfig("upgrade-cell", "127.0.0.1", 0, tempDir.resolve("cell-data"), true, null);
         Path extraDbPath = tempDir.resolve("extra-analytics.db");
 
-        try (CellEngineServer server = new CellEngineServer(config);
+        try (SiteEngineServer server = new SiteEngineServer(config);
              HttpClient client = HttpClient.newHttpClient()) {
             server.start();
             String base = "http://127.0.0.1:" + server.getActualPort();
@@ -106,10 +106,10 @@ class DatabaseAndOpenApiUpgradeTest {
 
     @Test
     void addColumnsToModifiableTableAndEnforceAlterCapabilities() throws Exception {
-        CellConfig config = new CellConfig("alter-cell", "127.0.0.1", 0, tempDir.resolve("alter-data"), true, null);
+        SiteConfig config = new SiteConfig("alter-cell", "127.0.0.1", 0, tempDir.resolve("alter-data"), true, null);
         Path sharedDbPath = tempDir.resolve("shared.db");
 
-        try (CellEngineServer server = new CellEngineServer(config);
+        try (SiteEngineServer server = new SiteEngineServer(config);
              HttpClient client = HttpClient.newHttpClient()) {
             server.start();
             String base = "http://127.0.0.1:" + server.getActualPort();
@@ -292,8 +292,8 @@ class DatabaseAndOpenApiUpgradeTest {
         });
         mockApi.start();
 
-        CellConfig config = new CellConfig("openapi-cell", "127.0.0.1", 0, tempDir.resolve("openapi-data"), true, null);
-        try (CellEngineServer server = new CellEngineServer(config);
+        SiteConfig config = new SiteConfig("openapi-cell", "127.0.0.1", 0, tempDir.resolve("openapi-data"), true, null);
+        try (SiteEngineServer server = new SiteEngineServer(config);
              HttpClient client = HttpClient.newHttpClient()) {
             server.start();
             String cellBase = "http://127.0.0.1:" + server.getActualPort();

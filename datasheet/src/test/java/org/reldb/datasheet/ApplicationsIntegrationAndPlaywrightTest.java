@@ -16,7 +16,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
@@ -41,7 +41,7 @@ import javax.imageio.ImageIO;
 import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;
 import static org.junit.jupiter.api.Assertions.*;
 
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 class ApplicationsIntegrationAndPlaywrightTest {
 
@@ -78,12 +78,12 @@ class ApplicationsIntegrationAndPlaywrightTest {
 
     @Test
     void restCrudDatasourcesViewsSharingAndPersistenceAcrossRestart(@TempDir Path tempDir) throws Exception {
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("app-cell", "127.0.0.1", 0, tempDir, true, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("app-cell", "127.0.0.1", 0, tempDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
 
-            // 1. Seeded demo apps exist + info & cell:system/Datasources list them
+            // 1. Seeded demo apps exist + info & site:system/Datasources list them
             JsonNode info = getJson(http, baseUrl + "/datasheets/default/api/v1/info");
             assertTrue(info.path("applications").size() >= 6);
             Map<String, JsonNode> seededById = new java.util.HashMap<>();
@@ -301,7 +301,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
         }
 
         // Restart against same tempDir -> custom application persisted across restart
-        try (CellEngineServer restarted = new CellEngineServer(new CellConfig("app-cell", "127.0.0.1", 0, tempDir, true, null));
+        try (SiteEngineServer restarted = new SiteEngineServer(new SiteConfig("app-cell", "127.0.0.1", 0, tempDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             restarted.start();
             String baseUrl = "http://127.0.0.1:" + restarted.getActualPort();
@@ -317,9 +317,9 @@ class ApplicationsIntegrationAndPlaywrightTest {
         Path targetDsDir = tempDir.resolve("target-ds");
         Path startupDeployDir = tempDir.resolve("startup-deploy");
 
-        try (CellEngineServer source = new CellEngineServer(new CellConfig("source-cell", "127.0.0.1", 0, sourceDir, true, null));
-             CellEngineServer target = new CellEngineServer(new CellConfig("target-cell", "127.0.0.1", 0, targetMergeDir, false, null));
-             CellEngineServer isolatedTarget = new CellEngineServer(new CellConfig("isolated-cell", "127.0.0.1", 0, targetDsDir, false, null));
+        try (SiteEngineServer source = new SiteEngineServer(new SiteConfig("source-site", "127.0.0.1", 0, sourceDir, true, null));
+             SiteEngineServer target = new SiteEngineServer(new SiteConfig("target-site", "127.0.0.1", 0, targetMergeDir, false, null));
+             SiteEngineServer isolatedTarget = new SiteEngineServer(new SiteConfig("isolated-cell", "127.0.0.1", 0, targetDsDir, false, null));
              HttpClient http = HttpClient.newHttpClient()) {
             source.start();
             target.start();
@@ -356,7 +356,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
 
             // 3. Push remotely in DATASHEET mode into isolatedTarget
             HttpResponse<String> remotePush = postJson(http, srcUrl + "/datasheets/default/api/v1/applications/operations-portal/deploy-remote", Map.of(
-                    "targetCellUrl", isoUrl,
+                    "targetSiteUrl", isoUrl,
                     "mode", "DATASHEET",
                     "targetDatasheetId", "deployed-ops",
                     "activate", true));
@@ -368,8 +368,8 @@ class ApplicationsIntegrationAndPlaywrightTest {
             // 4. Startup auto-deploy (--deploy-app equivalent)
             Path savedBundle = tempDir.resolve("ops.dsapp.zip");
             Files.write(savedBundle, bundleBytes);
-            try (CellEngineServer startupCell = new CellEngineServer(
-                    new CellConfig("boot-deploy", "127.0.0.1", 0, startupDeployDir, false, null))) {
+            try (SiteEngineServer startupCell = new SiteEngineServer(
+                    new SiteConfig("boot-deploy", "127.0.0.1", 0, startupDeployDir, false, null))) {
                 startupCell.setStartupDeployAppPath(savedBundle);
                 startupCell.start();
                 String bootUrl = "http://127.0.0.1:" + startupCell.getActualPort();
@@ -446,7 +446,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
                 assertTrue(readZipEntries(saAuto.body()).stream().anyMatch(e -> e.startsWith("auto-ver-app-1.0.2/")));
 
                 HttpResponse<String> autoPush = postJson(http, srcUrl + "/datasheets/default/api/v1/applications/auto-ver-app/deploy-remote", Map.of(
-                        "targetCellUrl", isoUrl,
+                        "targetSiteUrl", isoUrl,
                         "mode", "MERGE_ACTIVE",
                         "overwrite", true));
                 assertEquals(200, autoPush.statusCode(), autoPush.body());
@@ -478,7 +478,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
         Path readOnlyDir = tempDir.resolve("readonly-cell");
 
         // 1. Test MCP manage_application + applications datasource via MCP
-        try (CellEngineServer mcpServer = new CellEngineServer(new CellConfig("mcp-app-cell", "127.0.0.1", 0, mcpDir, true, null));
+        try (SiteEngineServer mcpServer = new SiteEngineServer(new SiteConfig("mcp-app-cell", "127.0.0.1", 0, mcpDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             mcpServer.start();
             String mcpUrl = "http://127.0.0.1:" + mcpServer.getActualPort() + "/mcp";
@@ -579,9 +579,9 @@ class ApplicationsIntegrationAndPlaywrightTest {
         }
 
         // 2. Test standalone bundled-engine mode blocks edit/workbench/MCP routes and serves app.html at /
-        CellConfig standaloneCfg = new CellConfig("sa-cell", "127.0.0.1", 0, standaloneDir, true, null)
+        SiteConfig standaloneCfg = new SiteConfig("sa-cell", "127.0.0.1", 0, standaloneDir, true, null)
                 .withStandaloneApp("operations-portal");
-        try (CellEngineServer server = new CellEngineServer(standaloneCfg);
+        try (SiteEngineServer server = new SiteEngineServer(standaloneCfg);
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -652,7 +652,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
 
             // Blocked design/workbench/MCP/disallowed-form/disallowed-report/icon-mutation routes return 403 STANDALONE_APP_MODE
             for (HttpRequest req : List.of(
-                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/cell/info")).GET().build(),
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/site/info")).GET().build(),
                     HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/applications/finance-console/icon")).GET().build(),
                     HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/api/v1/applications/operations-portal/icon/generate"))
                             .header("Content-Type", "application/json")
@@ -699,7 +699,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
         }
 
         // 3. Test readOnly:true standalone app also blocks data writes with 403
-        try (CellEngineServer setup = new CellEngineServer(new CellConfig("ro-cell", "127.0.0.1", 0, readOnlyDir, true, null));
+        try (SiteEngineServer setup = new SiteEngineServer(new SiteConfig("ro-cell", "127.0.0.1", 0, readOnlyDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             setup.start();
             String setupUrl = "http://127.0.0.1:" + setup.getActualPort();
@@ -710,8 +710,8 @@ class ApplicationsIntegrationAndPlaywrightTest {
                     "formIds", List.of("inventory-manager-cb"),
                     "readOnly", true)).statusCode());
         }
-        try (CellEngineServer roStandalone = new CellEngineServer(
-                new CellConfig("ro-cell", "127.0.0.1", 0, readOnlyDir, true, null).withStandaloneApp("ro-inventory-app"));
+        try (SiteEngineServer roStandalone = new SiteEngineServer(
+                new SiteConfig("ro-cell", "127.0.0.1", 0, readOnlyDir, true, null).withStandaloneApp("ro-inventory-app"));
              HttpClient http = HttpClient.newHttpClient()) {
             roStandalone.start();
             String roUrl = "http://127.0.0.1:" + roStandalone.getActualPort();
@@ -724,7 +724,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
 
     @Test
     void seedsDemoApplicationsIntoLegacyDemoDatasheet(@TempDir Path tempDir) throws Exception {
-        try (CellEngineServer initial = new CellEngineServer(new CellConfig("legacy-cell", "127.0.0.1", 0, tempDir, true, null))) {
+        try (SiteEngineServer initial = new SiteEngineServer(new SiteConfig("legacy-cell", "127.0.0.1", 0, tempDir, true, null))) {
             initial.start();
         }
         Path manifestFile = tempDir.resolve("datasheets").resolve("default").resolve("manifest.json");
@@ -732,7 +732,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
         rootNode.putArray("applications");
         JsonSupport.MAPPER.writerWithDefaultPrettyPrinter().writeValue(manifestFile.toFile(), rootNode);
 
-        try (CellEngineServer upgraded = new CellEngineServer(new CellConfig("legacy-cell", "127.0.0.1", 0, tempDir, true, null));
+        try (SiteEngineServer upgraded = new SiteEngineServer(new SiteConfig("legacy-cell", "127.0.0.1", 0, tempDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             upgraded.start();
             String baseUrl = "http://127.0.0.1:" + upgraded.getActualPort();
@@ -747,7 +747,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
         Path roDir = tempDir.resolve("ro-ui");
 
         // 1. Workbench Applications UI + Deployed Player at /apps/<id>
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("ui-app-cell", "127.0.0.1", 0, wbDir, true, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("ui-app-cell", "127.0.0.1", 0, wbDir, true, null));
              BrowserContext context = browser.newContext(new Browser.NewContextOptions().setViewportSize(1440, 900))) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -943,7 +943,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
         }
 
         // 2. Standalone Bundled Engine Player at / + ReadOnly mode check
-        try (CellEngineServer setup = new CellEngineServer(new CellConfig("ro-ui-cell", "127.0.0.1", 0, roDir, true, null));
+        try (SiteEngineServer setup = new SiteEngineServer(new SiteConfig("ro-ui-cell", "127.0.0.1", 0, roDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             setup.start();
             assertEquals(201, postJson(http, "http://127.0.0.1:" + setup.getActualPort() + "/datasheets/default/api/v1/applications", Map.of(
@@ -954,8 +954,8 @@ class ApplicationsIntegrationAndPlaywrightTest {
                     "showNavigation", false,
                     "readOnly", true)).statusCode());
         }
-        try (CellEngineServer saServer = new CellEngineServer(
-                new CellConfig("ro-ui-cell", "127.0.0.1", 0, roDir, true, null).withStandaloneApp("ro-kiosk"));
+        try (SiteEngineServer saServer = new SiteEngineServer(
+                new SiteConfig("ro-ui-cell", "127.0.0.1", 0, roDir, true, null).withStandaloneApp("ro-kiosk"));
              BrowserContext context = browser.newContext(new Browser.NewContextOptions().setViewportSize(1440, 900))) {
             saServer.start();
             String baseUrl = "http://127.0.0.1:" + saServer.getActualPort();
@@ -979,7 +979,7 @@ class ApplicationsIntegrationAndPlaywrightTest {
 
     @Test
     void applicationPlayerFollowsBrowserThemeAndSharesToggleOverride(@TempDir Path tempDir) throws Exception {
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("app-theme-cell", "127.0.0.1", 0, tempDir, true, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("app-theme-cell", "127.0.0.1", 0, tempDir, true, null));
              BrowserContext ctx = browser.newContext(new Browser.NewContextOptions()
                      .setViewportSize(1280, 860)
                      .setColorScheme(ColorScheme.LIGHT))) {

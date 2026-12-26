@@ -1,6 +1,6 @@
 package org.reldb.datasheet.workspace.reports.logistics.fulfillment;
 
-import org.reldb.datasheet.sdk.CellContext;
+import org.reldb.datasheet.sdk.SiteContext;
 import org.reldb.datasheet.sdk.ReportCodeBehindPlugin;
 import org.reldb.datasheet.sdk.ReportEventRequest;
 import org.reldb.datasheet.sdk.ReportEventResponse;
@@ -16,7 +16,7 @@ import java.util.Map;
  */
 public class FulfillmentReportCodeBehindPlugin implements ReportCodeBehindPlugin {
 
-    private volatile CellContext ctx;
+    private volatile SiteContext ctx;
 
     @Override
     public String getName() {
@@ -29,7 +29,7 @@ public class FulfillmentReportCodeBehindPlugin implements ReportCodeBehindPlugin
     }
 
     @Override
-    public void onAttach(CellContext context) {
+    public void onAttach(SiteContext context) {
         this.ctx = context;
     }
 

@@ -4,7 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.iam.IamPrincipal;
 import org.reldb.datasheet.iam.JwtVerifier;
 
@@ -32,7 +32,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 /**
  * Integration tests for Milestone 3: Offline-capable Identity &amp; Access Management (IAM)
@@ -136,9 +136,9 @@ class IamRbacIntegrationTest {
                 + Base64.getEncoder().encodeToString(rsaPair.getPublic().getEncoded())
                 + "\n-----END PUBLIC KEY-----";
 
-        CellConfig cfgA = new CellConfig("cell-iam-a", "127.0.0.1", 0, tempDir.resolve("cell-a"), true, null)
+        SiteConfig cfgA = new SiteConfig("cell-iam-a", "127.0.0.1", 0, tempDir.resolve("site-a"), true, null)
                 .withAuth(true, SHARED_SECRET, rsaPem, null, ISSUER, AUDIENCE);
-        CellConfig cfgB = new CellConfig("cell-iam-b", "127.0.0.1", 0, tempDir.resolve("cell-b"), false, null)
+        SiteConfig cfgB = new SiteConfig("cell-iam-b", "127.0.0.1", 0, tempDir.resolve("site-b"), false, null)
                 .withAuth(true, SHARED_SECRET, rsaPem, null, ISSUER, AUDIENCE);
 
         long now = Instant.now().getEpochSecond();
@@ -161,21 +161,21 @@ class IamRbacIntegrationTest {
                 "exp", now + 600,
                 "roles", List.of("inventory-reader")));
 
-        try (CellEngineServer cellA = new CellEngineServer(cfgA);
-             CellEngineServer cellB = new CellEngineServer(cfgB);
+        try (SiteEngineServer cellA = new SiteEngineServer(cfgA);
+             SiteEngineServer cellB = new SiteEngineServer(cfgB);
              HttpClient http = HttpClient.newHttpClient()) {
             cellA.start();
             cellB.start();
             String baseA = "http://127.0.0.1:" + cellA.getActualPort();
             String baseB = "http://127.0.0.1:" + cellB.getActualPort();
 
-            // 1. Health & /api/v1/iam/status remain accessible without token; /api/v1/cell/info requires JWT (401)
+            // 1. Health & /api/v1/iam/status remain accessible without token; /api/v1/site/info requires JWT (401)
             assertEquals(200, request(http, "GET", baseA + "/api/v1/health", null, null).statusCode());
             HttpResponse<String> statusAnon = request(http, "GET", baseA + "/api/v1/iam/status", null, null);
             assertEquals(200, statusAnon.statusCode());
             assertTrue(JsonSupport.MAPPER.readTree(statusAnon.body()).get("authEnabled").asBoolean());
 
-            assertEquals(401, request(http, "GET", baseA + "/api/v1/cell/info", null, null).statusCode());
+            assertEquals(401, request(http, "GET", baseA + "/api/v1/site/info", null, null).statusCode());
             assertEquals(401, request(http, "POST", baseA + "/mcp", null,
                     Map.of("jsonrpc", "2.0", "id", 1, "method", "tools/list")).statusCode());
 
@@ -250,7 +250,7 @@ class IamRbacIntegrationTest {
                     "allowQuery", true,
                     "enabled", true)).statusCode());
             assertEquals(201, request(http, "POST", baseB + "/datasheets/default/api/v1/peers", adminToken,
-                    Map.of("cellId", "cell-iam-a", "baseUrl", baseA)).statusCode());
+                    Map.of("siteId", "cell-iam-a", "baseUrl", baseA)).statusCode());
             assertEquals(201, request(http, "POST", baseB + "/datasheets/default/api/v1/ds", adminToken,
                     Map.of("id", "shared-inv", "resourceUri", "ds://cell-iam-a/datasheets/default/resources/shared-inv")).statusCode());
 

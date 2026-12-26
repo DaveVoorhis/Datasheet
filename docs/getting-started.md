@@ -1,8 +1,8 @@
-[Home](index.md) · **Getting Started** · [Building Applications](building-applications.md) · [Local Setup](local-setup.md) · [Hosted Setup](hosted-setup.md) · [Cell Logic & APIs](cell-logic-and-apis.md) · [Reference](reference.md)
+[Home](index.md) · **Getting Started** · [Building Applications](building-applications.md) · [Local Setup](local-setup.md) · [Hosted Setup](hosted-setup.md) · [Logic & APIs](logic-and-apis.md) · [Reference](reference.md)
 
 # Getting Started and First Tour
 
-This guide walks you through installing or building **The Datasheet**, launching your first local **Cell**, and exploring the built-in demo workspace so you can see how tables, Views, Updates, Forms, Reports, Applications, live code, and hosted APIs fit together.
+This guide walks you through installing or building **The Datasheet**, launching your first local **Site**, and exploring the built-in demo workspace so you can see how tables, Views, Updates, Forms, Reports, Applications, live code, and hosted APIs fit together.
 
 ---
 
@@ -74,7 +74,7 @@ cd Datasheet
 mvn clean install -DskipTests
 ```
 
-Start your local Cell (replace `<version>` with the version built in `datasheet/target/`, for example `0.4.0`):
+Start your local Site (replace `<version>` with the version built in `datasheet/target/`, for example `0.4.0`):
 
 ```bash
 java -jar datasheet/target/datasheet-<version>-all.jar
@@ -105,12 +105,12 @@ Once the browser finishes loading, the workbench is organized into three main ar
 
 ![The Datasheet workbench layout showing the sidebar, location bar, toolbar, and Inventory grid](assets/screenshots/workbench-grid.png)
 
-*The workbench layout with the `default` demo workspace open to `ds://local-cell/datasheets/default/inventory/Inventory`.*
+*The workbench layout with the `default` demo workspace open to `ds://local-site/datasheets/default/inventory/Inventory`.*
 
 ### Left Sidebar
 
 - **Brand Header:** Shows the running Engine version badge (hover for SDK compatibility details), connection status badge, and the **IAM** button.
-- **Datasheet Panel:** Switch which Datasheet is open in your browser tab using the dropdown (a Cell can host multiple active Datasheets at once), create a blank or cloned Datasheet with **+ New**, or back up, migrate, mount, rename, or delete Datasheets with **Manage**.
+- **Datasheet Panel:** Switch which Datasheet is open in your browser tab using the dropdown (a Site can host multiple active Datasheets at once), create a blank or cloned Datasheet with **+ New**, or back up, migrate, mount, rename, or delete Datasheets with **Manage**.
 - **Sidebar Search:** Filter any table, View, Form, Report, Application, endpoint, or code file instantly (`Esc` clears).
 - **Datasources:** *(click **Migrate** in the header to copy/migrate tables, Views, or databases across sources and targets)*
   - **SQL Databases** (`+ Connect`, plus **`+ View`** and **`+ Proc`** on writable SQL databases)
@@ -121,7 +121,7 @@ Once the browser finishes loading, the workbench is organized into three main ar
   - **Git-as-a-Database**
   - **Views** (`+ View`, organized into collapsible hierarchical groups)
   - **Updates** (`+ Update`, organized into collapsible hierarchical groups)
-  - **System** (`cell:system` internal registry tables, collapsed by default)
+  - **System** (`site:system` internal registry tables, collapsed by default)
 - **Forms** (`+ Form`), **Reports** (`+ Report`), and **Applications** (`Deploy`, `+ App`) — all supporting collapsible hierarchical groups.
 - **APIs & Sharing:** **Shared via `ds://`** (`+ Share`) and **Hosted REST Endpoints**.
 - **Code:** Live status indicator, **Edit** (opens the inline Code Workbench), **Debug** (live debugger panel), **IDE** (opens the `code/` folder in your local IDE or file manager), **Components** (`+`), **Hooks** (`+ Hook`), **Types**, and **Runtimes**.
@@ -203,7 +203,7 @@ Next, under **Datasources → Views** (organized into collapsible hierarchical g
 - **`orders-pipeline`** — authored in the visual **Relational Graph** editor.
 - **`budget-utilization-qbe`** — authored with **Query by Example (QBE)** against the `finance` database.
 - **`inventory-eur-rates`** — a cross-source View joining SQL `inventory.Inventory` with programmatic `prog:fx-rates`.
-- **`inventory-stock-search`** — a parameterized live View accepting `:min_stock` (enter a value in the inline parameter bar or navigate to `ds://local-cell/datasheets/default/views/inventory-stock-search?min_stock=50`).
+- **`inventory-stock-search`** — a parameterized live View accepting `:min_stock` (enter a value in the inline parameter bar or navigate to `ds://local-site/datasheets/default/views/inventory-stock-search?min_stock=50`).
 - **`regional-sales-performance`** — a cross-source View joining CSV `file:regional-sales` with SQL `inventory.Inventory`.
 
 Click **Edit View** on any View to switch between **SQL**, **Graph**, and **QBE** modes (The Datasheet warns before any lossy conversion), or click **To SQL View** to convert a compatible View into a native database view via Liquibase.

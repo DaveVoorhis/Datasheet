@@ -4,7 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.mcp.McpArgs;
 import org.reldb.datasheet.util.SqlReadOnlyGuard;
 import org.reldb.datasheet.util.UrlPathSupport;
@@ -26,7 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 class SecurityAuditHardeningTest {
 
@@ -86,7 +86,7 @@ class SecurityAuditHardeningTest {
         String jwks = "{\"keys\":[]}";
         Files.writeString(jwksPath, jwks, StandardCharsets.UTF_8);
 
-        CellConfig config = CellConfig.from(
+        SiteConfig config = SiteConfig.from(
                 new String[0],
                 Map.of(
                         "DATASHEET_DATA_DIR", tempDir.toString(),
@@ -111,11 +111,11 @@ class SecurityAuditHardeningTest {
 
     @Test
     void mcpHttpMintsFreshSessionIdsRejectsDisallowedOriginsAndServesOpenApi(@TempDir Path tempDir) throws Exception {
-        CellConfig config = new CellConfig(
+        SiteConfig config = new SiteConfig(
                 "sec-mcp-cell", "127.0.0.1", 0, tempDir, true,
                 null, null, null, false, null, null, null, null, null,
                 null, "https://trusted.example", null);
-        try (CellEngineServer server = new CellEngineServer(config);
+        try (SiteEngineServer server = new SiteEngineServer(config);
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();

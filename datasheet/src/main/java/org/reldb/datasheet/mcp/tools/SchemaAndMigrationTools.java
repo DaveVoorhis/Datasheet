@@ -22,7 +22,7 @@ import org.reldb.datasheet.migrator.MigrationResult;
 import org.reldb.datasheet.provider.GridDataProvider;
 import org.reldb.datasheet.type.CustomDatasheetTypeConfig;
 import org.reldb.datasheet.type.DatasheetTypeService;
-import org.reldb.datasheet.sdk.CellUri;
+import org.reldb.datasheet.sdk.SiteUri;
 import org.reldb.datasheet.sdk.ColumnMetadata;
 import org.reldb.datasheet.sdk.DatasheetType;
 import org.reldb.datasheet.sdk.DatasheetTypeResponse;
@@ -62,7 +62,7 @@ public class SchemaAndMigrationTools implements McpToolModule {
         registrar.accept(new ToolSpec(
                 "list_tables",
                 "List Tables",
-                "List all tables or virtual resources inside any datasource (SQL, 'rest:<id>', 'git:<repo>', 'ds:<id>', or 'cell:system').",
+                "List all tables or virtual resources inside any datasource (SQL, 'rest:<id>', 'git:<repo>', 'ds:<id>', or 'site:system').",
                 schema(Map.of(
                         "datasourceId", prop("string", "Datasource ID")
                 ), List.of("datasourceId")),
@@ -72,7 +72,7 @@ public class SchemaAndMigrationTools implements McpToolModule {
         registrar.accept(new ToolSpec(
                 "get_table_schema",
                 "Get Table Schema",
-                "Inspect full table metadata: columns, logical DatasheetTypes, native types, primary keys, foreignKeys, lookups (automatic FK & manual), nullability, editability, attached CellPlugin hooks, and whether ALTER TABLE ADD COLUMN is supported.",
+                "Inspect full table metadata: columns, logical DatasheetTypes, native types, primary keys, foreignKeys, lookups (automatic FK & manual), nullability, editability, attached SitePlugin hooks, and whether ALTER TABLE ADD COLUMN is supported.",
                 schema(Map.of(
                         "datasourceId", prop("string", "Datasource ID"),
                         "tableName", prop("string", "Table or virtual resource name")
@@ -178,7 +178,7 @@ public class SchemaAndMigrationTools implements McpToolModule {
                         Map.entry("targetTable", prop("string", "TABLE: target table/resource name")),
                         Map.entry("valueColumn", prop("string", "TABLE: column whose value populates the cell")),
                         Map.entry("displayColumns", stringArrayProp("TABLE: columns shown as descriptive label")),
-                        Map.entry("pluginName", prop("string", "CODE: CellPlugin name providing lookup options")),
+                        Map.entry("pluginName", prop("string", "CODE: SitePlugin name providing lookup options")),
                         Map.entry("runtime", prop("string", "CODE: execution runtime (in-process, jvm-container, python, etc.)")),
                         Map.entry("gitRepo", prop("string", "CODE: optional Git repository containing plugin artifact")),
                         Map.entry("gitCommitHash", prop("string", "CODE: optional Git commit hash")),
@@ -211,9 +211,9 @@ public class SchemaAndMigrationTools implements McpToolModule {
                         Map.entry("gitRepo", prop("string", "Optional Git repository for plugin")),
                         Map.entry("gitCommitHash", prop("string", "Optional Git commit hash for plugin")),
                         Map.entry("config", prop("object", "Optional plugin config JSON")),
-                        Map.entry("shareable", prop("boolean", "Expose as ds://<cellId>/types/<name>")),
-                        Map.entry("typeUri", prop("string", "link: ds://<peerCellId>/types/<typeName> URI")),
-                        Map.entry("peerBaseUrl", prop("string", "discover_peer/link: peer Cell HTTP base URL or cellId")),
+                        Map.entry("shareable", prop("boolean", "Expose as ds://<siteId>/types/<name>")),
+                        Map.entry("typeUri", prop("string", "link: ds://<peerSiteId>/types/<typeName> URI")),
+                        Map.entry("peerBaseUrl", prop("string", "discover_peer/link: peer Site HTTP base URL or siteId")),
                         Map.entry("localName", prop("string", "link: optional local alias for linked type")),
                         Map.entry("datasourceId", prop("string", "assign_column/validate: datasource ID")),
                         Map.entry("tableName", prop("string", "assign_column/validate: table name")),
@@ -233,7 +233,7 @@ public class SchemaAndMigrationTools implements McpToolModule {
                         Map.entry("mode", enumProp("COPY preserves source; MIGRATE updates references and can clean up source", List.of("COPY", "MIGRATE"))),
                         Map.entry("targetKind", enumProp("Target object kind (default: SQL_TABLE)",
                                 List.of("SQL_TABLE", "NEW_SQL_DATABASE", "SQL_VIEW", "DATASHEET_VIEW", "FILE_DATASOURCE"))),
-                        Map.entry("sourceDatasourceId", prop("string", "Source datasource ID (SQL, 'views', 'views/<id>', 'file:<id>', 'rest:<id>', 'prog:<id>', 'ds:<id>', 'git:<repo>', 'cell:system')")),
+                        Map.entry("sourceDatasourceId", prop("string", "Source datasource ID (SQL, 'views', 'views/<id>', 'file:<id>', 'rest:<id>', 'prog:<id>', 'ds:<id>', 'git:<repo>', 'site:system')")),
                         Map.entry("targetDatasourceId", prop("string", "Target writable SQL datasource ID (for SQL_TABLE / SQL_VIEW)")),
                         Map.entry("sourceTable", prop("string", "Source table/view/resource name (for scope=TABLE)")),
                         Map.entry("targetTable", prop("string", "Optional target table or SQL view name (for scope=TABLE)")),
@@ -365,7 +365,7 @@ public class SchemaAndMigrationTools implements McpToolModule {
         String tableName = requireText(args, "tableName");
         String name = requireText(args, "name");
         String defaultValue = optText(args, "defaultValue");
-        if (dsId.regionMatches(true, 0, CellUri.FILE_PREFIX, 0, CellUri.FILE_PREFIX.length())) {
+        if (dsId.regionMatches(true, 0, SiteUri.FILE_PREFIX, 0, SiteUri.FILE_PREFIX.length())) {
             if (ctx.getFileDataService() == null) {
                 throw new IllegalStateException("File datasource support is not available");
             }
@@ -625,7 +625,7 @@ public class SchemaAndMigrationTools implements McpToolModule {
         if (typeService == null) {
             throw new IllegalStateException("DatasheetTypeService is unavailable");
         }
-        String cellId = ctx.getConfig().cellId();
+        String siteId = ctx.getConfig().siteId();
         String action = requireText(args, "action").toLowerCase(Locale.ROOT);
         return switch (action) {
             case "list" -> Map.of("types", typeService.listAllTypes());
@@ -645,14 +645,14 @@ public class SchemaAndMigrationTools implements McpToolModule {
                         optText(args, "gitCommitHash"), readObjectMap(args, "config"), shareable, null, null);
                 CustomDatasheetTypeConfig saved = typeService.registerCustomType(cfg);
                 ctx.getRuntime().persist();
-                yield Map.of("status", "registered", "type", saved.toDefinition(cellId, ctx.getCurrentDatasheetId()));
+                yield Map.of("status", "registered", "type", saved.toDefinition(siteId, ctx.getCurrentDatasheetId()));
             }
             case "share", "unshare" -> {
                 ctx.requireAdmin();
                 String name = requireText(args, "name");
                 CustomDatasheetTypeConfig updated = typeService.setShareable(name, "share".equals(action));
                 ctx.getRuntime().persist();
-                yield Map.of("status", "updated", "type", updated.toDefinition(cellId, ctx.getCurrentDatasheetId()));
+                yield Map.of("status", "updated", "type", updated.toDefinition(siteId, ctx.getCurrentDatasheetId()));
             }
             case "delete" -> {
                 ctx.requireAdmin();
@@ -680,7 +680,7 @@ public class SchemaAndMigrationTools implements McpToolModule {
                 CustomDatasheetTypeConfig linked = typeService.linkRemoteType(
                         uri, optText(args, "peerBaseUrl"), optText(args, "localName"));
                 ctx.getRuntime().persist();
-                yield Map.of("status", "linked", "type", linked.toDefinition(cellId, ctx.getCurrentDatasheetId()));
+                yield Map.of("status", "linked", "type", linked.toDefinition(siteId, ctx.getCurrentDatasheetId()));
             }
             case "assign_column" -> {
                 ctx.requireAdmin();

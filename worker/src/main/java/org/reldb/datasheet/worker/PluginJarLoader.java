@@ -3,7 +3,7 @@ package org.reldb.datasheet.worker;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.reldb.datasheet.sdk.CellPlugin;
+import org.reldb.datasheet.sdk.SitePlugin;
 
 import java.io.Closeable;
 import java.io.IOException;
@@ -20,7 +20,7 @@ import java.util.ServiceLoader;
 import java.util.stream.Stream;
 
 /**
- * Loads {@link CellPlugin} implementations from JAR files mounted into the worker's
+ * Loads {@link SitePlugin} implementations from JAR files mounted into the worker's
  * plugin directory (including versioned Git artifact directories) via {@link URLClassLoader}
  * and {@link ServiceLoader}.
  */
@@ -28,10 +28,10 @@ import java.util.stream.Stream;
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 public final class PluginJarLoader {
 
-    public record LoadedBundle(Map<String, CellPlugin> plugins, URLClassLoader classLoader) implements Closeable {
+    public record LoadedBundle(Map<String, SitePlugin> plugins, URLClassLoader classLoader) implements Closeable {
         @Override
         public void close() {
-            for (CellPlugin plugin : plugins.values()) {
+            for (SitePlugin plugin : plugins.values()) {
                 try {
                     plugin.onDetach();
                 } catch (Throwable t) {
@@ -49,12 +49,12 @@ public final class PluginJarLoader {
     }
 
     public static LoadedBundle loadBundleFromDirectory(Path pluginDir) throws IOException {
-        Map<String, CellPlugin> plugins = new LinkedHashMap<>();
+        Map<String, SitePlugin> plugins = new LinkedHashMap<>();
 
         // Also discover any plugins already present on the worker classpath
-        for (CellPlugin plugin : ServiceLoader.load(CellPlugin.class)) {
+        for (SitePlugin plugin : ServiceLoader.load(SitePlugin.class)) {
             plugins.put(plugin.getName(), plugin);
-            log.info("Loaded classpath CellPlugin: {} ({})", plugin.getName(), plugin.getClass().getName());
+            log.info("Loaded classpath SitePlugin: {} ({})", plugin.getName(), plugin.getClass().getName());
         }
 
         if (pluginDir == null || !Files.isDirectory(pluginDir)) {
@@ -78,9 +78,9 @@ public final class PluginJarLoader {
             classLoader = new URLClassLoader(
                     jarUrls.toArray(URL[]::new),
                     PluginJarLoader.class.getClassLoader());
-            for (CellPlugin plugin : ServiceLoader.load(CellPlugin.class, classLoader)) {
+            for (SitePlugin plugin : ServiceLoader.load(SitePlugin.class, classLoader)) {
                 plugins.put(plugin.getName(), plugin);
-                log.info("Loaded JAR CellPlugin: {} ({})", plugin.getName(), plugin.getClass().getName());
+                log.info("Loaded JAR SitePlugin: {} ({})", plugin.getName(), plugin.getClass().getName());
             }
         }
 
@@ -88,11 +88,11 @@ public final class PluginJarLoader {
     }
 
     /**
-     * Loads all {@link CellPlugin} implementations from one or more JAR files belonging
+     * Loads all {@link SitePlugin} implementations from one or more JAR files belonging
      * to a specific Git-pinned artifact into an isolated {@link URLClassLoader}.
      */
     public static LoadedBundle loadBundleFromJarPaths(List<Path> jarPaths) throws IOException {
-        Map<String, CellPlugin> plugins = new LinkedHashMap<>();
+        Map<String, SitePlugin> plugins = new LinkedHashMap<>();
         if (jarPaths == null || jarPaths.isEmpty()) {
             return new LoadedBundle(Map.of(), null);
         }
@@ -112,9 +112,9 @@ public final class PluginJarLoader {
                 urls.toArray(URL[]::new),
                 PluginJarLoader.class.getClassLoader());
         try {
-            for (CellPlugin plugin : ServiceLoader.load(CellPlugin.class, classLoader)) {
+            for (SitePlugin plugin : ServiceLoader.load(SitePlugin.class, classLoader)) {
                 plugins.put(plugin.getName(), plugin);
-                log.info("Loaded artifact JAR CellPlugin: {} ({})", plugin.getName(), plugin.getClass().getName());
+                log.info("Loaded artifact JAR SitePlugin: {} ({})", plugin.getName(), plugin.getClass().getName());
             }
         } catch (Throwable t) {
             try {

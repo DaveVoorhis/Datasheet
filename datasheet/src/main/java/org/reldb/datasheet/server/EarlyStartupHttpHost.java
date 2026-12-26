@@ -35,7 +35,7 @@ import java.util.function.Consumer;
  * <p>Serves a self-contained branded startup page with live SSE progress updates (and polling
  * fallback) on browser navigation routes while returning HTTP {@code 503} on {@code /api/v1/health}
  * and other API/MCP routes until {@link #handoffTo(Handler)} atomically swaps traffic to the
- * full {@link org.reldb.datasheet.api.CellRouter}.</p>
+ * full {@link org.reldb.datasheet.api.SiteRouter}.</p>
  */
 @Slf4j
 public final class EarlyStartupHttpHost implements AutoCloseable {

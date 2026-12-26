@@ -1,4 +1,4 @@
-# Standard Python Runtime Image for Datasheet Cell Logic (ds-runtime-python)
+# Standard Python Runtime Image for Datasheet Logic (ds-runtime-python)
 FROM python:3.12-slim
 
 RUN addgroup --system datasheet && adduser --system --ingroup datasheet datasheet \
@@ -7,10 +7,10 @@ RUN addgroup --system datasheet && adduser --system --ingroup datasheet datashee
 
 WORKDIR /app
 
-# Mount point for Python plugin modules/artifacts resolved from Git by the Cell Engine
+# Mount point for Python plugin modules/artifacts resolved from Git by the Site Engine
 VOLUME ["/plugins"]
 
-COPY --chown=datasheet:datasheet cell_context.py /app/cell_context.py
+COPY --chown=datasheet:datasheet site_context.py /app/site_context.py
 COPY --chown=datasheet:datasheet worker.py /app/worker.py
 COPY --chown=datasheet:datasheet plugins /app/builtin-plugins
 
@@ -18,8 +18,8 @@ ENV DATASHEET_WORKER_HOST=0.0.0.0 \
     DATASHEET_WORKER_PORT=9091 \
     DATASHEET_PLUGIN_DIR=/plugins \
     DATASHEET_BUILTIN_PLUGIN_DIR=/app/builtin-plugins \
-    DATASHEET_CELL_ID=local-cell \
-    DATASHEET_CELL_API_URL=http://host.docker.internal:8080
+    DATASHEET_SITE_ID=local-site \
+    DATASHEET_SITE_API_URL=http://host.docker.internal:8080
 
 USER datasheet
 

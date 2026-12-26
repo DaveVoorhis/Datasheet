@@ -4,7 +4,7 @@ import { state } from "./state.js";
 import { confirmDestructiveAction, formatApiErrorMessage, migrateDatasourceViewStateKeys, showBanner } from "./utils.js";
 import { apiJson } from "./api.js";
 import { openProgTable } from "./views-loader.js";
-import { clearWorkspaceGrid, loadCellInfo } from "./sidebar.js";
+import { clearWorkspaceGrid, loadSiteInfo } from "./sidebar.js";
 import { runWithRenameLiveGuard } from "./iam-stream-logic.js";
 import { upgradeTextareaToCodeEditor } from "./cm-toolbar.js";
 
@@ -60,7 +60,7 @@ export function setProgError(msg = "") {
 
 export function populateProgPluginDatalist() {
     if (!els.progPluginDatalist) return;
-    const names = state.cellInfo?.plugins || [];
+    const names = state.siteInfo?.plugins || [];
     els.progPluginDatalist.innerHTML = "";
     for (const name of names) {
         const opt = document.createElement("option");
@@ -183,8 +183,8 @@ export async function submitProgModal() {
     }
 
     closeWorkspacePanel(els.progModal);
-    await loadCellInfo({ autoOpenDefault: false });
-    const saved = (state.cellInfo?.programmaticDatasources || []).find(p => p.id === (res.data?.id || id));
+    await loadSiteInfo({ autoOpenDefault: false });
+    const saved = (state.siteInfo?.programmaticDatasources || []).find(p => p.id === (res.data?.id || id));
     if (saved && Array.isArray(saved.tables) && saved.tables.length > 0) {
         const targetTable = (editingId && state.activeView?.kind === "prog" && state.activeView.id === editingId)
             ? (state.activeView.table || saved.tables[0])
@@ -219,9 +219,9 @@ export async function renameProgDatasource() {
     const finalId = res.data.bareNewId || newId;
     migrateDatasourceViewStateKeys(["prog"], id, finalId);
     closeWorkspacePanel(els.progModal);
-    await loadCellInfo({ autoOpenDefault: !wasActive });
+    await loadSiteInfo({ autoOpenDefault: !wasActive });
     if (wasActive) {
-        const updated = (state.cellInfo?.programmaticDatasources || []).find(p => p.id === finalId);
+        const updated = (state.siteInfo?.programmaticDatasources || []).find(p => p.id === finalId);
         if (updated) {
             const targetTable = prevTable || (updated.tables || [])[0];
             if (targetTable) await openProgTable(updated, targetTable);
@@ -253,7 +253,7 @@ export async function deleteProgDatasource() {
     if (wasActive) {
         clearWorkspaceGrid({ clearLastDisplayed: true });
     }
-    await loadCellInfo({ autoOpenDefault: false });
+    await loadSiteInfo({ autoOpenDefault: false });
     showBanner("ok", `Unmounted programmatic datasource prog:${id}.`);
 }
 

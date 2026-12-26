@@ -1,6 +1,6 @@
 package org.reldb.datasheet.workspace.datasources;
 
-import org.reldb.datasheet.sdk.CellContext;
+import org.reldb.datasheet.sdk.SiteContext;
 import org.reldb.datasheet.sdk.ColumnMetadata;
 import org.reldb.datasheet.sdk.DatasheetType;
 import org.reldb.datasheet.sdk.DatasourcePlugin;
@@ -46,7 +46,7 @@ public class FxRatesDatasourcePlugin implements DatasourcePlugin {
     }
 
     @Override
-    public void onAttach(CellContext context) {
+    public void onAttach(SiteContext context) {
         // Configuration is passed per request via DatasourceRequest.getConfig()
     }
 

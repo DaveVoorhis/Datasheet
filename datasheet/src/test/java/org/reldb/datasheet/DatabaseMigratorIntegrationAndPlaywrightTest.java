@@ -15,7 +15,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.iam.JwtVerifier;
 import org.reldb.datasheet.migrator.DbmsDialect;
 import org.reldb.datasheet.migrator.DbmsDialect.ColumnBlueprint;
@@ -47,7 +47,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 class DatabaseMigratorIntegrationAndPlaywrightTest {
 
@@ -239,7 +239,7 @@ class DatabaseMigratorIntegrationAndPlaywrightTest {
             st.execute("PRAGMA foreign_keys = ON");
         }
 
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("mig-rt-cell", "127.0.0.1", 0, cellDir, true, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("mig-rt-cell", "127.0.0.1", 0, cellDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -354,7 +354,7 @@ class DatabaseMigratorIntegrationAndPlaywrightTest {
     void singleTableCopyConflictPoliciesAndSchemaOnly(@TempDir Path tempDir) throws Exception {
         Path cellDir = tempDir.resolve("cell");
         Path h2Path = tempDir.resolve("tgt-h2");
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("tbl-copy-cell", "127.0.0.1", 0, cellDir, true, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("tbl-copy-cell", "127.0.0.1", 0, cellDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -441,7 +441,7 @@ class DatabaseMigratorIntegrationAndPlaywrightTest {
         Path cellDir = tempDir.resolve("cell");
         Path srcDb = tempDir.resolve("src.db");
         Path tgtH2 = tempDir.resolve("tgt-h2");
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("tbl-mig-cell", "127.0.0.1", 0, cellDir, true, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("tbl-mig-cell", "127.0.0.1", 0, cellDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -520,7 +520,7 @@ class DatabaseMigratorIntegrationAndPlaywrightTest {
     void wholeDatabaseMigrateUpdatesReferencesAndDisconnectsSource(@TempDir Path tempDir) throws Exception {
         Path cellDir = tempDir.resolve("cell");
         Path tgtH2 = tempDir.resolve("inv-h2");
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("db-mig-cell", "127.0.0.1", 0, cellDir, true, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("db-mig-cell", "127.0.0.1", 0, cellDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -556,7 +556,7 @@ class DatabaseMigratorIntegrationAndPlaywrightTest {
 
     @Test
     void readOnlyGuardsIamAndMcpTool(@TempDir Path tempDir) throws Exception {
-        CellConfig cfg = new CellConfig("mig-iam-cell", "127.0.0.1", 0, tempDir.resolve("cell"), true, null)
+        SiteConfig cfg = new SiteConfig("mig-iam-cell", "127.0.0.1", 0, tempDir.resolve("cell"), true, null)
                 .withAuth(true, SHARED_SECRET, null, null, ISSUER, AUDIENCE);
         long now = Instant.now().getEpochSecond();
         String adminToken = JwtVerifier.signHs256(SHARED_SECRET, Map.of(
@@ -572,7 +572,7 @@ class DatabaseMigratorIntegrationAndPlaywrightTest {
             st.execute("INSERT INTO Notes (id, body) VALUES (1, 'Read-only note')");
         }
 
-        try (CellEngineServer server = new CellEngineServer(cfg);
+        try (SiteEngineServer server = new SiteEngineServer(cfg);
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -629,7 +629,7 @@ class DatabaseMigratorIntegrationAndPlaywrightTest {
     void playwrightDatabaseAndTableMigratorUiFlows(@TempDir Path tempDir) throws Exception {
         Path cellDir = tempDir.resolve("cell-pw");
         Path h2Target = tempDir.resolve("pw-h2");
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("mig-pw-cell", "127.0.0.1", 0, cellDir, true, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("mig-pw-cell", "127.0.0.1", 0, cellDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();

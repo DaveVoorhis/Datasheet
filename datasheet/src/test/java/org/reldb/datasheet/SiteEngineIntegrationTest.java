@@ -2,10 +2,10 @@ package org.reldb.datasheet;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.sdk.QueryResult;
 import org.reldb.datasheet.sdk.TableMetadata;
-import org.reldb.datasheet.sdk.http.RestCellContext;
+import org.reldb.datasheet.sdk.http.RestSiteContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -18,14 +18,14 @@ import java.nio.file.Path;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 
-class CellEngineIntegrationTest {
+class SiteEngineIntegrationTest {
 
     @Test
     void fullVerticalSliceRestPatchPluginGitAndTransactions(@TempDir Path tempDir) throws Exception {
-        CellConfig config = new CellConfig("test-cell", "127.0.0.1", 0, tempDir, true, null);
-        try (CellEngineServer server = new CellEngineServer(config);
+        SiteConfig config = new SiteConfig("test-site", "127.0.0.1", 0, tempDir, true, null);
+        try (SiteEngineServer server = new SiteEngineServer(config);
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -65,8 +65,8 @@ class CellEngineIntegrationTest {
             assertEquals("REJECTED", rejBody.get("status").asText());
             assertTrue(rejBody.get("reason").asText().contains("20%"));
 
-            // 4. Verify RestCellContext (used by containerized workers) can query the Cell over REST
-            RestCellContext restCtx = new RestCellContext("test-cell", baseUrl + "/datasheets/default", "inventory");
+            // 4. Verify RestSiteContext (used by containerized workers) can query the Cell over REST
+            RestSiteContext restCtx = new RestSiteContext("test-site", baseUrl + "/datasheets/default", "inventory");
             QueryResult checkPrice = restCtx.executeQuery("SELECT price FROM Inventory WHERE id = ?", 1);
             assertEquals(1, checkPrice.rowCount());
             assertEquals(50.0, checkPrice.getValue(0, "price").asDouble(), 0.001);
@@ -112,6 +112,40 @@ class CellEngineIntegrationTest {
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, commitTx.statusCode());
             assertEquals("COMMITTED", JsonSupport.MAPPER.readTree(commitTx.body()).get("state").asText());
+
+            // 7. Verify canonical /api/v1/site/info and legacy alias /api/v1/cell/info return identical payload
+            HttpResponse<String> siteInfoRes = http.send(
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/site/info")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, siteInfoRes.statusCode());
+            assertEquals("test-site", JsonSupport.MAPPER.readTree(siteInfoRes.body()).path("siteId").asText());
+
+            HttpResponse<String> legacyCellInfoRes = http.send(
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/cell/info")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, legacyCellInfoRes.statusCode());
+            assertEquals("test-site", JsonSupport.MAPPER.readTree(legacyCellInfoRes.body()).path("siteId").asText());
+        }
+    }
+
+    @Test
+    void legacyCellInfoAliasIsBlockedInStandaloneAppMode(@TempDir Path tempDir) throws Exception {
+        SiteConfig config = new SiteConfig("standalone-site", "127.0.0.1", 0, tempDir, true, null)
+                .withStandaloneApp("operations-portal");
+        try (SiteEngineServer server = new SiteEngineServer(config);
+             HttpClient http = HttpClient.newHttpClient()) {
+            server.start();
+            String baseUrl = "http://127.0.0.1:" + server.getActualPort();
+
+            HttpResponse<String> siteInfoRes = http.send(
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/site/info")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(403, siteInfoRes.statusCode());
+
+            HttpResponse<String> legacyCellInfoRes = http.send(
+                    HttpRequest.newBuilder(URI.create(baseUrl + "/api/v1/cell/info")).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(403, legacyCellInfoRes.statusCode());
         }
     }
 }

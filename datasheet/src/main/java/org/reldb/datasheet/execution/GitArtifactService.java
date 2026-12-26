@@ -5,7 +5,7 @@ import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.reldb.datasheet.git.GitRepositoryManager;
 import org.reldb.datasheet.util.FileTreeSupport;
-import org.reldb.datasheet.sdk.CellPlugin;
+import org.reldb.datasheet.sdk.SitePlugin;
 
 import javax.tools.Diagnostic;
 import javax.tools.DiagnosticCollector;
@@ -238,7 +238,7 @@ public class GitArtifactService {
             }
         }
 
-        // Discover compiled CellPlugin classes & generate META-INF/services registration
+        // Discover compiled SitePlugin classes & generate META-INF/services registration
         List<String> serviceClasses = new ArrayList<>();
         List<String> pluginNames = new ArrayList<>();
         if (allowInProcessDiscovery) {
@@ -249,7 +249,7 @@ public class GitArtifactService {
         }
 
         if (!serviceClasses.isEmpty()) {
-            Path servicesFile = classesDir.resolve("META-INF/services/" + CellPlugin.class.getName());
+            Path servicesFile = classesDir.resolve("META-INF/services/" + SitePlugin.class.getName());
             Files.createDirectories(servicesFile.getParent());
             Files.writeString(servicesFile, String.join("\n", serviceClasses) + "\n", StandardCharsets.UTF_8);
         }
@@ -356,7 +356,9 @@ public class GitArtifactService {
         }
         int slash = norm.lastIndexOf('/');
         String fileName = slash >= 0 ? norm.substring(slash + 1) : norm;
-        return "cell_context.py".equals(fileName)
+        return "site_context.py".equals(fileName)
+                || "site-context.js".equals(fileName)
+                || "cell_context.py".equals(fileName)
                 || "cell-context.js".equals(fileName)
                 || (fileName.startsWith("test_") && fileName.endsWith(".py"))
                 || fileName.endsWith("_test.py")
@@ -375,7 +377,7 @@ public class GitArtifactService {
 
     private static List<String> inspectJarServicesStatic(List<Path> jarPaths) {
         Set<String> names = new LinkedHashSet<>();
-        String serviceEntry = "META-INF/services/" + CellPlugin.class.getName();
+        String serviceEntry = "META-INF/services/" + SitePlugin.class.getName();
         for (Path jarPath : jarPaths) {
             try (java.util.jar.JarFile jf = new java.util.jar.JarFile(jarPath.toFile())) {
                 JarEntry je = jf.getJarEntry(serviceEntry);
@@ -402,7 +404,7 @@ public class GitArtifactService {
             List<String> pluginNamesOut) {
         for (Map.Entry<String, byte[]> entry : javaSources.entrySet()) {
             String src = new String(entry.getValue(), StandardCharsets.UTF_8);
-            if (!src.contains("CellPlugin") && !src.contains("RestEndpointPlugin")
+            if (!src.contains("SitePlugin") && !src.contains("RestEndpointPlugin")
                     && !src.contains("DatasourcePlugin") && !src.contains("DatasheetTypePlugin")
                     && !src.contains("FormCodeBehindPlugin") && !src.contains("ReportCodeBehindPlugin")) {
                 continue;
@@ -425,7 +427,7 @@ public class GitArtifactService {
             List<String> serviceClassesOut,
             List<String> pluginNamesOut) throws IOException {
         URL[] urls = {classesDir.toUri().toURL()};
-        try (URLClassLoader loader = new URLClassLoader(urls, CellPlugin.class.getClassLoader())) {
+        try (URLClassLoader loader = new URLClassLoader(urls, SitePlugin.class.getClassLoader())) {
             try (Stream<Path> walk = Files.walk(classesDir)) {
                 List<Path> classFiles = walk
                         .filter(Files::isRegularFile)
@@ -442,10 +444,10 @@ public class GitArtifactService {
                     }
                     try {
                         Class<?> cls = Class.forName(className, true, loader);
-                        if (CellPlugin.class.isAssignableFrom(cls)
+                        if (SitePlugin.class.isAssignableFrom(cls)
                                 && !cls.isInterface()
                                 && !Modifier.isAbstract(cls.getModifiers())) {
-                            CellPlugin instance = (CellPlugin) cls.getDeclaredConstructor().newInstance();
+                            SitePlugin instance = (SitePlugin) cls.getDeclaredConstructor().newInstance();
                             serviceClassesOut.add(className);
                             pluginNamesOut.add(instance.getName());
                         }
@@ -464,9 +466,9 @@ public class GitArtifactService {
             for (int i = 0; i < jarPaths.size(); i++) {
                 urls[i] = jarPaths.get(i).toUri().toURL();
             }
-            try (URLClassLoader loader = new URLClassLoader(urls, CellPlugin.class.getClassLoader())) {
-                ServiceLoader<CellPlugin> sl = ServiceLoader.load(CellPlugin.class, loader);
-                for (CellPlugin plugin : sl) {
+            try (URLClassLoader loader = new URLClassLoader(urls, SitePlugin.class.getClassLoader())) {
+                ServiceLoader<SitePlugin> sl = ServiceLoader.load(SitePlugin.class, loader);
+                for (SitePlugin plugin : sl) {
                     names.add(plugin.getName());
                 }
             }
@@ -500,7 +502,7 @@ public class GitArtifactService {
                 }
             }
         }
-        for (Class<?> anchor : List.of(CellPlugin.class, com.fasterxml.jackson.databind.JsonNode.class)) {
+        for (Class<?> anchor : List.of(SitePlugin.class, com.fasterxml.jackson.databind.JsonNode.class)) {
             try {
                 var source = anchor.getProtectionDomain().getCodeSource();
                 if (source != null && source.getLocation() != null) {

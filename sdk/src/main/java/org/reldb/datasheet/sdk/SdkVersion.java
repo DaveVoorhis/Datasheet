@@ -9,7 +9,7 @@ import java.util.Optional;
 import java.util.Properties;
 
 /**
- * Exposes the runtime SemVer 2.0.0 version of the Datasheet Cell SDK ({@code datasheet-sdk}).
+ * Exposes the runtime SemVer 2.0.0 version of the Datasheet SDK ({@code datasheet-sdk}).
  */
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 public final class SdkVersion {

@@ -11,10 +11,10 @@
     </parent>
 
     <artifactId>datasheet-worker</artifactId>
-    <name>Datasheet Cell Worker</name>
+    <name>Datasheet Site Worker</name>
     <description>
-        Isolated JVM runtime worker (ds-runtime-jvm) that executes CellPlugin JARs
-        inside a container and communicates back to the host Cell Engine over REST.
+        Isolated JVM runtime worker (ds-runtime-jvm) that executes SitePlugin JARs
+        inside a container and communicates back to the host Site Engine over REST.
     </description>
 
     <dependencies>
@@ -54,7 +54,7 @@
                             <shadedClassifierName>all</shadedClassifierName>
                             <transformers>
                                 <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
-                                    <mainClass>org.reldb.datasheet.worker.CellWorkerMain</mainClass>
+                                    <mainClass>org.reldb.datasheet.worker.SiteWorkerMain</mainClass>
                                     <manifestEntries>
                                         <Enable-Native-Access>ALL-UNNAMED</Enable-Native-Access>
                                         <Implementation-Title>${project.name}</Implementation-Title>

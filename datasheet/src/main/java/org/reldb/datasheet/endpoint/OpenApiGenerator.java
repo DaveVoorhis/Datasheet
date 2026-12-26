@@ -10,13 +10,13 @@ import java.util.Map;
 
 /**
  * Generates an OpenAPI 3.1.0 specification describing all enabled RESTful endpoints
- * hosted by a Datasheet Cell.
+ * hosted by a Datasheet Site.
  */
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 public final class OpenApiGenerator {
 
     public static Map<String, Object> generate(
-            String cellId,
+            String siteId,
             String datasheetId,
             String baseUrl,
             List<EndpointDefinition> endpoints) {
@@ -24,10 +24,10 @@ public final class OpenApiGenerator {
         doc.put("openapi", "3.1.0");
 
         Map<String, Object> info = new LinkedHashMap<>();
-        info.put("title", "Datasheet Cell API — " + cellId + " / " + datasheetId);
+        info.put("title", "Site API — " + siteId + " / " + datasheetId);
         info.put("version", "1.0.0");
-        info.put("description", "Auto-generated OpenAPI 3.1 specification for RESTful endpoints hosted by Cell '"
-                + cellId + "' datasheet '" + datasheetId + "'.");
+        info.put("description", "Auto-generated OpenAPI 3.1 specification for RESTful endpoints hosted by Site '"
+                + siteId + "' datasheet '" + datasheetId + "'.");
         doc.put("info", info);
 
         String normalizedBase = baseUrl != null && baseUrl.endsWith("/")
@@ -37,7 +37,7 @@ public final class OpenApiGenerator {
                 (datasheetId == null || datasheetId.isBlank()) ? "default" : datasheetId.trim());
         doc.put("servers", List.of(Map.of(
                 "url", normalizedBase + "/datasheets/" + encodedDs + "/endpoints",
-                "description", "Hosted Cell Endpoints")));
+                "description", "Hosted Site Endpoints")));
 
         Map<String, Map<String, Object>> paths = new LinkedHashMap<>();
         for (EndpointDefinition ep : endpoints) {
@@ -123,7 +123,7 @@ public final class OpenApiGenerator {
                 "description", "Successful JSON response",
                 "content", Map.of("application/json", Map.of("schema", respSchema))));
         if (!"GET".equalsIgnoreCase(ep.method())) {
-            responses.put("422", Map.of("description", "Rejected by attached Cell Logic hook"));
+            responses.put("422", Map.of("description", "Rejected by attached Datasheet Logic hook"));
         }
         responses.put("404", Map.of("description", "Resource not found"));
         op.put("responses", responses);

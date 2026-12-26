@@ -428,7 +428,7 @@ public class IamRoutes implements RouteModule {
                     ? IamUser.Status.valueOf(body.get("status").asText().trim().toUpperCase(Locale.ROOT))
                     : existing.status();
             if (status != IamUser.Status.ACTIVE && isOnlyActiveAdmin(repo, userId)) {
-                JsonSupport.sendError(ctx, 409, "Cannot suspend or disable the last active cell-admin user");
+                JsonSupport.sendError(ctx, 409, "Cannot suspend or disable the last active site-admin user");
                 return;
             }
             IamUser updated = repo.updateUser(userId, username, displayName, email, status)
@@ -449,7 +449,7 @@ public class IamRoutes implements RouteModule {
         String userId = ctx.pathParam("id");
         IamRepository repo = s.iamService.getRepository();
         if (isOnlyActiveAdmin(repo, userId)) {
-            JsonSupport.sendError(ctx, 409, "Cannot delete the last active cell-admin user");
+            JsonSupport.sendError(ctx, 409, "Cannot delete the last active site-admin user");
             return;
         }
         if (!repo.deleteUser(userId)) {
@@ -494,10 +494,11 @@ public class IamRoutes implements RouteModule {
         String userId = ctx.pathParam("id");
         String roleId = ctx.pathParam("roleId");
         IamRepository repo = s.iamService.getRepository();
-        boolean isAdminRole = IamRepository.CELL_ADMIN_ROLE_ID.equalsIgnoreCase(roleId)
-                || IamRepository.CELL_ADMIN_ROLE_NAME.equalsIgnoreCase(roleId);
+        boolean isAdminRole = IamRepository.SITE_ADMIN_ROLE_ID.equalsIgnoreCase(roleId)
+                || IamRepository.SITE_ADMIN_ROLE_NAME.equalsIgnoreCase(roleId)
+                || IamRepository.LEGACY_ADMIN_ROLE_NAME.equalsIgnoreCase(roleId);
         if (isAdminRole && isOnlyActiveAdmin(repo, userId)) {
-            JsonSupport.sendError(ctx, 409, "Cannot remove cell-admin from the last active admin user");
+            JsonSupport.sendError(ctx, 409, "Cannot remove site-admin from the last active admin user");
             return;
         }
         if (!repo.removeUserRole(userId, roleId, null)) {
@@ -519,7 +520,8 @@ public class IamRoutes implements RouteModule {
 
     private boolean isOnlyActiveAdmin(IamRepository repo, String userId) {
         boolean userIsAdmin = repo.listRolesForUser(userId).stream()
-                .anyMatch(ur -> IamRepository.CELL_ADMIN_ROLE_NAME.equalsIgnoreCase(ur.roleName()));
+                .anyMatch(ur -> IamRepository.SITE_ADMIN_ROLE_NAME.equalsIgnoreCase(ur.roleName())
+                        || IamRepository.LEGACY_ADMIN_ROLE_NAME.equalsIgnoreCase(ur.roleName()));
         if (!userIsAdmin) {
             return false;
         }

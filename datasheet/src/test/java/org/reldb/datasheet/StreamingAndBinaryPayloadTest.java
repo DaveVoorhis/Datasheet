@@ -5,7 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.api.PayloadCodec;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 
 import java.io.BufferedReader;
 import java.io.InputStream;
@@ -29,7 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 /**
  * Integration tests for Milestone 5: SSE/WebSocket live grid streaming and binary
@@ -39,11 +39,11 @@ class StreamingAndBinaryPayloadTest {
 
     @Test
     void streamsLiveGridEventsViaSseAndWebSocketAndNegotiatesCborMsgPack(@TempDir Path tempDir) throws Exception {
-        CellConfig config = new CellConfig("stream-cell", "127.0.0.1", 0, tempDir, true, null);
+        SiteConfig config = new SiteConfig("stream-cell", "127.0.0.1", 0, tempDir, true, null);
         HttpClient http = HttpClient.newHttpClient();
         HttpResponse<InputStream> sseResp = null;
         WebSocket ws = null;
-        try (CellEngineServer server = new CellEngineServer(config)) {
+        try (SiteEngineServer server = new SiteEngineServer(config)) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
             String wsUrl = "ws://127.0.0.1:" + server.getActualPort() + "/datasheets/default/ws/grid";

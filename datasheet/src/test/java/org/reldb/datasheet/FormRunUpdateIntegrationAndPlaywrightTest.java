@@ -13,7 +13,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -29,7 +29,7 @@ import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertTha
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 class FormRunUpdateIntegrationAndPlaywrightTest {
 
@@ -84,7 +84,7 @@ class FormRunUpdateIntegrationAndPlaywrightTest {
         return JsonSupport.MAPPER.readTree(res.body());
     }
 
-    private static void setupThresholdFixture(CellEngineServer server, HttpClient http, String base) throws Exception {
+    private static void setupThresholdFixture(SiteEngineServer server, HttpClient http, String base) throws Exception {
         server.getDataService().executeUpdate("inventory",
                 "CREATE TABLE IF NOT EXISTS RunUpdateLog ("
                         + "sku VARCHAR(64) PRIMARY KEY, "
@@ -135,8 +135,8 @@ class FormRunUpdateIntegrationAndPlaywrightTest {
 
     @Test
     void workspaceDesignerRuntimeConfirmationPromptAndRenamePropagation(@TempDir Path tempDir) throws Exception {
-        CellConfig cfg = new CellConfig("upd-btn-ws", "127.0.0.1", 0, tempDir.resolve("cell"), true, null);
-        try (CellEngineServer server = new CellEngineServer(cfg);
+        SiteConfig cfg = new SiteConfig("upd-btn-ws", "127.0.0.1", 0, tempDir.resolve("cell"), true, null);
+        try (SiteEngineServer server = new SiteEngineServer(cfg);
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String base = server.getSelfUrl();
@@ -342,8 +342,8 @@ class FormRunUpdateIntegrationAndPlaywrightTest {
     @Test
     void standaloneAppReadWriteAndReadOnlySupport(@TempDir Path tempDir) throws Exception {
         Path rwDir = tempDir.resolve("sa-rw");
-        CellConfig rwSetupCfg = new CellConfig("sa-upd-rw", "127.0.0.1", 0, rwDir, true, null);
-        try (CellEngineServer setup = new CellEngineServer(rwSetupCfg);
+        SiteConfig rwSetupCfg = new SiteConfig("sa-upd-rw", "127.0.0.1", 0, rwDir, true, null);
+        try (SiteEngineServer setup = new SiteEngineServer(rwSetupCfg);
              HttpClient http = HttpClient.newHttpClient()) {
             setup.start();
             String base = setup.getSelfUrl();
@@ -411,9 +411,9 @@ class FormRunUpdateIntegrationAndPlaywrightTest {
         }
 
         // 1. Read-write standalone server
-        CellConfig rwSaCfg = new CellConfig("sa-upd-rw", "127.0.0.1", 0, rwDir, true, null)
+        SiteConfig rwSaCfg = new SiteConfig("sa-upd-rw", "127.0.0.1", 0, rwDir, true, null)
                 .withStandaloneApp("alerts-app");
-        try (CellEngineServer server = new CellEngineServer(rwSaCfg);
+        try (SiteEngineServer server = new SiteEngineServer(rwSaCfg);
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String base = server.getSelfUrl();
@@ -460,9 +460,9 @@ class FormRunUpdateIntegrationAndPlaywrightTest {
         }
 
         // 2. Read-only standalone server
-        CellConfig roSaCfg = new CellConfig("sa-upd-rw", "127.0.0.1", 0, rwDir, true, null)
+        SiteConfig roSaCfg = new SiteConfig("sa-upd-rw", "127.0.0.1", 0, rwDir, true, null)
                 .withStandaloneApp("ro-alerts-app");
-        try (CellEngineServer server = new CellEngineServer(roSaCfg);
+        try (SiteEngineServer server = new SiteEngineServer(roSaCfg);
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String base = server.getSelfUrl();

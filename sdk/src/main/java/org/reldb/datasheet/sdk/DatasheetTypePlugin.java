@@ -3,10 +3,10 @@ package org.reldb.datasheet.sdk;
 import java.util.List;
 
 /**
- * Capability interface for a {@link CellPlugin} that defines one or more extensible,
+ * Capability interface for a {@link SitePlugin} that defines one or more extensible,
  * shareable fundamental Datasheet column types (backed by JVM, Git, Python, or Node.js runtimes).
  */
-public interface DatasheetTypePlugin extends CellPlugin {
+public interface DatasheetTypePlugin extends SitePlugin {
 
     /**
      * Primary type definition exposed by this plugin.

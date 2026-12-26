@@ -3,7 +3,7 @@ import { apiJson, fetchTablesForDatasource } from "./api.js";
 import { closeWorkspacePanel, els, openWorkspacePanel } from "./dom.js";
 import { collectAllDatasources } from "../shared/datasource-meta.js";
 import { state } from "./state.js";
-import { clearWorkspaceGrid, loadCellInfo } from "./sidebar.js";
+import { clearWorkspaceGrid, loadSiteInfo } from "./sidebar.js";
 import {
     confirmDestructiveAction,
     copyText,
@@ -42,11 +42,11 @@ const migratorState = {
 };
 
 function getSqlDatasources() {
-    return Array.isArray(state.cellInfo?.datasources) ? state.cellInfo.datasources : [];
+    return Array.isArray(state.siteInfo?.datasources) ? state.siteInfo.datasources : [];
 }
 
 function getAllSourceDatasources() {
-    return collectAllDatasources(state.cellInfo, {
+    return collectAllDatasources(state.siteInfo, {
         includeGit: true,
         includeSystemChildren: false
     });
@@ -122,7 +122,7 @@ function renderSourceParamsUi() {
     if (!els.migratorSourceParamsWrap || !els.migratorSourceParamsList) return;
     const isDerived = String(migratorState.sourceDs || "").toLowerCase() === "views";
     const viewDef = isDerived
-        ? (state.cellInfo?.derivedDatasources || []).find(
+        ? (state.siteInfo?.derivedDatasources || []).find(
             d => String(d.id || "").toLowerCase() === String(migratorState.sourceTable || "").toLowerCase()
         )
         : null;
@@ -894,7 +894,7 @@ export async function executeMigration() {
         "ok"
     );
 
-    await loadCellInfo({ autoOpenDefault: false });
+    await loadSiteInfo({ autoOpenDefault: false });
 
     if (prevActiveView && prevActiveView.kind === "sql" && prevActiveView.id.toLowerCase() === String(result.sourceDatasourceId || "").toLowerCase()) {
         if (result.sourceDisconnected) {
@@ -1012,7 +1012,7 @@ export async function openTableMigratorModal(sourceDsId, sourceTableName) {
     });
 }
 
-export function syncMigratorUiFromCellInfo() {
+export function syncMigratorUiFromSiteInfo() {
     if (!els.migratorPanel || els.migratorPanel.classList.contains("hidden")) return;
     populateDatasourceSelects();
     populateSourceTableSelect();
@@ -1197,13 +1197,13 @@ export function wireMigratorEvents() {
             if (!res) return;
             closeWorkspacePanel(els.migratorPanel);
             if (res.targetKind === "DATASHEET_VIEW" && res.createdDatasourceId) {
-                const viewMeta = (state.cellInfo?.derivedDatasources || []).find(d => d.id === res.createdDatasourceId);
+                const viewMeta = (state.siteInfo?.derivedDatasources || []).find(d => d.id === res.createdDatasourceId);
                 if (viewMeta) await openDerivedTable(viewMeta);
                 return;
             }
             if (res.targetKind === "FILE_DATASOURCE" && res.createdDatasourceId) {
                 const shortId = res.createdDatasourceId.replace(/^file:/i, "");
-                const fileMeta = (state.cellInfo?.fileDatasources || []).find(f => f.id === shortId);
+                const fileMeta = (state.siteInfo?.fileDatasources || []).find(f => f.id === shortId);
                 const firstTbl = (res.tableResults || [])[0]?.targetTable || fileMeta?.tables?.[0];
                 if (fileMeta && firstTbl) await openFileTable(fileMeta, firstTbl);
                 return;

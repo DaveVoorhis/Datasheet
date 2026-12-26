@@ -409,7 +409,7 @@ export class FormWidgets {
             isMutation: true
         });
         if (res.ok) {
-            await this.ctrl.deps.loadCellInfo({ autoOpenDefault: false });
+            await this.ctrl.deps.loadSiteInfo({ autoOpenDefault: false });
         }
     }
 

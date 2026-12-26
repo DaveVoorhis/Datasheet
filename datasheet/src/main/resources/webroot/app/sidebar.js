@@ -5,7 +5,7 @@ import { closeAllWorkspacePanels, els } from "./dom.js";
 import { state } from "./state.js";
 import { copyText, escapeHtml, showBanner } from "./utils.js";
 import { apiJson, dsUrl, getCurrentDatasheetId } from "./api.js";
-import { updateCellBadgeConnectionState } from "./connection.js";
+import { updateSiteBadgeConnectionState } from "./connection.js";
 import {
     resetPendingChanges,
     resetViewGridState,
@@ -101,7 +101,7 @@ export function clearWorkspaceGrid(options = {}) {
     resetPendingChanges();
     resetViewGridState();
     highlightActiveNav();
-    const wsName = state.cellInfo?.datasheet?.name;
+    const wsName = state.siteInfo?.datasheet?.name;
     const emptyTitle = wsName || "The Datasheet";
     const emptyMessage = "Navigate using the sidebar to find items of interest.";
     els.gridTitle.textContent = emptyTitle;
@@ -316,18 +316,18 @@ export function renderDatasheetSwitcher(info) {
     const activeId = current?.id || state.currentDatasheetId || info.defaultDatasheetId || "default";
     if (activeId) {
         els.datasheetSelect.value = activeId;
-        if (info.cellId) {
-            els.datasheetSelect.title = current?.uri || `ds://${info.cellId}/datasheets/${encodeURIComponent(activeId)}`;
+        if (info.siteId) {
+            els.datasheetSelect.title = current?.uri || `ds://${info.siteId}/datasheets/${encodeURIComponent(activeId)}`;
         }
     }
 }
 
-export async function loadCellInfo(options = {}) {
+export async function loadSiteInfo(options = {}) {
     const { autoOpenDefault = true, datasheetId = null, refreshErd = true } = options;
     const targetDsId = String(datasheetId || state.currentDatasheetId || getCurrentDatasheetId() || "default").trim();
     const { ok, networkError, data } = await apiJson(dsUrl("/api/v1/info", targetDsId), {
         actionLabel: `Load Datasheet '${targetDsId}' info`,
-        retryFn: () => loadCellInfo(options),
+        retryFn: () => loadSiteInfo(options),
         isMutation: false
     });
     if (!ok) {
@@ -337,7 +337,7 @@ export async function loadCellInfo(options = {}) {
         return false;
     }
     state.currentDatasheetId = data.datasheetId || data.datasheet?.id || targetDsId;
-    state.cellInfo = data;
+    state.siteInfo = data;
     state.datasheetTypes = Array.isArray(data.datasheetTypes) ? data.datasheetTypes : [];
     const caps = data.capabilities || null;
     if (caps) {
@@ -358,13 +358,13 @@ export async function loadCellInfo(options = {}) {
         toggleCap(els.addAppBtn, caps.canCreateApplication);
     }
     renderEngineVersionBadge(data);
-    updateCellBadgeConnectionState();
+    updateSiteBadgeConnectionState();
     await renderSidebar(data);
     if (els.sqlSessionPanel && !els.sqlSessionPanel.classList.contains("hidden")) {
-        appActions.syncSqlSessionUiFromCellInfo();
+        appActions.syncSqlSessionUiFromSiteInfo();
     }
     if (els.migratorPanel && !els.migratorPanel.classList.contains("hidden")) {
-        appActions.syncMigratorUiFromCellInfo?.();
+        appActions.syncMigratorUiFromSiteInfo?.();
     }
 
     if (state.activeView && state.activeView.kind === "sql-proc") {
@@ -445,7 +445,7 @@ export async function loadCellInfo(options = {}) {
             clearWorkspaceGrid({ clearLastDisplayed: true });
         }
     }
-    appActions.syncErdDbSelectFromCellInfo?.();
+    appActions.syncErdDbSelectFromSiteInfo?.();
     if (state.activeView && state.activeView.kind === "exposed") {
         const updated = (data.exposedResources || []).find(
             r => String(r.resourceName || "").toLowerCase() === String(state.activeView.id || "").toLowerCase()
@@ -509,8 +509,8 @@ export async function loadCellInfo(options = {}) {
 
 export function getActiveDatasheetIdForTree() {
     return state.currentDatasheetId
-        || state.cellInfo?.datasheet?.id
-        || state.cellInfo?.datasheetId
+        || state.siteInfo?.datasheet?.id
+        || state.siteInfo?.datasheetId
         || els.datasheetSelect?.value
         || "default";
 }
@@ -623,7 +623,7 @@ export function buildCollapsibleNavGroup({
 }
 
 function buildSystemDatasourceNavGroup(ds, { defaultCollapsed = false } = {}) {
-    const dsId = ds.id || "cell:system";
+    const dsId = ds.id || "site:system";
     const kind = String(ds.kind || "SYSTEM").toUpperCase();
     const badgeLabel = ds.badge || (kind === "FORM"
         ? "FORM"
@@ -661,8 +661,8 @@ function buildSystemDatasourceNavGroup(ds, { defaultCollapsed = false } = {}) {
         } else {
             const isEndpointsTable = tableName === "Endpoints";
             btn.dataset.navKey = isEndpointsTable
-                ? "endpoints:cell:system:Endpoints"
-                : `system:cell:system:${tableName}`;
+                ? "endpoints:site:system:Endpoints"
+                : `system:site:system:${tableName}`;
             btn.innerHTML = `<span>${escapeHtml(tableName)}</span><span class="col-type">${escapeHtml(badgeText)}</span>`;
             btn.addEventListener("click", () => {
                 if (isEndpointsTable) {
@@ -778,7 +778,7 @@ export async function renderSidebar(info) {
 
         const tRes = await apiJson(`/api/v1/datasources/${encodeURIComponent(ds.id)}/tables`, {
             actionLabel: `List tables for ${ds.id}`,
-            retryFn: () => loadCellInfo(),
+            retryFn: () => loadSiteInfo(),
             isMutation: false
         });
         const tables = (tRes.ok && tRes.data.tables) ? tRes.data.tables : [];
@@ -977,7 +977,7 @@ export async function renderSidebar(info) {
 
                 const tRes = await apiJson(`/api/v1/programmatic/${encodeURIComponent(prog.id)}/tables`, {
                     actionLabel: `List tables for prog:${prog.id}`,
-                    retryFn: () => loadCellInfo(),
+                    retryFn: () => loadSiteInfo(),
                     isMutation: false
                 });
                 const tables = (tRes.ok && Array.isArray(tRes.data?.tables)) ? tRes.data.tables : [];
@@ -1033,7 +1033,7 @@ export async function renderSidebar(info) {
                 if (!tables) {
                     const tRes = await apiJson(`/api/v1/files/${encodeURIComponent(f.id)}/tables`, {
                         actionLabel: `List tables for file:${f.id}`,
-                        retryFn: () => loadCellInfo(),
+                        retryFn: () => loadSiteInfo(),
                         isMutation: false
                     });
                     tables = (tRes.ok && Array.isArray(tRes.data?.tables)) ? tRes.data.tables : [];
@@ -1348,7 +1348,7 @@ export async function renderSidebar(info) {
     els.endpointsNav.innerHTML = "";
     const epBtn = document.createElement("button");
     epBtn.className = "nav-item";
-    epBtn.dataset.navKey = "endpoints:cell:system:Endpoints";
+    epBtn.dataset.navKey = "endpoints:site:system:Endpoints";
     epBtn.innerHTML = `<span>Endpoints</span><span class="col-type">${(info.endpoints || []).length} routes</span>`;
     epBtn.addEventListener("click", () => openEndpointsGrid());
     els.endpointsNav.appendChild(epBtn);
@@ -1376,7 +1376,7 @@ export async function renderSidebar(info) {
     // 6.5. Live Code Workspace
     renderCodeSection(info);
 
-    // 7. Active Cell Logic Hooks
+    // 7. Active Datasheet Logic Hooks
     els.hooksList.innerHTML = "";
     const sortedHooks = [...(info.hooks || [])].sort((a, b) => {
         const cmp = (x, y) => String(x || "").localeCompare(String(y || ""), undefined, { sensitivity: "base" });
@@ -1421,7 +1421,7 @@ export async function renderSidebar(info) {
         }
     }
 
-    // 8. System Datasources (cell:system, forms/form:*, applications/app:*, toggleable)
+    // 8. System Datasources (site:system, forms/form:*, applications/app:*, toggleable)
     if (els.systemNav) {
         els.systemNav.innerHTML = "";
         const systemSources = (Array.isArray(info.systemDatasources) && info.systemDatasources.length > 0)

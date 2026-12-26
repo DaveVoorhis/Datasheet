@@ -12,8 +12,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.reldb.datasheet.config.CellConfig;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.config.SiteConfig;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -30,8 +30,8 @@ class DatasheetBackupUiPlaywrightTest {
     @TempDir
     Path tempDir;
 
-    private CellEngineServer cellA;
-    private CellEngineServer cellB;
+    private SiteEngineServer cellA;
+    private SiteEngineServer cellB;
     private BrowserContext context;
     private Page page;
     private List<String> pageErrors;
@@ -54,11 +54,11 @@ class DatasheetBackupUiPlaywrightTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        cellA = new CellEngineServer(new CellConfig("ui-cell-a", "127.0.0.1", 0, tempDir.resolve("a"), true, null));
-        cellB = new CellEngineServer(new CellConfig("ui-cell-b", "127.0.0.1", 0, tempDir.resolve("b"), false, null));
+        cellA = new SiteEngineServer(new SiteConfig("ui-site-a", "127.0.0.1", 0, tempDir.resolve("a"), true, null));
+        cellB = new SiteEngineServer(new SiteConfig("ui-site-b", "127.0.0.1", 0, tempDir.resolve("b"), false, null));
         cellA.start();
         cellB.start();
-        cellA.getCellRegistry().register("ui-cell-b", "http://127.0.0.1:" + cellB.getActualPort());
+        cellA.getSiteRegistry().register("ui-site-b", "http://127.0.0.1:" + cellB.getActualPort());
 
         context = browser.newContext(new Browser.NewContextOptions().setAcceptDownloads(true));
         page = context.newPage();
@@ -110,7 +110,7 @@ class DatasheetBackupUiPlaywrightTest {
         assertThat(page.locator("#ds-ws-restore-status")).containsText("Restored");
         assertThat(page.locator("#datasheet-select")).hasValue("restored-ui");
 
-        // Wait for async openDatasheet transition & re-open Manage -> Cell Migration / Copy tab
+        // Wait for async openDatasheet transition & re-open Manage -> Site Migration / Copy tab
         if (!page.locator("#datasheet-modal").isVisible()) {
             page.locator("#manage-datasheet-btn").click();
             assertThat(page.locator("#datasheet-modal")).isVisible();

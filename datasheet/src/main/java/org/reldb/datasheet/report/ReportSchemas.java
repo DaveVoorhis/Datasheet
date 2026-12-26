@@ -2,7 +2,7 @@ package org.reldb.datasheet.report;
 
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
-import org.reldb.datasheet.sdk.CellUri;
+import org.reldb.datasheet.sdk.SiteUri;
 import org.reldb.datasheet.sdk.ColumnMetadata;
 import org.reldb.datasheet.sdk.DatasheetType;
 import org.reldb.datasheet.sdk.ForeignKeyMetadata;
@@ -18,8 +18,8 @@ import java.util.List;
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 public final class ReportSchemas {
 
-    public static final String REPORTS_DATASOURCE_ID = CellUri.REPORTS_SEGMENT;
-    public static final String REPORT_PREFIX = CellUri.REPORT_PREFIX;
+    public static final String REPORTS_DATASOURCE_ID = SiteUri.REPORTS_SEGMENT;
+    public static final String REPORT_PREFIX = SiteUri.REPORT_PREFIX;
 
     // Catalog-level ("reports") table names
     public static final String TABLE_REPORTS = "Reports";

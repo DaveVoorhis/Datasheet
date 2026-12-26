@@ -3,7 +3,7 @@ import { apiJson, getCurrentDatasheetId } from "./api.js";
 import { upgradeTextareaToCodeEditor } from "./cm-toolbar.js";
 import { closeAllWorkspacePanels, closeWorkspacePanel, els, openWorkspacePanel } from "./dom.js";
 import { state } from "./state.js";
-import { clearWorkspaceGrid, loadCellInfo } from "./sidebar.js";
+import { clearWorkspaceGrid, loadSiteInfo } from "./sidebar.js";
 import { closeLookupDropdown } from "./grid-lookups.js";
 import {
     clearBanner,
@@ -78,9 +78,9 @@ function setExecStatus(msg = "", kind = "") {
 function renderProcedureDetail(meta) {
     if (!meta) return;
     const dsId = meta.datasourceId || state.activeView?.id || "";
-    const cellId = state.cellInfo?.cellId || "local";
+    const siteId = state.siteInfo?.siteId || "local";
     const currentDsId = getCurrentDatasheetId();
-    const uri = `ds://${cellId}/datasheets/${encodeURIComponent(currentDsId)}/${dsId}/procedures/${encodeURIComponent(meta.name)}`;
+    const uri = `ds://${siteId}/datasheets/${encodeURIComponent(currentDsId)}/${dsId}/procedures/${encodeURIComponent(meta.name)}`;
 
     if (els.gridTitle) {
         els.gridTitle.textContent = `${meta.name}`;
@@ -460,7 +460,7 @@ async function submitSqlProcedureModal() {
     }
     const saved = res.data;
     closeWorkspacePanel(els.sqlProcModal);
-    await loadCellInfo({ autoOpenDefault: false });
+    await loadSiteInfo({ autoOpenDefault: false });
     await openSqlProcedureView(ctx.datasourceId, saved.name, { meta: saved });
     showBanner("ok", `${ctx.isNew ? "Created" : "Updated"} ${saved.routineType.toLowerCase()} '${ctx.datasourceId}.${saved.name}' via Liquibase.`);
 }
@@ -489,7 +489,7 @@ export async function dropSqlProcedure(datasourceId, procName) {
             && state.activeView.table === procName) {
         clearWorkspaceGrid({ clearLastDisplayed: true });
     }
-    await loadCellInfo({ autoOpenDefault: false });
+    await loadSiteInfo({ autoOpenDefault: false });
     showBanner("ok", `Dropped routine '${datasourceId}.${procName}' via Liquibase.`);
 }
 

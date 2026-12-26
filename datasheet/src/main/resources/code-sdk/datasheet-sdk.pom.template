@@ -9,9 +9,9 @@
     <version>${project.version}</version>
     <packaging>jar</packaging>
 
-    <name>Datasheet Cell SDK</name>
+    <name>Datasheet SDK</name>
     <description>
-        Contract library for writing Cell Logic plugins and communicating with a Datasheet Cell Engine.
+        Contract library for writing Datasheet Logic plugins and communicating with a Datasheet Site Engine.
     </description>
 
     <dependencies>

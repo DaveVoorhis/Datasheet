@@ -1,10 +1,10 @@
-[Home](index.md) · [Getting Started](getting-started.md) · [Building Applications](building-applications.md) · [Local Setup](local-setup.md) · **Hosted Setup** · [Cell Logic & APIs](cell-logic-and-apis.md) · [Reference](reference.md)
+[Home](index.md) · [Getting Started](getting-started.md) · [Building Applications](building-applications.md) · [Local Setup](local-setup.md) · **Hosted Setup** · [Logic & APIs](logic-and-apis.md) · [Reference](reference.md)
 
 # Setting Up a Hosted Datasheet
 
-A hosted **Cell** runs the exact same engine you use locally, configured to run headless (`--noopen --daemon`) behind an HTTPS reverse proxy with **IAM authentication and role-based access control (RBAC)**. For larger or multi-tenant deployments, you can also back IAM with an external database and run plugin workers in isolated Docker containers.
+A hosted **Site** runs the exact same engine you use locally, configured to run headless (`--noopen --daemon`) behind an HTTPS reverse proxy with **IAM authentication and role-based access control (RBAC)**. For larger or multi-tenant deployments, you can also back IAM with an external database and run plugin workers in isolated Docker containers.
 
-> **Important:** Always enable `DATASHEET_AUTH_ENABLED=true` whenever exposing a Cell beyond `127.0.0.1` / `localhost`.
+> **Important:** Always enable `DATASHEET_AUTH_ENABLED=true` whenever exposing a Site beyond `127.0.0.1` / `localhost`.
 
 ---
 
@@ -25,7 +25,7 @@ sudo chown -R datasheet:datasheet /var/lib/datasheet
 5. Store runtime configuration and secrets in `/etc/datasheet/datasheet.env` (readable only by root and the service user, `chmod 640`):
 
 ```bash
-DATASHEET_CELL_ID=ops-prod-cell
+DATASHEET_SITE_ID=ops-prod-site
 DATASHEET_HOST=127.0.0.1
 DATASHEET_PORT=8080
 DATASHEET_DATA_DIR=/var/lib/datasheet
@@ -46,7 +46,7 @@ DATASHEET_IAM_SESSION_SECRET=replace-with-a-long-random-secret
 
 ```ini
 [Unit]
-Description=The Datasheet Cell Engine
+Description=The Datasheet Site Engine
 After=network.target
 
 [Service]
@@ -138,7 +138,7 @@ server {
 }
 ```
 
-Set `DATASHEET_PUBLIC_BASE_URL=https://datasheet.example.com` so OAuth/OIDC redirect URLs always match the public HTTPS origin. If external browser apps call this Cell from another origin, also set `DATASHEET_CORS_ORIGINS=https://app.example.com`.
+Set `DATASHEET_PUBLIC_BASE_URL=https://datasheet.example.com` so OAuth/OIDC redirect URLs always match the public HTTPS origin. If external browser apps call this Site from another origin, also set `DATASHEET_CORS_ORIGINS=https://app.example.com`.
 
 ---
 
@@ -146,7 +146,7 @@ Set `DATASHEET_PUBLIC_BASE_URL=https://datasheet.example.com` so OAuth/OIDC redi
 
 With `DATASHEET_AUTH_ENABLED=true`, requests require a verified session cookie, Bearer JWT, or API token (`dsat_...`) across REST APIs, `/datasheets/:dsId/endpoints/*`, `ds://`, WebSocket/SSE, worker callbacks, and MCP.
 
-- **`DATASHEET_BOOTSTRAP_ADMIN`** (`--bootstrap-admin`): Set to an email address (e.g., `alice@example.com`) or `provider:sub` so that user automatically receives the **`cell-admin`** role on first sign-in.
+- **`DATASHEET_BOOTSTRAP_ADMIN`** (`--bootstrap-admin`): Set to an email address (e.g., `alice@example.com`) or `provider:sub` so that user automatically receives the **`site-admin`** role on first sign-in.
 - **`DATASHEET_IAM_SESSION_SECRET`**: Stable signing secret for browser login sessions. Default session lifetimes are **8 hours total** (`DATASHEET_IAM_SESSION_TTL=28800`) and **1 hour idle** (`DATASHEET_IAM_SESSION_IDLE_TTL=3600`).
 
 ### Configure Identity Providers (OIDC / OAuth 2.0)
@@ -174,7 +174,7 @@ Use **`allowedDomains`** to restrict sign-ins to your organization, **`APPROVAL_
 
 ### Service Automation and Offline JWT Verification
 
-For scripts, CI pipelines, remote Cells, and MCP clients:
+For scripts, CI pipelines, remote Sites, and MCP clients:
 
 - **API Tokens (`dsat_...`):** Signed-in users can mint scoped personal/service tokens in the **IAM** modal (or via `POST /api/v1/iam/my-tokens`) and pass them as `Authorization: Bearer dsat_...`.
 - **Offline JWTs (`HS*`, `RS*`, `ES*`):** Configure any of:
@@ -187,7 +187,7 @@ For scripts, CI pipelines, remote Cells, and MCP clients:
 
 ## Step 4 - Configure Roles and Granular RBAC Permissions
 
-The Datasheet ships with the built-in **`cell-admin`** role (alias `admin`) and lets you create custom roles in the **IAM** modal (or via `/api/v1/iam/roles` and `/api/v1/iam/permissions`).
+The Datasheet ships with the built-in **`site-admin`** role (aliases `cell-admin`, `admin`) and lets you create custom roles in the **IAM** modal (or via `/api/v1/iam/roles` and `/api/v1/iam/permissions`).
 
 Permissions combine:
 
@@ -227,7 +227,7 @@ Pass `--iam-include-sessions` to copy active sessions, or `--iam-replace` to ove
 
 ## Step 6 - Isolate Polyglot Workers with Docker
 
-On shared or multi-tenant servers, run untrusted or custom Java, Python, and Node.js plugin logic in isolated worker containers instead of inside the Cell Engine process:
+On shared or multi-tenant servers, run untrusted or custom Java, Python, and Node.js plugin logic in isolated worker containers instead of inside the Site Engine process:
 
 ```bash
 # Build worker images from the repository root
@@ -239,21 +239,21 @@ docker build -t ds-runtime-js:latest worker-js
 export WORKER_SECRET="replace-with-a-shared-worker-secret"
 
 docker run -d --name ds-worker-jvm -p 127.0.0.1:9090:9090 \
-  -e DATASHEET_CELL_ID=ops-prod-cell \
-  -e DATASHEET_CELL_API_URL=http://host.docker.internal:8080 \
+  -e DATASHEET_SITE_ID=ops-prod-site \
+  -e DATASHEET_SITE_API_URL=http://host.docker.internal:8080 \
   -e DATASHEET_WORKER_SECRET="$WORKER_SECRET" \
   -v /var/lib/datasheet/datasheets/default/code/.built:/plugins:ro \
   ds-runtime-jvm:latest
 
 docker run -d --name ds-worker-python -p 127.0.0.1:9091:9091 \
-  -e DATASHEET_CELL_ID=ops-prod-cell \
-  -e DATASHEET_CELL_API_URL=http://host.docker.internal:8080 \
+  -e DATASHEET_SITE_ID=ops-prod-site \
+  -e DATASHEET_SITE_API_URL=http://host.docker.internal:8080 \
   -e DATASHEET_WORKER_SECRET="$WORKER_SECRET" \
   ds-runtime-python:latest
 
 docker run -d --name ds-worker-js -p 127.0.0.1:9092:9092 \
-  -e DATASHEET_CELL_ID=ops-prod-cell \
-  -e DATASHEET_CELL_API_URL=http://host.docker.internal:8080 \
+  -e DATASHEET_SITE_ID=ops-prod-site \
+  -e DATASHEET_SITE_API_URL=http://host.docker.internal:8080 \
   -e DATASHEET_WORKER_SECRET="$WORKER_SECRET" \
   ds-runtime-js:latest
 ```
@@ -267,15 +267,15 @@ DATASHEET_JS_WORKER_URL=http://127.0.0.1:9092
 DATASHEET_WORKER_SECRET=replace-with-a-shared-worker-secret
 ```
 
-Every call between the engine and worker verifies `X-Worker-Secret`, and worker callbacks into the Cell API forward the caller's Bearer JWT so IAM policies continue to apply end-to-end.
+Every call between the engine and worker verifies `X-Worker-Secret`, and worker callbacks into the Site API forward the caller's Bearer JWT so IAM policies continue to apply end-to-end.
 
 ---
 
-## Step 7 - Hosting Form-Only Applications and Federating Cells
+## Step 7 - Hosting Form-Only Applications and Federating Sites
 
 ### Standalone Form-Only Application Mode
 
-To dedicate a hosted Cell to a single end-user application (blocking workbench, design, and MCP endpoints with HTTP **`403 STANDALONE_APP_MODE`**), pass `--app <appId>` (and optionally `--datasheet <dsId>` / `DATASHEET_STANDALONE_DATASHEET` to target a non-default datasheet) plus `--deploy-app <bundle.dsapp.zip>`:
+To dedicate a hosted Site to a single end-user application (blocking workbench, design, and MCP endpoints with HTTP **`403 STANDALONE_APP_MODE`**), pass `--app <appId>` (and optionally `--datasheet <dsId>` / `DATASHEET_STANDALONE_DATASHEET` to target a non-default datasheet) plus `--deploy-app <bundle.dsapp.zip>`:
 
 ```bash
 java -cp "/opt/datasheet/datasheet-<version>-all.jar:/opt/datasheet/lib/*" \
@@ -290,36 +290,36 @@ End users land directly in the **Application Player** at **`/`**.
 
 ### Hosting Multiple Datasheets Concurrently
 
-A single Cell can host multiple **Datasheets** at once — loaded on demand under `/datasheets/:dsId/...` — each with its own peer list and live event stream, while every browser tab independently chooses which Datasheet to view.
+A single Site can host multiple **Datasheets** at once — loaded on demand under `/datasheets/:dsId/...` — each with its own peer list and live event stream, while every browser tab independently chooses which Datasheet to view.
 
-You can also run separate Cells (each with its own `--cell-id`, `--port`, and `--data-dir`) sharing a single external IAM database (`--iam-db-url`) and exchanging live data via `ds://` feeds.
+You can also run separate Sites (each with its own `--site-id`, `--port`, and `--data-dir`) sharing a single external IAM database (`--iam-db-url`) and exchanging live data via `ds://` feeds.
 
-### Sharing and Linking Across Datasheets and Cells (`ds://`)
+### Sharing and Linking Across Datasheets and Sites (`ds://`)
 
-To connect datasheets on the same Cell or across multiple hosted Cells:
+To connect datasheets on the same Site or across multiple hosted Sites:
 
-1. On the source datasheet/Cell, open a datasource (or click **+ Share** under **APIs & Sharing → Shared via `ds://`**) to expose it as `ds://<cell-id>/datasheets/<dsId>/resources/<name>`, selecting which tables to include.
-2. On the consuming datasheet/Cell, click **+ Link** under **Datasources → Linked `ds://`**, enter the source URL/URI, and supply a scoped Bearer token (`dsat_...` or JWT) when connecting remotely with IAM enabled.
+1. On the source datasheet/Site, open a datasource (or click **+ Share** under **APIs & Sharing → Shared via `ds://`**) to expose it as `ds://<site-id>/datasheets/<dsId>/resources/<name>`, selecting which tables to include.
+2. On the consuming datasheet/Site, click **+ Link** under **Datasources → Linked `ds://`**, enter the source URL/URI, and supply a scoped Bearer token (`dsat_...` or JWT) when connecting remotely with IAM enabled.
 3. Exposed tables appear as live `ds:<id>` grids and can be joined in Views, referenced by Forms, or queried by Reports.
 
-For coordinated multi-branch writes across local XA/JDBC databases and remote peer Cells, The Datasheet includes a **2PC / XA transaction coordinator** (`/api/v1/transactions`, header `X-Datasheet-Tx`) backed by a CRC32-verified Write-Ahead Recovery Log at `<dataDir>/tx-wal/2pc-wal.log`.
+For coordinated multi-branch writes across local XA/JDBC databases and remote peer Sites, The Datasheet includes a **2PC / XA transaction coordinator** (`/api/v1/transactions`, header `X-Datasheet-Tx`) backed by a CRC32-verified Write-Ahead Recovery Log at `<dataDir>/tx-wal/2pc-wal.log`.
 
 ---
 
-## Step 8 - Backups, Restore, and Cell-to-Cell Migration
+## Step 8 - Backups, Restore, and Site-to-Site Migration
 
-Every Datasheet can be exported as a single checksum-verified **`.dsbackup.zip`** archive containing its manifest, live SQLite (`VACUUM INTO`) and managed H2 (`BACKUP TO`) snapshots, portable snapshots of external SQL databases, local and external files, materialized Views, Updates, Liquibase migrations, and the `code/` Git repository (with per-entry SHA-256 verification in `backup.json`). Cell-level IAM storage (`iam.db` or your external IAM database) is **not** inside `.dsbackup.zip` — back up and migrate IAM separately via `/api/v1/iam/export`, `/api/v1/iam/import`, or `--migrate-iam-db`.
+Every Datasheet can be exported as a single checksum-verified **`.dsbackup.zip`** archive containing its manifest, live SQLite (`VACUUM INTO`) and managed H2 (`BACKUP TO`) snapshots, portable snapshots of external SQL databases, local and external files, materialized Views, Updates, Liquibase migrations, and the `code/` Git repository (with per-entry SHA-256 verification in `backup.json`). Site-level IAM storage (`iam.db` or your external IAM database) is **not** inside `.dsbackup.zip` — back up and migrate IAM separately via `/api/v1/iam/export`, `/api/v1/iam/import`, or `--migrate-iam-db`.
 
-- **From the UI:** Open **Manage** in the sidebar's **Datasheet** section and use the **Backup & Restore** or **Cell Migration / Copy** tabs.
+- **From the UI:** Open **Manage** in the sidebar's **Datasheet** section and use the **Backup & Restore** or **Site Migration / Copy** tabs.
 - **Automated / Scheduled Backups:** Use `scripts/datasheet-backup.sh` (Linux/macOS) or `scripts/datasheet-backup.ps1` (Windows) — included in `StandAloneServer` archives under `scripts/` — with `--all`, `--verify`, and `--retain <N>`. See `scripts/README.md` for `cron`, `systemd timer`, `launchd`, and Task Scheduler templates.
 - **Offline Backup & Restore:** Stop the server and pass `--offline --data-dir /var/lib/datasheet` to the scripts (or invoke `Datasheet` directly with `--backup-datasheet`, `--backup-all-datasheets`, `--inspect-backup`, or `--restore-datasheet`).
-- **Copy or Migrate Between Cells:** Use **Cell Migration / Copy** in the UI (Push or Pull, `COPY` or `MIGRATE`), `POST /api/v1/datasheets/:id/transfer`, `POST /api/v1/datasheets/pull`, or `scripts/datasheet-migrate.sh` / `.ps1` (including `--relay` when source and target Cells cannot reach each other directly).
+- **Copy or Migrate Between Sites:** Use **Site Migration / Copy** in the UI (Push or Pull, `COPY` or `MIGRATE`), `POST /api/v1/datasheets/:id/transfer`, `POST /api/v1/datasheets/pull`, or `scripts/datasheet-migrate.sh` / `.ps1` (including `--relay` when source and target Sites cannot reach each other directly).
 
 ---
 
 ## Production Security Checklist
 
-1. **`DATASHEET_AUTH_ENABLED=true`** on every Cell reachable beyond localhost.
+1. **`DATASHEET_AUTH_ENABLED=true`** on every Site reachable beyond localhost.
 2. **HTTPS reverse proxy** terminating TLS with WebSocket upgrade and unbuffered SSE enabled.
 3. **`DATASHEET_PUBLIC_BASE_URL`** set to the exact external HTTPS URL for OAuth/OIDC callbacks.
 4. **`DATASHEET_IAM_SESSION_SECRET`** set to a strong, stable random value across restarts.
@@ -333,5 +333,5 @@ Every Datasheet can be exported as a single checksum-verified **`.dsbackup.zip`*
 
 ## Next Steps
 
-- Write validation hooks, REST endpoints, and plugins in [Cell Logic, Plugins and Hosted APIs](cell-logic-and-apis.md).
+- Write validation hooks, REST endpoints, and plugins in [Datasheet Logic, Plugins and Hosted APIs](logic-and-apis.md).
 - Keep the complete CLI, environment variable, and `ds://` URI tables handy in [Reference: CLI, Config, URIs and Shortcuts](reference.md).

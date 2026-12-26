@@ -14,9 +14,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.api.HttpEtagSupport;
 import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.iam.JwtVerifier;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -76,8 +76,8 @@ class OptimisticConcurrencyAndRowEditingTest {
 
     @Test
     void restRowEtagsConditionalUpdatesDeletesAndAllTypesCas(@TempDir Path tempDir) throws Exception {
-        CellConfig config = new CellConfig("occ-rest-cell", "127.0.0.1", 0, tempDir, true, null);
-        try (CellEngineServer server = new CellEngineServer(config);
+        SiteConfig config = new SiteConfig("occ-rest-cell", "127.0.0.1", 0, tempDir, true, null);
+        try (SiteEngineServer server = new SiteEngineServer(config);
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String base = "http://127.0.0.1:" + server.getActualPort();
@@ -229,8 +229,8 @@ class OptimisticConcurrencyAndRowEditingTest {
 
     @Test
     void concurrentHookGuardedUpdatesPreventLostUpdateAndBypass(@TempDir Path tempDir) throws Exception {
-        CellConfig config = new CellConfig("occ-race-cell", "127.0.0.1", 0, tempDir, true, null);
-        try (CellEngineServer server = new CellEngineServer(config);
+        SiteConfig config = new SiteConfig("occ-race-cell", "127.0.0.1", 0, tempDir, true, null);
+        try (SiteEngineServer server = new SiteEngineServer(config);
              HttpClient http = HttpClient.newHttpClient();
              ExecutorService pool = Executors.newFixedThreadPool(2)) {
             server.start();
@@ -276,8 +276,8 @@ class OptimisticConcurrencyAndRowEditingTest {
 
     @Test
     void formsAndMcpEnforceOptimisticConcurrency(@TempDir Path tempDir) throws Exception {
-        CellConfig config = new CellConfig("occ-forms-mcp", "127.0.0.1", 0, tempDir, true, null);
-        try (CellEngineServer server = new CellEngineServer(config);
+        SiteConfig config = new SiteConfig("occ-forms-mcp", "127.0.0.1", 0, tempDir, true, null);
+        try (SiteEngineServer server = new SiteEngineServer(config);
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String base = "http://127.0.0.1:" + server.getActualPort();
@@ -429,8 +429,8 @@ class OptimisticConcurrencyAndRowEditingTest {
     @Test
     void rowEditingRegistryWebSocketDisconnectDeleteAndIamRbac(@TempDir Path tempDir) throws Exception {
         // Part A: WS editing broadcast, HTTP snapshot, disconnect cleanup, and row DELETE cleanup
-        CellConfig openCfg = new CellConfig("occ-edit-open", "127.0.0.1", 0, tempDir.resolve("open"), true, null);
-        try (CellEngineServer server = new CellEngineServer(openCfg);
+        SiteConfig openCfg = new SiteConfig("occ-edit-open", "127.0.0.1", 0, tempDir.resolve("open"), true, null);
+        try (SiteEngineServer server = new SiteEngineServer(openCfg);
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String base = "http://127.0.0.1:" + server.getActualPort();
@@ -494,7 +494,7 @@ class OptimisticConcurrencyAndRowEditingTest {
         }
 
         // Part B: IAM RBAC checks for editing snapshot, editing claim, and WS ROW_EDITING filtering
-        CellConfig iamCfg = new CellConfig("occ-edit-iam", "127.0.0.1", 0, tempDir.resolve("iam"), true, null)
+        SiteConfig iamCfg = new SiteConfig("occ-edit-iam", "127.0.0.1", 0, tempDir.resolve("iam"), true, null)
                 .withAuth(true, SHARED_SECRET, null, null, ISSUER, AUDIENCE);
         long now = Instant.now().getEpochSecond();
         String adminToken = JwtVerifier.signHs256(SHARED_SECRET, Map.of(
@@ -504,7 +504,7 @@ class OptimisticConcurrencyAndRowEditingTest {
         String outsiderToken = JwtVerifier.signHs256(SHARED_SECRET, Map.of(
                 "sub", "outsider", "iss", ISSUER, "aud", AUDIENCE, "exp", now + 600, "roles", List.of("none")));
 
-        try (CellEngineServer server = new CellEngineServer(iamCfg);
+        try (SiteEngineServer server = new SiteEngineServer(iamCfg);
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String base = "http://127.0.0.1:" + server.getActualPort();
@@ -570,8 +570,8 @@ class OptimisticConcurrencyAndRowEditingTest {
 
     @Test
     void multiSessionPlaywrightGridAndStandaloneAppConflictResolution(@TempDir Path tempDir) throws Exception {
-        CellConfig config = new CellConfig("occ-pw-cell", "127.0.0.1", 0, tempDir, true, null);
-        try (CellEngineServer server = new CellEngineServer(config);
+        SiteConfig config = new SiteConfig("occ-pw-cell", "127.0.0.1", 0, tempDir, true, null);
+        try (SiteEngineServer server = new SiteEngineServer(config);
              BrowserContext ctx1 = browser.newContext(new Browser.NewContextOptions().setViewportSize(1440, 900));
              BrowserContext ctx2 = browser.newContext(new Browser.NewContextOptions().setViewportSize(1440, 900))) {
             server.start();

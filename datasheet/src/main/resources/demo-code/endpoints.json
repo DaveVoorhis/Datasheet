@@ -17,7 +17,7 @@
       "handlerKind": "PLUGIN",
       "pluginName": "InventoryQuotePlugin",
       "datasourceId": "inventory",
-      "description": "Update SKU price through hook-guarded CellContext.updateRow",
+      "description": "Update SKU price through hook-guarded SiteContext.updateRow",
       "requestSchema": {
         "type": "object",
         "required": ["price"],

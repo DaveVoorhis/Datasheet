@@ -12,7 +12,7 @@ import java.util.Optional;
 /**
  * {@link GridDataProvider} exposing report definitions as datasources
  * ({@code reports} for the report catalog and {@code report:<id>} for individual reports),
- * enabling programmatic query and modification through the uniform Cell grid contract.
+ * enabling programmatic query and modification through the uniform Site grid contract.
  */
 @RequiredArgsConstructor
 public class ReportGridDataProvider implements GridDataProvider {

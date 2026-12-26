@@ -9,7 +9,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Thread-safe catalog of external {@code ds://} resources linked into this Cell
+ * Thread-safe catalog of external {@code ds://} resources linked into this Site
  * as virtual datasources ({@code ds:<id>}).
  */
 @Slf4j
@@ -39,7 +39,7 @@ public class ExternalDsCatalog extends AbstractNamedCatalog<ExternalDsConfig> {
         ExternalDsConfig stored = new ExternalDsConfig(
                 normalizedId,
                 config.resourceUri(),
-                config.cellId(),
+                config.siteId(),
                 config.peerBaseUrl(),
                 config.targetKind(),
                 config.remoteResourceName(),
@@ -61,7 +61,7 @@ public class ExternalDsCatalog extends AbstractNamedCatalog<ExternalDsConfig> {
         ExternalDsConfig updated = rename(oldId, cleanNew, existing -> new ExternalDsConfig(
                 cleanNew,
                 existing.resourceUri(),
-                existing.cellId(),
+                existing.siteId(),
                 existing.peerBaseUrl(),
                 existing.targetKind(),
                 existing.remoteResourceName(),
@@ -83,7 +83,7 @@ public class ExternalDsCatalog extends AbstractNamedCatalog<ExternalDsConfig> {
                     summary.put("id", cfg.id());
                     summary.put("datasourceId", cfg.fullDatasourceId());
                     summary.put("resourceUri", cfg.resourceUri());
-                    summary.put("cellId", cfg.cellId());
+                    summary.put("siteId", cfg.siteId());
                     summary.put("peerBaseUrl", cfg.peerBaseUrl());
                     summary.put("targetKind", cfg.targetKind());
                     summary.put("remoteResourceName", cfg.remoteResourceName());

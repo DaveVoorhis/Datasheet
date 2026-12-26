@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Creates full, SHA-256 verified .dsbackup.zip backups of one, several, or all Datasheets.
-# Supports both online mode (via running Cell API) and offline mode (via Datasheet CLI).
+# Supports both online mode (via running Site API) and offline mode (via Datasheet CLI).
 # Compatible with macOS Bash 3.2 and Linux Bash 4+/5+.
 
 set -euo pipefail
@@ -10,7 +10,7 @@ URL="${DATASHEET_URL:-http://127.0.0.1:8080}"
 OFFLINE="false"
 DATA_DIR="${DATASHEET_DATA_DIR:-}"
 JAR_PATH="${DATASHEET_JAR:-}"
-CELL_ID="${DATASHEET_CELL_ID:-local-cell}"
+SITE_ID="${DATASHEET_SITE_ID:-${DATASHEET_CELL_ID:-local-site}}"
 TOKEN="${DATASHEET_AUTH_TOKEN:-}"
 TOKEN_FILE=""
 CA_CERT=""
@@ -49,17 +49,17 @@ usage() {
   cat <<EOF
 Usage: $(basename "$0") [options]
 
-Target selection (default: Cell's default datasheet):
+Target selection (default: Site's default datasheet):
   --datasheet <id>       Datasheet ID to back up (repeatable)
-  --active               Back up the Cell's default datasheet (default)
-  --all                  Back up all persisted datasheets on the Cell
+  --active               Back up the Site's default datasheet (default)
+  --all                  Back up all persisted datasheets on the Site
 
 Connection / Mode:
-  --url <url>            Cell base URL (default: \$DATASHEET_URL or http://127.0.0.1:8080)
+  --url <url>            Site base URL (default: \$DATASHEET_URL or http://127.0.0.1:8080)
   --offline              Run offline directly against --data-dir (no HTTP server required)
   --data-dir <path>      Datasheet data directory (for --offline)
   --jar <path>           Path to datasheet-*-all.jar (optional, for --offline)
-  --cell-id <id>         Cell ID recorded in offline backup (default: local-cell)
+  --site-id <id>         Site ID recorded in offline backup (default: local-site; alias: --cell-id)
   --token <tok>          Bearer JWT or API token (env: DATASHEET_AUTH_TOKEN)
   --token-file <path>    Read Bearer token from file (avoids exposing in process list)
   --ca-cert <path>       Custom CA certificate bundle for HTTPS
@@ -107,7 +107,7 @@ while [ $# -gt 0 ]; do
     --offline) OFFLINE="true"; shift ;;
     --data-dir) require_arg "$1" $#; DATA_DIR="$2"; shift 2 ;;
     --jar) require_arg "$1" $#; JAR_PATH="$2"; shift 2 ;;
-    --cell-id) require_arg "$1" $#; CELL_ID="$2"; shift 2 ;;
+    --site-id|--cell-id) require_arg "$1" $#; SITE_ID="$2"; shift 2 ;;
     --token) require_arg "$1" $#; TOKEN="$2"; shift 2 ;;
     --token-file) require_arg "$1" $#; TOKEN_FILE="$2"; shift 2 ;;
     --ca-cert) require_arg "$1" $#; CA_CERT="$2"; shift 2 ;;
@@ -217,7 +217,7 @@ if [ "$OFFLINE" = "true" ]; then
     exit 2
   fi
   mkdir -p "$OUTPUT_DIR"
-  CLI_ARGS=("--data-dir" "$DATA_DIR" "--cell-id" "$CELL_ID")
+  CLI_ARGS=("--data-dir" "$DATA_DIR" "--site-id" "$SITE_ID")
   [ "$INCLUDE_SECRETS" = "true" ] && CLI_ARGS+=("--backup-include-secrets")
   [ "$INCLUDE_DBS" = "false" ] && CLI_ARGS+=("--backup-no-databases")
   [ "$INCLUDE_EXT_DBS" = "false" ] && CLI_ARGS+=("--backup-no-external-dbs")

@@ -1,15 +1,15 @@
 package org.reldb.datasheet.sdk;
 
 /**
- * Capability interface for a {@link CellPlugin} that provides a programmatic virtual datasource
- * (either update-able or read-only) hosted by a Cell.
+ * Capability interface for a {@link SitePlugin} that provides a programmatic virtual datasource
+ * (either update-able or read-only) hosted by a Site.
  *
- * <p>Because {@code DatasourcePlugin} extends {@link CellPlugin}, implementations are discovered
- * via the same {@code ServiceLoader<CellPlugin>} mechanism, versioned in Git, and executed either
+ * <p>Because {@code DatasourcePlugin} extends {@link SitePlugin}, implementations are discovered
+ * via the same {@code ServiceLoader<SitePlugin>} mechanism, versioned in Git, and executed either
  * in-process ({@code jvm-inprocess}) or inside isolated worker containers ({@code jvm-container},
- * {@code python}, {@code js}) with the exact same {@link CellContext} membrane.</p>
+ * {@code python}, {@code js}) with the exact same {@link SiteContext} membrane.</p>
  */
-public interface DatasourcePlugin extends CellPlugin {
+public interface DatasourcePlugin extends SitePlugin {
 
     /**
      * Whether this programmatic datasource is read-only by default.

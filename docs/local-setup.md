@@ -1,8 +1,8 @@
-[Home](index.md) · [Getting Started](getting-started.md) · [Building Applications](building-applications.md) · **Local Setup** · [Hosted Setup](hosted-setup.md) · [Cell Logic & APIs](cell-logic-and-apis.md) · [Reference](reference.md)
+[Home](index.md) · [Getting Started](getting-started.md) · [Building Applications](building-applications.md) · **Local Setup** · [Hosted Setup](hosted-setup.md) · [Logic & APIs](logic-and-apis.md) · [Reference](reference.md)
 
 # Setting Up a Local Datasheet
 
-A local **Cell** runs on your workstation, binds to `127.0.0.1` by default, and gives you full access to SQL databases, files, external REST APIs, Git repositories, polyglot plugins, and MCP-compatible AI assistants.
+A local **Site** runs on your workstation, binds to `127.0.0.1` by default, and gives you full access to SQL databases, files, external REST APIs, Git repositories, polyglot plugins, and MCP-compatible AI assistants.
 
 ---
 
@@ -20,7 +20,7 @@ By default, opening the UI starts the server and closing the browser shuts it ba
 
 ## Starting Clean vs. Pre-Seeding
 
-Use `--data-dir`, `--no-bootstrap`, and `--seed-dir` to control what your local Cell starts with:
+Use `--data-dir`, `--no-bootstrap`, and `--seed-dir` to control what your local Site starts with:
 
 ```bash
 # Separate clean workspace directory with no demo data
@@ -34,11 +34,11 @@ java -jar datasheet/target/datasheet-<version>-all.jar \
   --seed-dir ~/exports/starter-app.dsapp.zip
 ```
 
-You can also run multiple isolated Cells side-by-side on different ports and IDs:
+You can also run multiple isolated Sites side-by-side on different ports and IDs:
 
 ```bash
 java -jar datasheet/target/datasheet-<version>-all.jar \
-  --cell-id laptop-lab \
+  --site-id laptop-lab \
   --port 8081 \
   --data-dir ~/lab-data
 ```
@@ -47,7 +47,7 @@ java -jar datasheet/target/datasheet-<version>-all.jar \
 
 ## Managing Multiple Datasheets
 
-A single Cell can host multiple **Datasheets** at once, loading each one on demand. Each Datasheet stores its configuration and local assets in `<dataDir>/datasheets/<id>/` (or a mounted external folder), while external SQL databases, REST APIs, linked `ds://` feeds, external files, or a custom `code/` directory can live outside it. Cell-wide state — such as IAM storage and distributed transaction recovery logs — lives at the Cell's root `<dataDir>`:
+A single Site can host multiple **Datasheets** at once, loading each one on demand. Each Datasheet stores its configuration and local assets in `<dataDir>/datasheets/<id>/` (or a mounted external folder), while external SQL databases, REST APIs, linked `ds://` feeds, external files, or a custom `code/` directory can live outside it. Site-wide state — such as IAM storage and distributed transaction recovery logs — lives at the Site's root `<dataDir>`:
 
 ```text
 <dataDir>/datasheets/<id>/
@@ -66,8 +66,8 @@ Open the **Manage** button in the sidebar's **Datasheet** section to:
 - **Rename** or **delete** workspaces.
 - **Export / Import JSON** for lightweight manifest-only sharing (secrets redacted as `***`).
 - **Backup & Restore (`.dsbackup.zip`)** for complete, checksum-verified archives including live SQLite (`VACUUM INTO`) and managed H2 (`BACKUP TO`) snapshots, external database snapshots, file datasources, materialized Views, Updates, migrations, and the `code/` Git repository.
-- **Cell Migration / Copy** to push or pull whole Datasheets directly between Cells (`COPY` or `MIGRATE`, with automatic `ds://` self-cell URI rewriting).
-- **Automated scripts:** Ready-to-schedule `scripts/datasheet-backup.{sh,ps1}`, `scripts/datasheet-restore.{sh,ps1}`, and `scripts/datasheet-migrate.{sh,ps1}` support both online (Cell API) and `--offline` CLI operation. See `scripts/README.md` for scheduling examples.
+- **Site Migration / Copy** to push or pull whole Datasheets directly between Sites (`COPY` or `MIGRATE`, with automatic `ds://` self-site URI rewriting).
+- **Automated scripts:** Ready-to-schedule `scripts/datasheet-backup.{sh,ps1}`, `scripts/datasheet-restore.{sh,ps1}`, and `scripts/datasheet-migrate.{sh,ps1}` support both online (Site API) and `--offline` CLI operation. See `scripts/README.md` for scheduling examples.
 
 ---
 
@@ -128,7 +128,7 @@ Click **+ Link** under **REST Datasources** to connect JSON REST APIs either man
 
 - **Editable ERD:** Open **ERD** on any writable SQL database to create tables, child tables, columns, and single/composite/self-referential foreign keys directly on the diagram (`+ Table`, `+ Child Table`, `+ Column`, `+ FK`, or `Connect FK` with **`C`**) — every change runs through Liquibase with revertible migration history.
 - **SQL Views & Stored Procedures / Functions:** Use **`+ View`** on any writable SQL database to design native SQL views using the SQL/Graph/QBE View Designer with preview. On H2, PostgreSQL, MySQL/MariaDB, SQL Server, Oracle, and Sybase, use **`+ Proc`** to author, edit, drop, and execute stored procedures and functions (or expose them as hosted **`PROCEDURE`** REST endpoints).
-- **Migrate / Derive:** Click **Migrate** in the sidebar or **Migrate / Derive** on any grid bar to plan and execute Liquibase-tracked `COPY` or `MIGRATE` operations between SQL tables/views, Datasheet Views, CSV/TXT/Excel files, REST APIs, `ds://` feeds, programmatic sources, Git repos, and `cell:system` — targeting `SQL_TABLE`, `NEW_SQL_DATABASE`, `FILE_DATASOURCE`, `SQL_VIEW`, or `DATASHEET_VIEW`.
+- **Migrate / Derive:** Click **Migrate** in the sidebar or **Migrate / Derive** on any grid bar to plan and execute Liquibase-tracked `COPY` or `MIGRATE` operations between SQL tables/views, Datasheet Views, CSV/TXT/Excel files, REST APIs, `ds://` feeds, programmatic sources, Git repos, and `site:system` — targeting `SQL_TABLE`, `NEW_SQL_DATABASE`, `FILE_DATASOURCE`, `SQL_VIEW`, or `DATASHEET_VIEW`.
 
 ## Local Polyglot Runtimes (Java, Python, Node.js)
 
@@ -142,7 +142,7 @@ Click **Runtimes** in the sidebar's **Code** section to inspect active workers, 
 
 ## Connecting AI Assistants via MCP
 
-Every Cell Engine includes a built-in **Model Context Protocol (MCP)** server with:
+Every Site Engine includes a built-in **Model Context Protocol (MCP)** server with:
 
 - **61 MCP Tools** spanning workspaces/backup/transfer, datasources, Views, Updates, schemas/migrations/lookups/types, datastore/view migrations (`migrate_database_or_table`), SQL views & stored procedures (`manage_sql_views`, `manage_stored_procedures`), hook-guarded CRUD and SQL queries, `ds://` sharing and endpoints (including `PROCEDURE`), code workspace/Git/workers/2PC, Forms, Applications, and Summary Reports.
 - **`ds://` MCP Resources & Templates** (`info`, `datasheets/{datasheetId}`, `datasheets/{datasheetId}/endpoints/openapi.json`, table/View schemas and rows, `updates/{updateId}`, reports, and Git files; fixed-datasheet MCP endpoints are served at `/datasheets/:dsId/mcp`).
@@ -172,7 +172,7 @@ Use `--mcp-stdio` (all logs are routed strictly to `stderr` so `stdout` carries 
 }
 ```
 
-### Option B: Streamable HTTP (When Your Local Cell Is Already Running)
+### Option B: Streamable HTTP (When Your Local Site Is Already Running)
 
 ```json
 {
@@ -190,5 +190,5 @@ Legacy HTTP+SSE clients can connect to `GET http://localhost:8080/mcp/sse` and p
 
 ## Next Steps
 
-- Ready to share a Cell on a server with HTTPS, OIDC/OAuth 2.0 sign-in, and RBAC? Continue to [Setting Up a Hosted Datasheet](hosted-setup.md).
-- Want to write custom hooks, REST endpoints, or form logic? See [Cell Logic, Plugins and Hosted APIs](cell-logic-and-apis.md).
+- Ready to share a Site on a server with HTTPS, OIDC/OAuth 2.0 sign-in, and RBAC? Continue to [Setting Up a Hosted Datasheet](hosted-setup.md).
+- Want to write custom hooks, REST endpoints, or form logic? See [Datasheet Logic, Plugins and Hosted APIs](logic-and-apis.md).

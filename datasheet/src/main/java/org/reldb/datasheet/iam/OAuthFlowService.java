@@ -220,7 +220,7 @@ public class OAuthFlowService implements AutoCloseable {
         Set<String> mappedRoles = MultiIssuerJwtVerifier.extractMappedRoles(provider, claims);
         repository.replaceIdpSyncedRoles(user.id(), provider.id(), mappedRoles);
         if (isBootstrapAdmin) {
-            repository.assignUserRole(user.id(), IamRepository.CELL_ADMIN_ROLE_ID,
+            repository.assignUserRole(user.id(), IamRepository.SITE_ADMIN_ROLE_ID,
                     IamUserRole.SOURCE_LOCAL, "bootstrap", null);
             if (user.status() != IamUser.Status.ACTIVE) {
                 user = repository.updateUser(user.id(), null, null, null, IamUser.Status.ACTIVE).orElse(user);

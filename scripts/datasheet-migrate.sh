@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Copies or migrates one or all Datasheets (including databases, files, and code/) from one Cell to another.
+# Copies or migrates one or all Datasheets (including databases, files, and code/) from one Site to another.
 # Supports direct server-to-server transfer and --relay mode (through this machine).
 # Compatible with macOS Bash 3.2 and Linux Bash 4+/5+.
 
@@ -37,24 +37,24 @@ usage() {
 Usage: $(basename "$0") --source-url <url> --target-url <url> [options]
 
 Options:
-  --source-url <url>             Source Cell base URL (required)
-  --target-url <url>             Target Cell base URL (required)
-  --source-token <tok>           Bearer token for source Cell
+  --source-url <url>             Source Site base URL (required)
+  --target-url <url>             Target Site base URL (required)
+  --source-token <tok>           Bearer token for source Site
   --source-token-file <path>     Read source Bearer token from file
-  --target-token <tok>           Bearer token for target Cell
+  --target-token <tok>           Bearer token for target Site
   --target-token-file <path>     Read target Bearer token from file
-  --datasheet <id>               Source datasheet ID (default: Cell default)
-  --all                          Copy/migrate all datasheets on the source Cell
+  --datasheet <id>               Source datasheet ID (default: Site default)
+  --all                          Copy/migrate all datasheets on the source Site
   --target-id <id>               Override destination datasheet ID (single datasheet only)
   --mode <copy|migrate>          copy (default) or migrate (deletes source after verified transfer)
   --relay                        Download locally, verify SHA-256, then upload to target (firewall-safe)
   --overwrite                    Overwrite destination datasheet if ID already exists
-  --activate                     Mark destination datasheet as the target Cell default
+  --activate                     Mark destination datasheet as the target Site default
   --include-secrets              Include unredacted credentials in transfer
   --no-databases                 Exclude SQL databases
   --no-external-dbs              Exclude external JDBC database snapshots
   --external-db-strategy <mode>  CONVERT_TO_SQLITE (default), RESTORE_TO_TARGET, or SKIP_DATA
-  --no-rewrite-cell-refs         Keep original sourceCellId ds:// URIs verbatim
+  --no-rewrite-site-refs         Keep original sourceSiteId ds:// URIs verbatim (alias: --no-rewrite-cell-refs)
   --dry-run                      Print planned actions without transferring
   --ca-cert <path>               Custom CA certificate bundle for HTTPS
   --insecure                     Skip TLS certificate verification (-k)
@@ -89,7 +89,7 @@ while [ $# -gt 0 ]; do
     --no-databases) INCLUDE_DBS="false"; shift ;;
     --no-external-dbs) INCLUDE_EXT_DBS="false"; shift ;;
     --external-db-strategy) require_arg "$1" $#; EXT_DB_STRATEGY="$2"; shift 2 ;;
-    --no-rewrite-cell-refs) REWRITE_REFS="false"; shift ;;
+    --no-rewrite-site-refs|--no-rewrite-cell-refs) REWRITE_REFS="false"; shift ;;
     --dry-run) DRY_RUN="true"; shift ;;
     --ca-cert) require_arg "$1" $#; CA_CERT="$2"; shift 2 ;;
     --insecure) INSECURE="true"; shift ;;
@@ -207,7 +207,7 @@ payload = {
     "externalDbStrategy": strat,
     "preserveExistingSecrets": True,
     "restoreUiState": False,
-    "rewriteCellReferences": tb(rw),
+    "rewriteSiteReferences": tb(rw),
     "verifyChecksums": True,
 }
 print(base64.b64encode(json.dumps(payload).encode("utf-8")).decode("ascii"))
@@ -240,7 +240,7 @@ import json, sys
 turl, ttok, tid, mode, ow, act, inc_sec, inc_dbs, inc_ext, strat, rw = sys.argv[1:12]
 def tb(v): return v.lower() == "true"
 print(json.dumps({
-    "targetCellUrl": turl,
+    "targetSiteUrl": turl,
     "bearerToken": ttok or None,
     "targetDatasheetId": tid or None,
     "mode": mode,
@@ -251,7 +251,7 @@ print(json.dumps({
     "includeDatabases": tb(inc_dbs),
     "includeExternalDatabases": tb(inc_ext),
     "externalDbStrategy": strat,
-    "rewriteCellReferences": tb(rw),
+    "rewriteSiteReferences": tb(rw),
 }))
 PY
 )"

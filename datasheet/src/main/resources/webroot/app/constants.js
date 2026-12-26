@@ -44,7 +44,7 @@ paths:
           application/json:
             example:
               model: gpt-4.1-mini
-              input: "Summarize why a uniform cell architecture simplifies enterprise data apps."
+              input: "Summarize why a uniform site architecture simplifies enterprise data apps."
             schema:
               type: object
               required: [model, input]
@@ -99,7 +99,7 @@ paths:
           application/json:
             example:
               model: text-embedding-3-small
-              input: "The Datasheet uniform cell model"
+              input: "The Datasheet uniform site model"
             schema:
               type: object
               required: [model, input]

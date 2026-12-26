@@ -1,5 +1,6 @@
 package org.reldb.datasheet.sdk;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;
@@ -9,21 +10,21 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-class CellUriAndTypesTest {
+class SiteUriAndTypesTest {
 
     @Test
     void parsesAndConstructsTypeUris() {
-        CellUri uri = CellUri.forType("finance-cell", "ledger", "email");
-        assertEquals("ds://finance-cell/datasheets/ledger/types/EMAIL", uri.toString());
+        SiteUri uri = SiteUri.forType("finance-site", "ledger", "email");
+        assertEquals("ds://finance-site/datasheets/ledger/types/EMAIL", uri.toString());
         assertTrue(uri.hasDatasheetScope());
         assertEquals("ledger", uri.getDatasheetId());
         assertTrue(uri.isTypeUri());
         assertEquals("EMAIL", uri.getTypeName());
 
-        CellUri parsed = CellUri.parse("ds://finance-cell/datasheets/ledger/types/CURRENCY");
+        SiteUri parsed = SiteUri.parse("ds://finance-site/datasheets/ledger/types/CURRENCY");
         assertTrue(parsed.hasDatasheetScope());
         assertTrue(parsed.isTypeUri());
-        assertEquals("finance-cell", parsed.getCellId());
+        assertEquals("finance-site", parsed.getSiteId());
         assertEquals("ledger", parsed.getDatasheetId());
         assertEquals("CURRENCY", parsed.getTypeName());
     }
@@ -71,7 +72,7 @@ class CellUriAndTypesTest {
             }
 
             @Override
-            public void onAttach(CellContext context) {
+            public void onAttach(SiteContext context) {
             }
         };
 
@@ -81,10 +82,10 @@ class CellUriAndTypesTest {
         assertTrue(desc.isValid());
         assertEquals("CODE", desc.getDefinition().name());
 
-        DatasheetTypeDefinition sharedDef = def.withShareMetadata(true, "c1", "ds://c1/datasheets/default/types/CODE");
+        DatasheetTypeDefinition sharedDef = def.withShareMetadata(true, "s1", "ds://s1/datasheets/default/types/CODE");
         DatasheetTypeResponse singleDesc = DatasheetTypeResponse.describe(sharedDef);
         assertTrue(singleDesc.getDefinition().shareable());
-        assertEquals("ds://c1/datasheets/default/types/CODE", singleDesc.getDefinition().sourceUri());
+        assertEquals("ds://s1/datasheets/default/types/CODE", singleDesc.getDefinition().sourceUri());
 
         DatasheetTypeResponse fmt = plugin.handleType(DatasheetTypeRequest.builder()
                 .operation(DatasheetTypeRequest.Operation.FORMAT)
@@ -92,5 +93,26 @@ class CellUriAndTypesTest {
                 .build());
         assertTrue(fmt.isValid());
         assertEquals("{k=1}", fmt.getFormattedValue());
+    }
+
+    @Test
+    void typeDefinitionDeserializesLegacySourceCellIdAlias() throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        String legacyJson = """
+                {
+                  "name": "EMAIL",
+                  "baseType": "STRING",
+                  "shareable": true,
+                  "sourceCellId": "legacy-cell",
+                  "sourceUri": "ds://legacy-cell/datasheets/default/types/EMAIL"
+                }
+                """;
+        DatasheetTypeDefinition decoded = mapper.readValue(legacyJson, DatasheetTypeDefinition.class);
+        assertEquals("legacy-cell", decoded.sourceSiteId());
+        assertEquals("ds://legacy-cell/datasheets/default/types/EMAIL", decoded.sourceUri());
+
+        String canonicalJson = mapper.writeValueAsString(decoded);
+        assertTrue(canonicalJson.contains("\"sourceSiteId\":\"legacy-cell\""));
+        assertFalse(canonicalJson.contains("sourceCellId"));
     }
 }

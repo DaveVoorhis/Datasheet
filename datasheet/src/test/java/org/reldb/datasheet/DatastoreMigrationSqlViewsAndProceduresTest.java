@@ -16,8 +16,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.config.CellConfig;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.config.SiteConfig;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 import java.io.InputStream;
 import java.net.URI;
@@ -88,7 +88,7 @@ class DatastoreMigrationSqlViewsAndProceduresTest {
             st.execute("INSERT INTO Orders (id, customer_id, total) VALUES (10, 1, 42.50)");
         }
 
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("lb-mig-cell", "127.0.0.1", 0, cellDir, true, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("lb-mig-cell", "127.0.0.1", 0, cellDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -158,7 +158,7 @@ class DatastoreMigrationSqlViewsAndProceduresTest {
         Path exportedCsv = tempDir.resolve("exported_suppliers.csv");
         Path exportedXlsx = tempDir.resolve("exported_inventory.xlsx");
 
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("nonsql-mig-cell", "127.0.0.1", 0, cellDir, true, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("nonsql-mig-cell", "127.0.0.1", 0, cellDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -297,7 +297,7 @@ class DatastoreMigrationSqlViewsAndProceduresTest {
             }
         }
 
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("views-crud-cell", "127.0.0.1", 0, cellDir, true, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("views-crud-cell", "127.0.0.1", 0, cellDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -397,7 +397,7 @@ class DatastoreMigrationSqlViewsAndProceduresTest {
             st.execute("CREATE VIEW LowStockBase AS SELECT id, name, stock FROM Products WHERE stock < 10");
         }
 
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("bidir-views-cell", "127.0.0.1", 0, cellDir, true, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("bidir-views-cell", "127.0.0.1", 0, cellDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -521,7 +521,7 @@ class DatastoreMigrationSqlViewsAndProceduresTest {
         Path h2Path = tempDir.resolve("proc_h2");
         Path sqlitePath = tempDir.resolve("proc_sqlite.db");
 
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("proc-cell", "127.0.0.1", 0, cellDir, true, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("proc-cell", "127.0.0.1", 0, cellDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -720,7 +720,7 @@ class DatastoreMigrationSqlViewsAndProceduresTest {
             st.execute("INSERT INTO \"Notes\" (id, body) VALUES (1, 'alpha'), (2, 'beta')");
         }
 
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("mcp-obj-cell", "127.0.0.1", 0, cellDir, true, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("mcp-obj-cell", "127.0.0.1", 0, cellDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -796,7 +796,7 @@ class DatastoreMigrationSqlViewsAndProceduresTest {
             st.execute("INSERT INTO Catalog (id, title, price) VALUES (1, 'Pen', 2.5), (2, 'Laptop', 1200.0)");
         }
 
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("pw-obj-cell", "127.0.0.1", 0, cellDir, true, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("pw-obj-cell", "127.0.0.1", 0, cellDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -1024,7 +1024,7 @@ class DatastoreMigrationSqlViewsAndProceduresTest {
     void seededDemoIncludesFulfillmentH2ViewsProceduresFilesGridReportAndManagedH2BackupClone(@TempDir Path tempDir) throws Exception {
         Path cellDir = tempDir.resolve("demo-cell");
         Path backupFile = tempDir.resolve("default-demo.dsbackup.zip");
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("demo-full-cell", "127.0.0.1", 0, cellDir, true, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("demo-full-cell", "127.0.0.1", 0, cellDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();

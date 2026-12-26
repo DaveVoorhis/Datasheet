@@ -14,7 +14,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -31,7 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 class FormsIntegrationAndPlaywrightTest {
 
@@ -57,7 +57,7 @@ class FormsIntegrationAndPlaywrightTest {
     @Test
     void formsPersistAcrossRestartAndExposeDatasourceRestRoutes(@TempDir Path tempDir) throws Exception {
         int baselineFormCount;
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("form-cell", "127.0.0.1", 0, tempDir, true, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("form-cell", "127.0.0.1", 0, tempDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -105,7 +105,7 @@ class FormsIntegrationAndPlaywrightTest {
                     )));
             assertEquals(201, createParent.statusCode(), createParent.body());
 
-            // Verify /api/v1/cell/info and cell:system/Datasources include forms
+            // Verify /api/v1/site/info and site:system/Datasources include forms
             JsonNode info = getJson(http, baseUrl + "/datasheets/default/api/v1/info");
             assertEquals(baselineFormCount + 2, info.path("forms").size());
 
@@ -117,7 +117,7 @@ class FormsIntegrationAndPlaywrightTest {
         }
 
         // Restart server against same tempDir -> forms are restored from manifest.json
-        try (CellEngineServer restarted = new CellEngineServer(new CellConfig("form-cell", "127.0.0.1", 0, tempDir, true, null));
+        try (SiteEngineServer restarted = new SiteEngineServer(new SiteConfig("form-cell", "127.0.0.1", 0, tempDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             restarted.start();
             String baseUrl = "http://127.0.0.1:" + restarted.getActualPort();
@@ -132,8 +132,8 @@ class FormsIntegrationAndPlaywrightTest {
 
     @Test
     void sidebarExpandableFormsSectionAddClickToUseAndTopBarEdit(@TempDir Path tempDir) throws Exception {
-        CellConfig config = new CellConfig("ui-forms-cell", "127.0.0.1", 0, tempDir, true, null);
-        try (CellEngineServer server = new CellEngineServer(config);
+        SiteConfig config = new SiteConfig("ui-forms-cell", "127.0.0.1", 0, tempDir, true, null);
+        try (SiteEngineServer server = new SiteEngineServer(config);
              BrowserContext context = browser.newContext(new Browser.NewContextOptions().setViewportSize(1440, 900))) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -364,7 +364,7 @@ class FormsIntegrationAndPlaywrightTest {
 
     @Test
     void generateRelatedTablesDuplicateAndDatasourceRenameSync(@TempDir Path tempDir) throws Exception {
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("form-api-cell", "127.0.0.1", 0, tempDir, true, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("form-api-cell", "127.0.0.1", 0, tempDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -429,8 +429,8 @@ class FormsIntegrationAndPlaywrightTest {
 
     @Test
     void powerDesignerMasterDetailFormulasLookupsValidationAndActions(@TempDir Path tempDir) throws Exception {
-        CellConfig config = new CellConfig("power-forms-cell", "127.0.0.1", 0, tempDir, true, null);
-        try (CellEngineServer server = new CellEngineServer(config);
+        SiteConfig config = new SiteConfig("power-forms-cell", "127.0.0.1", 0, tempDir, true, null);
+        try (SiteEngineServer server = new SiteEngineServer(config);
              BrowserContext context = browser.newContext(new Browser.NewContextOptions().setViewportSize(1440, 900));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
@@ -607,8 +607,8 @@ class FormsIntegrationAndPlaywrightTest {
 
     @Test
     void supportsCodeBehindParametricViewsPopupEditorAndFieldLookups(@TempDir Path tempDir) throws Exception {
-        CellConfig config = new CellConfig("forms-features-cell", "127.0.0.1", 0, tempDir, true, null);
-        try (CellEngineServer server = new CellEngineServer(config);
+        SiteConfig config = new SiteConfig("forms-features-cell", "127.0.0.1", 0, tempDir, true, null);
+        try (SiteEngineServer server = new SiteEngineServer(config);
              HttpClient http = HttpClient.newHttpClient();
              BrowserContext context = browser.newContext(new Browser.NewContextOptions().setViewportSize(1440, 960))) {
             server.start();
@@ -879,8 +879,8 @@ class FormsIntegrationAndPlaywrightTest {
 
     @Test
     void masterDetailSubformRestrictionModesRestAndPlaywrightUi(@TempDir Path tempDir) throws Exception {
-        CellConfig config = new CellConfig("subform-modes-cell", "127.0.0.1", 0, tempDir, true, null);
-        try (CellEngineServer server = new CellEngineServer(config);
+        SiteConfig config = new SiteConfig("subform-modes-cell", "127.0.0.1", 0, tempDir, true, null);
+        try (SiteEngineServer server = new SiteEngineServer(config);
              BrowserContext context = browser.newContext(new Browser.NewContextOptions().setViewportSize(1440, 900));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
@@ -1099,8 +1099,8 @@ class FormsIntegrationAndPlaywrightTest {
 
     @Test
     void seededDemoFormsCoverAllTypesAndMasterDetailModes(@TempDir Path tempDir) throws Exception {
-        CellConfig config = new CellConfig("demo-forms-cell", "127.0.0.1", 0, tempDir, true, null);
-        try (CellEngineServer server = new CellEngineServer(config);
+        SiteConfig config = new SiteConfig("demo-forms-cell", "127.0.0.1", 0, tempDir, true, null);
+        try (SiteEngineServer server = new SiteEngineServer(config);
              BrowserContext context = browser.newContext(new Browser.NewContextOptions().setViewportSize(1440, 960));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
@@ -1228,8 +1228,8 @@ class FormsIntegrationAndPlaywrightTest {
 
     @Test
     void cellInspectorSlideOverDrawerLayoutAndNonCutoff(@TempDir Path tempDir) throws Exception {
-        CellConfig config = new CellConfig("drawer-layout-cell", "127.0.0.1", 0, tempDir, true, null);
-        try (CellEngineServer server = new CellEngineServer(config);
+        SiteConfig config = new SiteConfig("drawer-layout-cell", "127.0.0.1", 0, tempDir, true, null);
+        try (SiteEngineServer server = new SiteEngineServer(config);
              BrowserContext context = browser.newContext(new Browser.NewContextOptions().setViewportSize(1280, 860))) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();

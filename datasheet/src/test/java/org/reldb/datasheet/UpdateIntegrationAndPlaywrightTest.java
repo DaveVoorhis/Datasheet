@@ -12,7 +12,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.iam.JwtVerifier;
 import org.reldb.datasheet.mcp.McpServerService;
 
@@ -35,7 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 class UpdateIntegrationAndPlaywrightTest {
 
@@ -98,7 +98,7 @@ class UpdateIntegrationAndPlaywrightTest {
         return JsonSupport.MAPPER.readTree(res.body());
     }
 
-    private JsonNode rpc(CellEngineServer server, String method, Map<String, Object> params) throws Exception {
+    private JsonNode rpc(SiteEngineServer server, String method, Map<String, Object> params) throws Exception {
         Map<String, Object> req = new LinkedHashMap<>();
         req.put("jsonrpc", "2.0");
         req.put("id", 1);
@@ -126,8 +126,8 @@ class UpdateIntegrationAndPlaywrightTest {
 
     @Test
     void seededDemoUpdatesTranslateRemovedInsertMergeDeleteCompositePkAndDryRun(@TempDir Path tempDir) throws Exception {
-        CellConfig cfg = new CellConfig("upd-demo", "127.0.0.1", 0, tempDir.resolve("cell"), true, null);
-        try (CellEngineServer server = new CellEngineServer(cfg)) {
+        SiteConfig cfg = new SiteConfig("upd-demo", "127.0.0.1", 0, tempDir.resolve("cell"), true, null);
+        try (SiteEngineServer server = new SiteEngineServer(cfg)) {
             server.start();
             String base = server.getSelfUrl();
 
@@ -344,8 +344,8 @@ class UpdateIntegrationAndPlaywrightTest {
 
     @Test
     void directTableUpdatesCsvAndMaterializedViewTargetsParamsAndChainedInheritance(@TempDir Path tempDir) throws Exception {
-        CellConfig cfg = new CellConfig("upd-targets", "127.0.0.1", 0, tempDir.resolve("cell"), true, null);
-        try (CellEngineServer server = new CellEngineServer(cfg)) {
+        SiteConfig cfg = new SiteConfig("upd-targets", "127.0.0.1", 0, tempDir.resolve("cell"), true, null);
+        try (SiteEngineServer server = new SiteEngineServer(cfg)) {
             server.start();
             String base = server.getSelfUrl();
 
@@ -438,7 +438,7 @@ class UpdateIntegrationAndPlaywrightTest {
             List<Map<String, Object>> diverseSources = List.of(
                     Map.of("sourceDs", "prog:fx-rates", "sourceTable", "ExchangeRates", "srcCol", "pair"),
                     Map.of("sourceDs", "git:ops-policies", "sourceTable", "Source_Files", "srcCol", "path"),
-                    Map.of("sourceDs", "cell:system", "sourceTable", "Datasources", "srcCol", "id"),
+                    Map.of("sourceDs", "site:system", "sourceTable", "Datasources", "srcCol", "id"),
                     Map.of("sourceDs", "forms", "sourceTable", "Forms", "srcCol", "id"),
                     Map.of("sourceDs", "ds:shared-finance", "sourceTable", "CostCenters", "srcCol", "name"));
             for (int i = 0; i < diverseSources.size(); i++) {
@@ -599,8 +599,8 @@ class UpdateIntegrationAndPlaywrightTest {
 
     @Test
     void hookRejectionRollbackVsContinueOnError(@TempDir Path tempDir) throws Exception {
-        CellConfig cfg = new CellConfig("upd-tx", "127.0.0.1", 0, tempDir.resolve("cell"), true, null);
-        try (CellEngineServer server = new CellEngineServer(cfg)) {
+        SiteConfig cfg = new SiteConfig("upd-tx", "127.0.0.1", 0, tempDir.resolve("cell"), true, null);
+        try (SiteEngineServer server = new SiteEngineServer(cfg)) {
             server.start();
             String base = server.getSelfUrl();
 
@@ -643,8 +643,8 @@ class UpdateIntegrationAndPlaywrightTest {
     @Test
     void renameRefRewritingEtagClonePersistenceAndMcp(@TempDir Path tempDir) throws Exception {
         Path cellDir = tempDir.resolve("cell");
-        CellConfig cfg = new CellConfig("upd-mgmt", "127.0.0.1", 0, cellDir, true, null);
-        try (CellEngineServer server = new CellEngineServer(cfg)) {
+        SiteConfig cfg = new SiteConfig("upd-mgmt", "127.0.0.1", 0, cellDir, true, null);
+        try (SiteEngineServer server = new SiteEngineServer(cfg)) {
             server.start();
             String base = server.getSelfUrl();
 
@@ -742,7 +742,7 @@ class UpdateIntegrationAndPlaywrightTest {
         }
 
         // Restart persistence check
-        try (CellEngineServer restarted = new CellEngineServer(cfg)) {
+        try (SiteEngineServer restarted = new SiteEngineServer(cfg)) {
             restarted.start();
             HttpResponse<String> getAfterRestart = get(restarted.getSelfUrl(), "/datasheets/default/api/v1/updates/mgmt-upd-v2");
             assertEquals(200, getAfterRestart.statusCode(), getAfterRestart.body());
@@ -752,7 +752,7 @@ class UpdateIntegrationAndPlaywrightTest {
 
     @Test
     void iamRbacEnforcesSourceReadAndTargetPermissions(@TempDir Path tempDir) throws Exception {
-        CellConfig cfg = new CellConfig("upd-iam", "127.0.0.1", 0, tempDir.resolve("cell"), true, null)
+        SiteConfig cfg = new SiteConfig("upd-iam", "127.0.0.1", 0, tempDir.resolve("cell"), true, null)
                 .withAuth(true, SHARED_SECRET, null, null, ISSUER, AUDIENCE);
         long now = Instant.now().getEpochSecond();
         String adminToken = JwtVerifier.signHs256(SHARED_SECRET, Map.of(
@@ -781,7 +781,7 @@ class UpdateIntegrationAndPlaywrightTest {
                         "table:views:*:read",
                         "table:inventory:*:read")));
 
-        try (CellEngineServer server = new CellEngineServer(cfg)) {
+        try (SiteEngineServer server = new SiteEngineServer(cfg)) {
             server.start();
             String base = server.getSelfUrl();
 
@@ -812,8 +812,8 @@ class UpdateIntegrationAndPlaywrightTest {
 
     @Test
     void playwrightSidebarCreatePreviewExecuteOpenSourceTargetNavigateRenameAndDelete(@TempDir Path tempDir) throws Exception {
-        CellConfig cfg = new CellConfig("upd-ui", "127.0.0.1", 0, tempDir.resolve("cell"), true, null);
-        try (CellEngineServer server = new CellEngineServer(cfg);
+        SiteConfig cfg = new SiteConfig("upd-ui", "127.0.0.1", 0, tempDir.resolve("cell"), true, null);
+        try (SiteEngineServer server = new SiteEngineServer(cfg);
              BrowserContext ctx = browser.newContext(new Browser.NewContextOptions().setViewportSize(1440, 900))) {
             server.start();
             String base = server.getSelfUrl();
@@ -848,7 +848,7 @@ class UpdateIntegrationAndPlaywrightTest {
             assertEquals("views", sourceValues.getFirst(), "Views should be listed first: " + sourceValues);
             for (String expectedSource : List.of(
                     "views", "inventory", "rest:inventory-api", "ds:shared-finance",
-                    "prog:fx-rates", "git:ops-policies", "cell:system",
+                    "prog:fx-rates", "git:ops-policies", "site:system",
                     "forms", "reports", "applications")) {
                 assertTrue(sourceValues.contains(expectedSource),
                         "Missing source '" + expectedSource + "' in " + sourceValues);
@@ -1002,10 +1002,10 @@ class UpdateIntegrationAndPlaywrightTest {
     @Test
     void legacyDemoSyncUpdateUpgradesOnRestartOnlyWhenUntouched(@TempDir Path tempDir) throws Exception {
         Path cellDir = tempDir.resolve("cell");
-        CellConfig cfg = new CellConfig("upd-upgrade", "127.0.0.1", 0, cellDir, true, null);
+        SiteConfig cfg = new SiteConfig("upd-upgrade", "127.0.0.1", 0, cellDir, true, null);
 
         // 1. Seed a legacy untouched inventory-stock-search + sync-inventory-from-search and restart
-        try (CellEngineServer server = new CellEngineServer(cfg)) {
+        try (SiteEngineServer server = new SiteEngineServer(cfg)) {
             server.start();
             String base = server.getSelfUrl();
             assertEquals(200, send(base, "PUT", "/datasheets/default/api/v1/views/inventory-stock-search", Map.of(
@@ -1033,7 +1033,7 @@ class UpdateIntegrationAndPlaywrightTest {
                     null, null).statusCode());
         }
 
-        try (CellEngineServer restarted = new CellEngineServer(cfg)) {
+        try (SiteEngineServer restarted = new SiteEngineServer(cfg)) {
             restarted.start();
             String base = restarted.getSelfUrl();
             JsonNode upgraded = json(get(base, "/datasheets/default/api/v1/updates/sync-inventory-from-search"));
@@ -1069,7 +1069,7 @@ class UpdateIntegrationAndPlaywrightTest {
                     null, null).statusCode());
         }
 
-        try (CellEngineServer restartedAgain = new CellEngineServer(cfg)) {
+        try (SiteEngineServer restartedAgain = new SiteEngineServer(cfg)) {
             restartedAgain.start();
             String base = restartedAgain.getSelfUrl();
             JsonNode kept = json(get(base, "/datasheets/default/api/v1/updates/sync-inventory-from-search"));

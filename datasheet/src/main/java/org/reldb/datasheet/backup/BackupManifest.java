@@ -1,5 +1,6 @@
 package org.reldb.datasheet.backup;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -20,7 +21,7 @@ public record BackupManifest(
         @JsonProperty("createdAt") String createdAt,
         @JsonProperty("engineVersion") String engineVersion,
         @JsonProperty("sdkVersion") String sdkVersion,
-        @JsonProperty("sourceCellId") String sourceCellId,
+        @JsonProperty("sourceSiteId") @JsonAlias("sourceCellId") String sourceSiteId,
         @JsonProperty("datasheetId") String datasheetId,
         @JsonProperty("datasheetName") String datasheetName,
         @JsonProperty("datasheetDescription") String datasheetDescription,

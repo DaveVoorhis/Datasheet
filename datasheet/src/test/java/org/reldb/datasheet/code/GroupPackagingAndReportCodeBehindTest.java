@@ -7,8 +7,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.config.CellConfig;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.config.SiteConfig;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -67,10 +67,10 @@ class GroupPackagingAndReportCodeBehindTest {
     @Test
     void persistsGroupsAcrossRestartAndExposesGroupColumnInVirtualSchemas() throws Exception {
         Path dataDir = tempDir.resolve("persist-groups");
-        CellConfig cfg = new CellConfig("grp-persist-cell", "127.0.0.1", 0, dataDir, true, null);
+        SiteConfig cfg = new SiteConfig("grp-persist-cell", "127.0.0.1", 0, dataDir, true, null);
         HttpClient http = HttpClient.newHttpClient();
 
-        try (CellEngineServer server = new CellEngineServer(cfg)) {
+        try (SiteEngineServer server = new SiteEngineServer(cfg)) {
             server.start();
             String base = "http://127.0.0.1:" + server.getActualPort();
 
@@ -149,7 +149,7 @@ class GroupPackagingAndReportCodeBehindTest {
         }
 
         // Restart and verify persistence
-        try (CellEngineServer restarted = new CellEngineServer(cfg)) {
+        try (SiteEngineServer restarted = new SiteEngineServer(cfg)) {
             restarted.start();
             String base = "http://127.0.0.1:" + restarted.getActualPort();
             JsonNode view = JsonSupport.MAPPER.readTree(get(http, base + "/datasheets/default/api/v1/views/sales-summary-view").body());
@@ -168,10 +168,10 @@ class GroupPackagingAndReportCodeBehindTest {
     @Test
     void scaffoldsAndRepackagesFormAndReportAcrossLanguagesAndGuardsSharedPlugins() throws Exception {
         Path dataDir = tempDir.resolve("repackage-cell");
-        CellConfig cfg = new CellConfig("grp-repack-cell", "127.0.0.1", 0, dataDir, true, null);
+        SiteConfig cfg = new SiteConfig("grp-repack-cell", "127.0.0.1", 0, dataDir, true, null);
         HttpClient http = HttpClient.newHttpClient();
 
-        try (CellEngineServer server = new CellEngineServer(cfg)) {
+        try (SiteEngineServer server = new SiteEngineServer(cfg)) {
             server.start();
             String base = "http://127.0.0.1:" + server.getActualPort();
             Path codeDir = server.getCodeWorkspaceManager().getActiveCodeDir();
@@ -211,15 +211,15 @@ class GroupPackagingAndReportCodeBehindTest {
                     package org.reldb.datasheet.workspace.hooks;
 
                     import org.reldb.datasheet.sdk.ActionResponse;
-                    import org.reldb.datasheet.sdk.CellContext;
-                    import org.reldb.datasheet.sdk.CellPlugin;
+                    import org.reldb.datasheet.sdk.SiteContext;
+                    import org.reldb.datasheet.sdk.SitePlugin;
                     import org.reldb.datasheet.sdk.TriggerEvent;
                     import org.reldb.datasheet.workspace.forms.InvoiceFormPlugin;
 
-                    public class InvoiceRefHook implements CellPlugin {
+                    public class InvoiceRefHook implements SitePlugin {
                         private final Class<?> ref = InvoiceFormPlugin.class;
                         @Override public String getName() { return "InvoiceRefHook"; }
-                        @Override public void onAttach(CellContext context) {}
+                        @Override public void onAttach(SiteContext context) {}
                         @Override public ActionResponse handleTrigger(TriggerEvent event) { return ActionResponse.approve(); }
                     }
                     """, StandardCharsets.UTF_8);
@@ -368,10 +368,10 @@ class GroupPackagingAndReportCodeBehindTest {
     @Test
     void executesJavaReportCodeBehindHooksRestEndpointsAndCancelGuard() throws Exception {
         Path dataDir = tempDir.resolve("report-cb-cell");
-        CellConfig cfg = new CellConfig("rpt-cb-cell", "127.0.0.1", 0, dataDir, true, null);
+        SiteConfig cfg = new SiteConfig("rpt-cb-cell", "127.0.0.1", 0, dataDir, true, null);
         HttpClient http = HttpClient.newHttpClient();
 
-        try (CellEngineServer server = new CellEngineServer(cfg)) {
+        try (SiteEngineServer server = new SiteEngineServer(cfg)) {
             server.start();
             String base = "http://127.0.0.1:" + server.getActualPort();
             Path codeDir = server.getCodeWorkspaceManager().getActiveCodeDir();
@@ -406,7 +406,7 @@ class GroupPackagingAndReportCodeBehindTest {
             String pluginSource = """
                     package org.reldb.datasheet.workspace.reports.finance.quarterly;
 
-                    import org.reldb.datasheet.sdk.CellContext;
+                    import org.reldb.datasheet.sdk.SiteContext;
                     import org.reldb.datasheet.sdk.ReportCodeBehindPlugin;
                     import org.reldb.datasheet.sdk.ReportEventRequest;
                     import org.reldb.datasheet.sdk.ReportEventResponse;
@@ -419,7 +419,7 @@ class GroupPackagingAndReportCodeBehindTest {
                     public class QuarterlyInvPlugin implements ReportCodeBehindPlugin {
                         @Override public String getName() { return "QuarterlyInvPlugin"; }
                         @Override public String getDescription() { return "Quarterly hook plugin"; }
-                        @Override public void onAttach(CellContext context) {}
+                        @Override public void onAttach(SiteContext context) {}
 
                         @Override
                         public ReportEventResponse onBeforeExecute(ReportEventRequest req) {

@@ -734,7 +734,7 @@ export async function sendTryRequest() {
         if (res.networkError) {
             els.tryStatusBadge.textContent = "Disconnected";
             els.tryStatusBadge.className = "status-badge err";
-            els.tryResponseBody.textContent = res.data?.error || "Unable to reach Cell Engine server.";
+            els.tryResponseBody.textContent = res.data?.error || "Unable to reach Site Engine server.";
             updateResponseDisplay(null);
             return;
         }
@@ -777,7 +777,7 @@ export async function sendTryRequest() {
     if (res.networkError) {
         els.tryStatusBadge.textContent = "Disconnected";
         els.tryStatusBadge.className = "status-badge err";
-        els.tryResponseBody.textContent = res.data?.error || "Unable to reach Cell Engine server.";
+        els.tryResponseBody.textContent = res.data?.error || "Unable to reach Site Engine server.";
         updateResponseDisplay(null);
         return;
     }

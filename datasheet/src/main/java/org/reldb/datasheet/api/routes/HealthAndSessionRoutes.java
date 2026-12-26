@@ -41,7 +41,7 @@ public class HealthAndSessionRoutes implements RouteModule {
     private void handleHealth(RoutingContext ctx) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("status", "UP");
-        body.put("cellId", s.config.cellId());
+        body.put("siteId", s.config.siteId());
         body.put("version", EngineVersion.versionString());
         body.put("sdkVersion", SdkVersion.versionString());
         JsonSupport.sendJson(ctx, 200, body);

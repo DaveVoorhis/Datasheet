@@ -3,7 +3,7 @@ package org.reldb.datasheet.mcp;
 import lombok.RequiredArgsConstructor;
 import org.reldb.datasheet.api.JsonSupport;
 import org.reldb.datasheet.catalog.DatasourceConfig;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.endpoint.EndpointRegistry;
 import org.reldb.datasheet.endpoint.OpenApiGenerator;
 import org.reldb.datasheet.file.FileDatasourceConfig;
@@ -16,7 +16,7 @@ import org.reldb.datasheet.iam.IamService;
 import org.reldb.datasheet.programmatic.ProgrammaticDatasourceConfig;
 import org.reldb.datasheet.provider.GridDataProvider;
 import org.reldb.datasheet.report.ReportSchemas;
-import org.reldb.datasheet.sdk.CellUri;
+import org.reldb.datasheet.sdk.SiteUri;
 import org.reldb.datasheet.sdk.QueryResult;
 import org.reldb.datasheet.sdk.SdkVersion;
 import org.reldb.datasheet.sdk.TableMetadata;
@@ -36,32 +36,32 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Exposes Cell metadata, Datasheet manifests, schemas, row previews, OpenAPI 3.1 specs,
- * and Git source files as MCP Resources using canonical {@code ds://<cellId>/datasheets/<dsId>/...} URIs.
+ * Exposes Site metadata, Datasheet manifests, schemas, row previews, OpenAPI 3.1 specs,
+ * and Git source files as MCP Resources using canonical {@code ds://<siteId>/datasheets/<dsId>/...} URIs.
  */
 @RequiredArgsConstructor
 public class McpResourceProvider {
 
-    private final CellConfig config;
+    private final SiteConfig config;
     private final DatasheetManager datasheetManager;
     private final IamService iamService;
 
     public List<Map<String, Object>> listResources(String sessionDatasheetId) {
-        String cellId = config.cellId();
+        String siteId = config.siteId();
         boolean authEnabled = iamService != null && iamService.isAuthEnabled();
         IamPrincipal principal = authEnabled ? iamService.currentPrincipalOrDefault() : null;
         List<Map<String, Object>> resources = new ArrayList<>();
 
         resources.add(jsonResourceEntry(
-                "ds://" + cellId + "/info",
-                cellId + " Cell Info",
-                "Identity, default/loaded datasheets, exposed resources, and Cell-level metadata."));
+                "ds://" + siteId + "/info",
+                siteId + " Site Info",
+                "Identity, default/loaded datasheets, exposed resources, and Site-level metadata."));
 
         String targetDsId = (sessionDatasheetId != null && !sessionDatasheetId.isBlank())
                 ? sessionDatasheetId
                 : datasheetManager.getDefaultDatasheetId();
         DatasheetRuntime rt = datasheetManager.getOrLoadRuntime(targetDsId);
-        String dsPrefix = "ds://" + cellId + "/datasheets/" + UrlPathSupport.encodePathSegment(rt.getId());
+        String dsPrefix = "ds://" + siteId + "/datasheets/" + UrlPathSupport.encodePathSegment(rt.getId());
 
         if (!authEnabled || iamService.isAdmin(principal)) {
             resources.add(jsonResourceEntry(
@@ -178,7 +178,7 @@ public class McpResourceProvider {
             return true;
         }
         try {
-            CellUri parsed = CellUri.parse(uri);
+            SiteUri parsed = SiteUri.parse(uri);
             if (!parsed.hasDatasheetScope()) {
                 return true;
             }
@@ -211,40 +211,40 @@ public class McpResourceProvider {
     }
 
     public List<Map<String, Object>> listResourceTemplates() {
-        String cellId = config.cellId();
+        String siteId = config.siteId();
         return List.of(
                 templateEntry(
-                        "ds://" + cellId + "/datasheets/{datasheetId}",
+                        "ds://" + siteId + "/datasheets/{datasheetId}",
                         "Datasheet Workspace Manifest",
                         "Inspect a persisted Datasheet workspace manifest by ID.",
                         "application/json"),
                 templateEntry(
-                        "ds://" + cellId + "/datasheets/{datasheetId}/{datasourceId}/{tableName}/schema",
+                        "ds://" + siteId + "/datasheets/{datasheetId}/{datasourceId}/{tableName}/schema",
                         "Datasheet Table Schema",
                         "Inspect TableMetadata (columns, types, primary keys, hooks) for any table.",
                         "application/json"),
                 templateEntry(
-                        "ds://" + cellId + "/datasheets/{datasheetId}/{datasourceId}/{tableName}/rows",
+                        "ds://" + siteId + "/datasheets/{datasheetId}/{datasourceId}/{tableName}/rows",
                         "Datasheet Table Rows Preview",
                         "Read the first 50 rows of any datasheet table or virtual resource.",
                         "application/json"),
                 templateEntry(
-                        "ds://" + cellId + "/datasheets/{datasheetId}/views/{viewName}/schema",
+                        "ds://" + siteId + "/datasheets/{datasheetId}/views/{viewName}/schema",
                         "View Schema",
                         "Inspect TableMetadata (columns, types, primary keys, hooks) for a View.",
                         "application/json"),
                 templateEntry(
-                        "ds://" + cellId + "/datasheets/{datasheetId}/views/{viewName}/rows",
+                        "ds://" + siteId + "/datasheets/{datasheetId}/views/{viewName}/rows",
                         "View Rows Preview",
                         "Read the first 50 rows of any View.",
                         "application/json"),
                 templateEntry(
-                        "ds://" + cellId + "/datasheets/{datasheetId}/updates/{updateId}",
+                        "ds://" + siteId + "/datasheets/{datasheetId}/updates/{updateId}",
                         "Update Definition",
                         "Inspect a parameterized Update definition and last execution summary.",
                         "application/json"),
                 templateEntry(
-                        "ds://" + cellId + "/datasheets/{datasheetId}/git:{repo}/files/{+path}",
+                        "ds://" + siteId + "/datasheets/{datasheetId}/git:{repo}/files/{+path}",
                         "Git Logic File",
                         "Read a file from HEAD of a Git-as-a-Database repository.",
                         "text/plain")
@@ -255,21 +255,21 @@ public class McpResourceProvider {
         if (rawUri == null || rawUri.isBlank()) {
             throw new IllegalArgumentException("Missing resource URI");
         }
-        CellUri parsed = CellUri.parse(rawUri.trim());
-        if (!parsed.getCellId().equalsIgnoreCase(config.cellId())) {
+        SiteUri parsed = SiteUri.parse(rawUri.trim());
+        if (!parsed.getSiteId().equalsIgnoreCase(config.siteId())) {
             throw new IllegalArgumentException(
-                    "Resource URI belongs to Cell '" + parsed.getCellId() + "', but this Cell is '" + config.cellId() + "'");
+                    "Resource URI belongs to Site '" + parsed.getSiteId() + "', but this Site is '" + config.siteId() + "'");
         }
         List<String> rawSegments = parsed.getSegments();
         if (rawSegments.size() == 1 && "info".equalsIgnoreCase(rawSegments.getFirst())) {
             boolean authEnabled = iamService != null && iamService.isAuthEnabled();
             IamPrincipal principal = authEnabled ? iamService.currentPrincipalOrDefault() : null;
             Map<String, Object> info = new LinkedHashMap<>();
-            info.put("cellId", config.cellId());
+            info.put("siteId", config.siteId());
             info.put("engineVersion", EngineVersion.versionString());
             info.put("sdkVersion", SdkVersion.versionString());
             info.put("versions", EngineVersion.toMetadataMap());
-            info.put("cellDataDir", config.dataDir().toAbsolutePath().normalize().toString());
+            info.put("siteDataDir", config.dataDir().toAbsolutePath().normalize().toString());
             info.put("baseUrl", config.selfBaseUrl());
             info.put("runtimeMode", config.workerBaseUrl() == null ? "jvm-inprocess" : "jvm-container");
             info.put("defaultDatasheetId", datasheetManager.getDefaultDatasheetId());
@@ -281,7 +281,7 @@ public class McpResourceProvider {
 
         if (!parsed.hasDatasheetScope()) {
             throw new IllegalArgumentException(
-                    "Resource URI must include datasheet scope (ds://<cellId>/datasheets/<dsId>/...): " + rawUri);
+                    "Resource URI must include datasheet scope (ds://<siteId>/datasheets/<dsId>/...): " + rawUri);
         }
 
         String dsIdScope = parsed.getDatasheetId();
@@ -303,7 +303,7 @@ public class McpResourceProvider {
             IamPrincipal principal = authEnabled ? iamService.currentPrincipalOrDefault() : null;
             boolean isDefault = rt.getId().equals(datasheetManager.getDefaultDatasheetId());
             Map<String, Object> info = new LinkedHashMap<>();
-            info.put("cellId", config.cellId());
+            info.put("siteId", config.siteId());
             info.put("datasheetId", rt.getId());
             info.put("datasheet", rt.getSummary(principal != null ? principal.subject() : null, isDefault));
             info.put("datasources", rt.getCatalog().listSummaries().stream()
@@ -319,7 +319,7 @@ public class McpResourceProvider {
             info.put("updates", rt.getUpdateService().listSummaries().stream()
                     .filter(u -> !authEnabled || iamService.hasResourcePermission(principal, IamResourceType.UPDATE, String.valueOf(u.get("id")), IamAction.READ))
                     .toList());
-            info.put("exposedResources", rt.getExposedResourceService().listSummaries(config.cellId()).stream()
+            info.put("exposedResources", rt.getExposedResourceService().listSummaries(config.siteId()).stream()
                     .filter(r -> !authEnabled || iamService.hasAnyDatasourceReadAccess(principal, String.valueOf(r.get("datasourceId")), List.of()))
                     .toList());
             info.put("dsDatasources", rt.getExternalDsCatalog().listSummaries().stream()
@@ -342,7 +342,7 @@ public class McpResourceProvider {
             info.put("gitRepos", rt.getGitManager().listRepositories());
             info.put("plugins", rt.getLogicExecutor().listAvailablePlugins());
             info.put("hooks", rt.getHookRegistry().listAll());
-            info.put("peers", rt.getCellRegistry().listPeers());
+            info.put("peers", rt.getSiteRegistry().listPeers());
             return List.of(jsonContent(rawUri, info));
         }
 
@@ -350,7 +350,7 @@ public class McpResourceProvider {
                 && "endpoints".equalsIgnoreCase(segments.get(0))
                 && "openapi.json".equalsIgnoreCase(segments.get(1))) {
             Map<String, Object> spec = OpenApiGenerator.generate(
-                    config.cellId(), rt.getId(), config.selfBaseUrl(), rt.getEndpointRegistry().listAll());
+                    config.siteId(), rt.getId(), config.selfBaseUrl(), rt.getEndpointRegistry().listAll());
             return List.of(jsonContent(rawUri, spec));
         }
 

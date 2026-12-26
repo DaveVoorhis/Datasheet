@@ -29,7 +29,7 @@ export function normalizeLastViewDescriptor(raw) {
     let id = typeof raw.id === "string" ? raw.id.trim() : "";
     let table = typeof raw.table === "string" ? raw.table.trim() : "";
     if (kind === "endpoints") {
-        id = id || "cell:system";
+        id = id || "site:system";
         table = table || "Endpoints";
     } else if (!id) {
         return null;
@@ -94,11 +94,11 @@ export function descriptorSignature(descriptor) {
     return JSON.stringify(descriptor);
 }
 
-export function lastViewScopeKey(cellInfo = state.cellInfo) {
-    const cellKey = cellInfo?.cellDataDir || cellInfo?.cellId || "local";
-    const wsId = cellInfo?.datasheet?.id || cellInfo?.datasheetId || state.currentDatasheetId || "default";
-    const subject = cellInfo?.iam?.authEnabled
-        ? (cellInfo?.iam?.subject || "anonymous")
+export function lastViewScopeKey(siteInfo = state.siteInfo) {
+    const cellKey = siteInfo?.siteDataDir || siteInfo?.siteId || "local";
+    const wsId = siteInfo?.datasheet?.id || siteInfo?.datasheetId || state.currentDatasheetId || "default";
+    const subject = siteInfo?.iam?.authEnabled
+        ? (siteInfo?.iam?.subject || "anonymous")
         : "local-admin";
     return `${cellKey}::${wsId}::${subject}`;
 }
@@ -153,11 +153,11 @@ function parseEntry(rawEntry) {
     return { valid: true, descriptor, updatedAt };
 }
 
-export function resolveLastViewCandidate(cellInfo = state.cellInfo) {
-    const scopeKey = lastViewScopeKey(cellInfo);
+export function resolveLastViewCandidate(siteInfo = state.siteInfo) {
+    const scopeKey = lastViewScopeKey(siteInfo);
     const localMap = readLastViewMap();
     const localParsed = parseEntry(localMap[scopeKey]);
-    const serverParsed = parseEntry(cellInfo?.datasheet?.lastDisplayedView);
+    const serverParsed = parseEntry(siteInfo?.datasheet?.lastDisplayedView);
 
     let chosen = null;
     let fromServer = false;
@@ -198,29 +198,29 @@ export function resolveLastViewCandidate(cellInfo = state.cellInfo) {
     };
 }
 
-export function warmLocalLastView(cellInfo, descriptor, updatedAt) {
-    if (!cellInfo) return;
-    const scopeKey = lastViewScopeKey(cellInfo);
+export function warmLocalLastView(siteInfo, descriptor, updatedAt) {
+    if (!siteInfo) return;
+    const scopeKey = lastViewScopeKey(siteInfo);
     writeLocalLastViewEntry(scopeKey, descriptor, updatedAt);
 }
 
-export function markLastViewAsSynced(cellInfo, descriptor) {
-    if (!cellInfo) return;
-    const scopeKey = lastViewScopeKey(cellInfo);
+export function markLastViewAsSynced(siteInfo, descriptor) {
+    if (!siteInfo) return;
+    const scopeKey = lastViewScopeKey(siteInfo);
     lastRecordedSignatureByScope.set(scopeKey, descriptorSignature(descriptor));
 }
 
-export function resetLastViewSyncCache(cellInfo = state.cellInfo) {
-    if (!cellInfo) return;
-    lastRecordedSignatureByScope.delete(lastViewScopeKey(cellInfo));
+export function resetLastViewSyncCache(siteInfo = state.siteInfo) {
+    if (!siteInfo) return;
+    lastRecordedSignatureByScope.delete(lastViewScopeKey(siteInfo));
 }
 
 export function recordLastDisplayedView(activeView = state.activeView, { syncServer = true } = {}) {
-    if (!state.cellInfo) return;
+    if (!state.siteInfo) return;
     const descriptor = buildLastViewDescriptor(activeView);
     if (!descriptor) return;
 
-    const scopeKey = lastViewScopeKey(state.cellInfo);
+    const scopeKey = lastViewScopeKey(state.siteInfo);
     const sig = descriptorSignature(descriptor);
     if (lastRecordedSignatureByScope.get(scopeKey) === sig) {
         return;
@@ -231,7 +231,7 @@ export function recordLastDisplayedView(activeView = state.activeView, { syncSer
     writeLocalLastViewEntry(scopeKey, descriptor, updatedAt);
 
     if (syncServer && !state.unloading) {
-        const dsId = state.cellInfo.datasheet?.id || state.cellInfo.datasheetId || state.currentDatasheetId || "default";
+        const dsId = state.siteInfo.datasheet?.id || state.siteInfo.datasheetId || state.currentDatasheetId || "default";
         void apiJson(`/api/v1/datasheets/${encodeURIComponent(dsId)}/last-view`, {
             method: "PUT",
             body: JSON.stringify({ view: descriptor, updatedAt }),
@@ -243,15 +243,15 @@ export function recordLastDisplayedView(activeView = state.activeView, { syncSer
 }
 
 export function clearLastDisplayedView({ syncServer = true } = {}) {
-    if (!state.cellInfo) return;
-    const scopeKey = lastViewScopeKey(state.cellInfo);
+    if (!state.siteInfo) return;
+    const scopeKey = lastViewScopeKey(state.siteInfo);
     lastRecordedSignatureByScope.set(scopeKey, "__NULL__");
 
     const updatedAt = nextTimestamp();
     writeLocalLastViewEntry(scopeKey, null, updatedAt);
 
     if (syncServer && !state.unloading) {
-        const dsId = state.cellInfo.datasheet?.id || state.cellInfo.datasheetId || state.currentDatasheetId || "default";
+        const dsId = state.siteInfo.datasheet?.id || state.siteInfo.datasheetId || state.currentDatasheetId || "default";
         void apiJson(`/api/v1/datasheets/${encodeURIComponent(dsId)}/last-view`, {
             method: "PUT",
             body: JSON.stringify({ clear: true, updatedAt }),

@@ -9,14 +9,14 @@ import org.reldb.datasheet.catalog.DatasourceCatalog;
 import org.reldb.datasheet.catalog.DatasourceConfig;
 import org.reldb.datasheet.code.CodeWorkspaceManager;
 import org.reldb.datasheet.code.LocalWorkerManager;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.execution.WorkerPoolRegistry;
 import org.reldb.datasheet.file.FileDatasourceConfig;
 import org.reldb.datasheet.iam.IamPrincipal;
 import org.reldb.datasheet.iam.IamService;
-import org.reldb.datasheet.peer.CellRegistry;
+import org.reldb.datasheet.peer.SiteRegistry;
 import org.reldb.datasheet.resource.ExposedDatasourceResource;
-import org.reldb.datasheet.sdk.CellUri;
+import org.reldb.datasheet.sdk.SiteUri;
 import org.reldb.datasheet.stream.GridEventBus;
 import org.reldb.datasheet.stream.RowEditingRegistry;
 import org.reldb.datasheet.tx.TransactionCoordinator;
@@ -48,7 +48,7 @@ import java.util.stream.Stream;
  * Manages persisted {@link DatasheetManifest} workspaces and their isolated
  * {@link DatasheetRuntime} instances.
  *
- * <p>Multiple datasheets may be simultaneously loaded and active within the same Cell.
+ * <p>Multiple datasheets may be simultaneously loaded and active within the same Site.
  * By default, existing datasheets are discovered on startup and hydrated lazily on first
  * access via {@link #getOrLoadRuntime(String)}.</p>
  */
@@ -63,7 +63,7 @@ public class DatasheetManager {
     private static final String LEGACY_ACTIVE_POINTER_FILE = "active.txt";
     private static final Pattern SAFE_ID = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]*");
 
-    private final CellConfig config;
+    private final SiteConfig config;
     private final String runtimeMode;
     private final GridEventBus eventBus;
     private final RowEditingRegistry rowEditingRegistry;
@@ -83,7 +83,7 @@ public class DatasheetManager {
     private volatile Map<String, Path> customDirRegistryCache;
 
     public DatasheetManager(
-            CellConfig config,
+            SiteConfig config,
             String runtimeMode,
             GridEventBus eventBus,
             RowEditingRegistry rowEditingRegistry,
@@ -212,7 +212,7 @@ public class DatasheetManager {
                 throw new IllegalStateException("Failed loading datasheet '" + cleanId + "': " + t.getMessage(), t);
             }
             loadedRuntimes.put(cleanId, rt);
-            eventBus.publishCellEvent("DATASHEET_LOADED", null, cleanId, null);
+            eventBus.publishSiteEvent("DATASHEET_LOADED", null, cleanId, null);
             log.info("Loaded datasheet '{}' ('{}') from {}", cleanId, manifest.name(), dsDir);
             return rt;
         }
@@ -260,7 +260,7 @@ public class DatasheetManager {
             }
         }
         if (unloaded) {
-            eventBus.publishCellEvent("DATASHEET_UNLOADED", null, cleanId, null);
+            eventBus.publishSiteEvent("DATASHEET_UNLOADED", null, cleanId, null);
             log.info("Unloaded datasheet '{}'", cleanId);
         }
         return unloaded;
@@ -317,7 +317,7 @@ public class DatasheetManager {
             this.defaultDatasheetId = cleanId;
             writeDefaultIdPointer(cleanId);
         }
-        eventBus.publishCellEvent("DATASHEET_DEFAULT_CHANGED", null, cleanId, null);
+        eventBus.publishSiteEvent("DATASHEET_DEFAULT_CHANGED", null, cleanId, null);
         log.info("Default datasheet set to '{}'", cleanId);
     }
 
@@ -331,22 +331,22 @@ public class DatasheetManager {
     }
 
     /**
-     * Resolves a peer Cell's base URL while keeping peer registrations strictly per-datasheet:
+     * Resolves a peer Site's base URL while keeping peer registrations strictly per-datasheet:
      * checks the preferred datasheet runtime first (if loaded), then other loaded runtimes,
      * then stored {@code manifest.json} files on disk without hydrating unloaded datasheets.
      */
-    public Optional<String> resolvePeerBaseUrl(String peerCellId, String preferredDatasheetId) {
-        if (peerCellId == null || peerCellId.isBlank()) {
+    public Optional<String> resolvePeerBaseUrl(String peerSiteId, String preferredDatasheetId) {
+        if (peerSiteId == null || peerSiteId.isBlank()) {
             return Optional.empty();
         }
-        String needle = peerCellId.trim();
-        if (config.cellId().equalsIgnoreCase(needle) && selfUrl != null && !selfUrl.isBlank()) {
+        String needle = peerSiteId.trim();
+        if (config.siteId().equalsIgnoreCase(needle) && selfUrl != null && !selfUrl.isBlank()) {
             return Optional.of(selfUrl);
         }
         if (preferredDatasheetId != null && !preferredDatasheetId.isBlank()) {
             DatasheetRuntime preferred = getLoadedRuntime(preferredDatasheetId);
             if (preferred != null) {
-                Optional<String> url = preferred.getCellRegistry().resolveBaseUrl(needle);
+                Optional<String> url = preferred.getSiteRegistry().resolveBaseUrl(needle);
                 if (url.isPresent()) {
                     return url;
                 }
@@ -364,7 +364,7 @@ public class DatasheetManager {
         }
         for (DatasheetRuntime rt : loadedRuntimes.values()) {
             if (rt != null && !rt.isClosed()) {
-                Optional<String> url = rt.getCellRegistry().resolveBaseUrl(needle);
+                Optional<String> url = rt.getSiteRegistry().resolveBaseUrl(needle);
                 if (url.isPresent()) {
                     return url;
                 }
@@ -385,12 +385,12 @@ public class DatasheetManager {
         return Optional.empty();
     }
 
-    private static Optional<String> findPeerInManifest(DatasheetManifest manifest, String peerCellId) {
+    private static Optional<String> findPeerInManifest(DatasheetManifest manifest, String peerSiteId) {
         if (manifest == null || manifest.peers() == null) {
             return Optional.empty();
         }
-        for (CellRegistry.PeerCell peer : manifest.peers()) {
-            if (peer != null && peerCellId.equalsIgnoreCase(peer.cellId())
+        for (SiteRegistry.PeerSite peer : manifest.peers()) {
+            if (peer != null && peerSiteId.equalsIgnoreCase(peer.siteId())
                     && peer.baseUrl() != null && !peer.baseUrl().isBlank()) {
                 String normalized = peer.baseUrl().endsWith("/")
                         ? peer.baseUrl().substring(0, peer.baseUrl().length() - 1)
@@ -414,7 +414,7 @@ public class DatasheetManager {
             DatasheetRuntime rt = getLoadedRuntime(id);
             if (rt != null) {
                 for (ExposedDatasourceResource res : rt.getExposedResourceService().listAll()) {
-                    out.add(rt.getExposedResourceService().toSummary(config.cellId(), res, false));
+                    out.add(rt.getExposedResourceService().toSummary(config.siteId(), res, false));
                 }
                 continue;
             }
@@ -424,7 +424,7 @@ public class DatasheetManager {
                     Map<String, Object> row = new LinkedHashMap<>();
                     row.put("resourceName", res.resourceName());
                     row.put("datasheetId", id);
-                    row.put("uri", res.uriForCell(config.cellId(), id));
+                    row.put("uri", res.uriForSite(config.siteId(), id));
                     row.put("datasourceId", res.datasourceId());
                     row.put("description", res.description());
                     row.put("includedTables", res.includedTables());
@@ -456,8 +456,8 @@ public class DatasheetManager {
         Path resolved = raw.isAbsolute()
                 ? raw.toAbsolutePath().normalize()
                 : dsDir.toAbsolutePath().normalize().resolve(raw).normalize();
-        Path cellDir = config.dataDir().toAbsolutePath().normalize();
-        if (resolved.equals(cellDir) || resolved.equals(datasheetsRoot()) || resolved.getParent() == null) {
+        Path siteDir = config.dataDir().toAbsolutePath().normalize();
+        if (resolved.equals(siteDir) || resolved.equals(datasheetsRoot()) || resolved.getParent() == null) {
             throw new IllegalArgumentException("Invalid custom codeDir: " + codeDirSpec);
         }
         return resolved;
@@ -540,7 +540,7 @@ public class DatasheetManager {
                 if (m.codeDir() != null) {
                     item.put("customCodeDir", m.codeDir());
                 }
-                item.put("uri", CellUri.forDatasheet(config.cellId(), m.id()).toString());
+                item.put("uri", SiteUri.forDatasheet(config.siteId(), m.id()).toString());
                 item.put("loaded", loaded != null);
                 item.put("isDefault", m.id().equals(currentDefault));
                 item.put("createdAt", m.createdAt());
@@ -727,7 +727,7 @@ public class DatasheetManager {
                 throw new DatasheetNotFoundException("Datasheet not found: " + cleanId);
             }
             if (allIds.size() <= 1) {
-                throw new IllegalArgumentException("Cannot delete the only remaining datasheet on this Cell");
+                throw new IllegalArgumentException("Cannot delete the only remaining datasheet on this Site");
             }
             if (cleanId.equals(defaultDatasheetId)) {
                 newDefault = allIds.stream()
@@ -754,7 +754,7 @@ public class DatasheetManager {
             }
         }
         if (newDefault != null) {
-            eventBus.publishCellEvent("DATASHEET_DEFAULT_CHANGED", null, newDefault, null);
+            eventBus.publishSiteEvent("DATASHEET_DEFAULT_CHANGED", null, newDefault, null);
         }
     }
 
@@ -1019,7 +1019,7 @@ public class DatasheetManager {
         }
     }
 
-    static Path resolveSafeGitRepoPath(DatasheetManifest.GitRepoSpec repo, Path dsDir, Path cellBaseDir) {
+    static Path resolveSafeGitRepoPath(DatasheetManifest.GitRepoSpec repo, Path dsDir, Path siteBaseDir) {
         if (repo == null || repo.relativePath() == null || repo.relativePath().isBlank()) {
             throw new IllegalArgumentException("Git repository path must not be blank");
         }
@@ -1032,9 +1032,9 @@ public class DatasheetManager {
         if (!dsCandidate.startsWith(dsNorm)) {
             throw new SecurityException("Blocked unsafe Git repository path outside datasheet directory: " + repo.relativePath());
         }
-        Path cellNorm = cellBaseDir.toAbsolutePath().normalize();
-        Path legacyCandidate = cellNorm.resolve(rawPath).normalize();
-        if (!Files.exists(dsCandidate) && legacyCandidate.startsWith(cellNorm) && Files.exists(legacyCandidate)) {
+        Path siteNorm = siteBaseDir.toAbsolutePath().normalize();
+        Path legacyCandidate = siteNorm.resolve(rawPath).normalize();
+        if (!Files.exists(dsCandidate) && legacyCandidate.startsWith(siteNorm) && Files.exists(legacyCandidate)) {
             return legacyCandidate;
         }
         return dsCandidate;
@@ -1191,10 +1191,10 @@ public class DatasheetManager {
             return defaultDataDirFor(cleanId);
         }
         Path normalized = customDataDir.toAbsolutePath().normalize();
-        Path cellDir = config.dataDir().toAbsolutePath().normalize();
-        if (normalized.equals(cellDir) || normalized.equals(datasheetsRoot())) {
+        Path siteDir = config.dataDir().toAbsolutePath().normalize();
+        if (normalized.equals(siteDir) || normalized.equals(datasheetsRoot())) {
             throw new IllegalArgumentException(
-                    "Datasheet dataDir cannot be the Cell root dataDir or datasheets index directory: " + normalized);
+                    "Datasheet dataDir cannot be the Site root dataDir or datasheets index directory: " + normalized);
         }
         ensureDirNotUsedByAnother(cleanId, normalized);
         return normalized;
@@ -1284,14 +1284,14 @@ public class DatasheetManager {
                 customDirRegistryCache = Map.of();
                 return Map.of();
             }
-            Path cellDir = config.dataDir().toAbsolutePath().normalize();
+            Path siteDir = config.dataDir().toAbsolutePath().normalize();
             Map<String, Path> resolved = new LinkedHashMap<>();
             for (Map.Entry<String, String> entry : raw.entrySet()) {
                 if (entry.getKey() == null || entry.getValue() == null || entry.getValue().isBlank()) {
                     continue;
                 }
                 Path p = Path.of(entry.getValue().trim());
-                Path abs = p.isAbsolute() ? p.normalize() : cellDir.resolve(p).normalize();
+                Path abs = p.isAbsolute() ? p.normalize() : siteDir.resolve(p).normalize();
                 resolved.put(entry.getKey(), abs);
             }
             Map<String, Path> immutable = Map.copyOf(resolved);
@@ -1328,12 +1328,12 @@ public class DatasheetManager {
                 return;
             }
             Files.createDirectories(datasheetsRoot());
-            Path cellDir = config.dataDir().toAbsolutePath().normalize();
+            Path siteDir = config.dataDir().toAbsolutePath().normalize();
             Map<String, String> serialized = new LinkedHashMap<>();
             for (Map.Entry<String, Path> entry : registry.entrySet()) {
                 Path abs = entry.getValue().toAbsolutePath().normalize();
-                String stored = abs.startsWith(cellDir)
-                        ? cellDir.relativize(abs).toString().replace('\\', '/')
+                String stored = abs.startsWith(siteDir)
+                        ? siteDir.relativize(abs).toString().replace('\\', '/')
                         : abs.toString();
                 serialized.put(entry.getKey(), stored);
             }

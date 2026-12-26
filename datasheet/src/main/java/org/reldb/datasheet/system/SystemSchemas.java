@@ -11,13 +11,14 @@ import org.reldb.datasheet.sdk.TableMetadata;
 import java.util.List;
 
 /**
- * Virtual relational schemas projecting a Cell's internal registries, endpoints, hooks,
- * plugins, exposed resources, peers, and transactions as {@code cell:system} grids.
+ * Virtual relational schemas projecting a Site's internal registries, endpoints, hooks,
+ * plugins, exposed resources, peers, and transactions as {@code site:system} grids.
  */
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 public final class SystemSchemas {
 
     public static final String SYSTEM_DATASOURCE_ID = EndpointRegistry.SYSTEM_DATASOURCE_ID;
+    public static final String LEGACY_SYSTEM_DATASOURCE_ID = EndpointRegistry.LEGACY_SYSTEM_DATASOURCE_ID;
 
     public static final String TABLE_ENDPOINTS = EndpointRegistry.TABLE_ENDPOINTS;
     public static final String TABLE_HOOKS = "Hooks";
@@ -193,9 +194,9 @@ public final class SystemSchemas {
                     SYSTEM_DATASOURCE_ID,
                     TABLE_PEERS,
                     "SYSTEM_VIRTUAL",
-                    List.of("cellId"),
+                    List.of("siteId"),
                     List.of(
-                            new ColumnMetadata("cellId", "STRING", DatasheetType.STRING, false, true, false, 128, null),
+                            new ColumnMetadata("siteId", "STRING", DatasheetType.STRING, false, true, false, 128, null),
                             new ColumnMetadata("baseUrl", "STRING", DatasheetType.STRING, false, false, true, 255, null)),
                     plugins,
                     false);
@@ -212,7 +213,7 @@ public final class SystemSchemas {
                             new ColumnMetadata("shareable", "BOOLEAN", DatasheetType.BOOLEAN, false, false, false, null, null),
                             new ColumnMetadata("pluginName", "STRING", DatasheetType.STRING, true, false, false, 128, null),
                             new ColumnMetadata("runtime", "STRING", DatasheetType.STRING, true, false, false, 64, null),
-                            new ColumnMetadata("sourceCellId", "STRING", DatasheetType.STRING, true, false, false, 128, null),
+                            new ColumnMetadata("sourceSiteId", "STRING", DatasheetType.STRING, true, false, false, 128, null),
                             new ColumnMetadata("sourceUri", "STRING", DatasheetType.STRING, true, false, false, 255, null),
                             new ColumnMetadata("description", "STRING", DatasheetType.STRING, true, false, false, 255, null)),
                     plugins,
@@ -224,7 +225,7 @@ public final class SystemSchemas {
                     List.of("txId"),
                     List.of(
                             new ColumnMetadata("txId", "STRING", DatasheetType.STRING, false, true, false, 64, null),
-                            new ColumnMetadata("coordinatorCellId", "STRING", DatasheetType.STRING, false, false, false, 128, null),
+                            new ColumnMetadata("coordinatorSiteId", "STRING", DatasheetType.STRING, false, false, false, 128, null),
                             new ColumnMetadata("state", "ENUM", DatasheetType.STRING, false, false, false, 32, null),
                             new ColumnMetadata("participants", "JSON", DatasheetType.JSON, true, false, false, null, null),
                             new ColumnMetadata("createdAt", "STRING", DatasheetType.STRING, false, false, false, 64, null),

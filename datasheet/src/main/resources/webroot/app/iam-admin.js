@@ -391,7 +391,7 @@ async function renderRolesAndGrantsTab() {
     }
     const roles = rRes.data?.roles || [];
     const permissions = pRes.data?.permissions || [];
-    const apps = state.cellInfo?.applications || [];
+    const apps = state.siteInfo?.applications || [];
     const roleRows = roles.map(r => `
         <tr>
             <td><strong>${escapeHtml(r.name)}</strong>${r.systemBuiltin ? ` <span class="ds-badge">builtin</span>` : ""}</td>

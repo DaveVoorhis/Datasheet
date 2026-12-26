@@ -28,7 +28,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * REST routes for full Datasheet backup, inspection, restore, and Cell-to-Cell copy/migration.
+ * REST routes for full Datasheet backup, inspection, restore, and Site-to-Site copy/migration.
  * Streams binary ZIP uploads directly to temp files so large databases do not buffer in heap memory.
  */
 @RequiredArgsConstructor
@@ -341,7 +341,7 @@ public class DatasheetBackupRoutes implements RouteModule {
             JsonNode body = JsonSupport.readBodyTree(ctx);
             DatasheetBackupService.TransferRequest req =
                     JsonSupport.MAPPER.treeToValue(body, DatasheetBackupService.TransferRequest.class);
-            DatasheetBackupService.TransferResult result = s.datasheetBackupService.transferToRemoteCell(id, req);
+            DatasheetBackupService.TransferResult result = s.datasheetBackupService.transferToRemoteSite(id, req);
             JsonSupport.sendJson(ctx, 200, result);
         } catch (IllegalArgumentException e) {
             JsonSupport.sendError(ctx, 400, e.getMessage());
@@ -362,7 +362,7 @@ public class DatasheetBackupRoutes implements RouteModule {
             JsonNode body = JsonSupport.readBodyTree(ctx);
             DatasheetBackupService.PullRequest req =
                     JsonSupport.MAPPER.treeToValue(body, DatasheetBackupService.PullRequest.class);
-            DatasheetBackupService.TransferResult result = s.datasheetBackupService.pullFromRemoteCell(req);
+            DatasheetBackupService.TransferResult result = s.datasheetBackupService.pullFromRemoteSite(req);
             int status = (result.localRestore() != null && result.localRestore().overwritten()) ? 200 : 201;
             JsonSupport.sendJson(ctx, status, result);
         } catch (IllegalStateException e) {
@@ -391,16 +391,18 @@ public class DatasheetBackupRoutes implements RouteModule {
         s.iamService.requireAdmin();
         try {
             JsonNode body = JsonSupport.readBodyTree(ctx);
-            String remoteUrl = RouterSupport.firstText(body, "remoteCellUrl", "sourceCellUrl", "targetCellUrl", "baseUrl");
+            String remoteUrl = RouterSupport.firstText(
+                    body, "remoteSiteUrl", "sourceSiteUrl", "targetSiteUrl",
+                    "remoteCellUrl", "sourceCellUrl", "targetCellUrl", "baseUrl");
             if (remoteUrl == null || remoteUrl.isBlank()) {
-                String peerCellId = RouterSupport.firstText(body, "peerCellId", "cellId");
-                if (peerCellId != null && !peerCellId.isBlank()) {
-                    remoteUrl = s.datasheetManager.resolvePeerBaseUrl(peerCellId.trim(), null)
-                            .orElseThrow(() -> new IllegalArgumentException("Unknown peer Cell: " + peerCellId));
+                String peerSiteId = RouterSupport.firstText(body, "peerSiteId", "siteId", "peerCellId", "cellId");
+                if (peerSiteId != null && !peerSiteId.isBlank()) {
+                    remoteUrl = s.datasheetManager.resolvePeerBaseUrl(peerSiteId.trim(), null)
+                            .orElseThrow(() -> new IllegalArgumentException("Unknown peer Site: " + peerSiteId));
                 }
             }
             if (remoteUrl == null || remoteUrl.isBlank()) {
-                JsonSupport.sendError(ctx, 400, "Either 'remoteCellUrl' or 'peerCellId' is required");
+                JsonSupport.sendError(ctx, 400, "Either 'remoteSiteUrl' or 'peerSiteId' is required");
                 return;
             }
             String bearerToken = RouterSupport.firstText(body, "bearerToken", "token");
@@ -467,7 +469,8 @@ public class DatasheetBackupRoutes implements RouteModule {
                 Map.of(),
                 boolParam(ctx, "preserveExistingSecrets", d.preserveExistingSecrets()),
                 boolParam(ctx, "restoreUiState", d.restoreUiState()),
-                boolParam(ctx, "rewriteCellReferences", d.rewriteCellReferences()),
+                boolParam(ctx, "rewriteSiteReferences",
+                        boolParam(ctx, "rewriteCellReferences", d.rewriteSiteReferences())),
                 boolParam(ctx, "verifyChecksums", d.verifyChecksums()));
     }
 
@@ -492,7 +495,9 @@ public class DatasheetBackupRoutes implements RouteModule {
                 overrides,
                 body.has("preserveExistingSecrets") ? body.path("preserveExistingSecrets").asBoolean(true) : d.preserveExistingSecrets(),
                 body.has("restoreUiState") ? body.path("restoreUiState").asBoolean(true) : d.restoreUiState(),
-                body.has("rewriteCellReferences") ? body.path("rewriteCellReferences").asBoolean(true) : d.rewriteCellReferences(),
+                body.has("rewriteSiteReferences")
+                        ? body.path("rewriteSiteReferences").asBoolean(true)
+                        : (body.has("rewriteCellReferences") ? body.path("rewriteCellReferences").asBoolean(true) : d.rewriteSiteReferences()),
                 body.has("verifyChecksums") ? body.path("verifyChecksums").asBoolean(true) : d.verifyChecksums());
     }
 

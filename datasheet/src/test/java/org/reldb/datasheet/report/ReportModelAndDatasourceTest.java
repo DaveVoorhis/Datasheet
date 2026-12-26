@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.reldb.datasheet.provider.DataProviderRegistry;
 import org.reldb.datasheet.provider.GridDataProvider;
 import org.reldb.datasheet.provider.ReportGridDataProvider;
-import org.reldb.datasheet.sdk.CellUri;
+import org.reldb.datasheet.sdk.SiteUri;
 import org.reldb.datasheet.sdk.ColumnMetadata;
 import org.reldb.datasheet.sdk.DatasheetType;
 import org.reldb.datasheet.sdk.QueryResult;
@@ -70,7 +70,7 @@ class ReportModelAndDatasourceTest {
     @Test
     void serviceCrudGenerateAndVirtualDatasourceCrudRoundTrip() {
         ReportCatalog catalog = new ReportCatalog();
-        ReportService service = new ReportService("test-cell", catalog);
+        ReportService service = new ReportService("test-site", catalog);
         DataProviderRegistry registry = createSampleRegistry(service);
         service.setProviderRegistry(registry);
 
@@ -86,7 +86,7 @@ class ReportModelAndDatasourceTest {
         assertFalse(generated.columns().isEmpty());
         assertEquals(1, generated.breakpoints().size());
         assertFalse(generated.charts().isEmpty());
-        assertEquals("ds://test-cell/datasheets/default/reports/orders-summary", CellUri.forReport("test-cell", "default", generated.id()).toString());
+        assertEquals("ds://test-site/datasheets/default/reports/orders-summary", SiteUri.forReport("test-site", "default", generated.id()).toString());
 
         ReportGridDataProvider provider = new ReportGridDataProvider(service);
         assertEquals("REPORT", provider.sourceKind());
@@ -406,7 +406,7 @@ class ReportModelAndDatasourceTest {
     @Test
     void evaluatedReportExposesSourceFilterableFieldsAndPreservesSamplesAcrossRuntimeFilter() throws Exception {
         ReportCatalog catalog = new ReportCatalog();
-        ReportService service = new ReportService("test-cell", catalog);
+        ReportService service = new ReportService("test-site", catalog);
         DataProviderRegistry registry = createSampleRegistry(service);
         service.setProviderRegistry(registry);
 
@@ -535,7 +535,7 @@ class ReportModelAndDatasourceTest {
                 throw new UnsupportedOperationException();
             }
         });
-        assertEquals("reports", CellUri.REPORTS_SEGMENT);
+        assertEquals("reports", SiteUri.REPORTS_SEGMENT);
         return registry;
     }
 

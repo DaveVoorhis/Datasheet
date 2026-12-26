@@ -1,15 +1,15 @@
 package org.reldb.datasheet.sdk;
 
 /**
- * Capability interface for a {@link CellPlugin} that serves custom RESTful endpoints
- * ({@code GET}, {@code POST}, {@code PUT}, {@code PATCH}, {@code DELETE}) hosted by a Cell.
+ * Capability interface for a {@link SitePlugin} that serves custom RESTful endpoints
+ * ({@code GET}, {@code POST}, {@code PUT}, {@code PATCH}, {@code DELETE}) hosted by a Site.
  *
- * <p>Because {@code RestEndpointPlugin} extends {@link CellPlugin}, implementations are
- * discovered via the same {@code ServiceLoader<CellPlugin>} mechanism, versioned in Git,
+ * <p>Because {@code RestEndpointPlugin} extends {@link SitePlugin}, implementations are
+ * discovered via the same {@code ServiceLoader<SitePlugin>} mechanism, versioned in Git,
  * and executed either in-process or inside isolated worker containers with the exact same
- * {@link CellContext} membrane.</p>
+ * {@link SiteContext} membrane.</p>
  */
-public interface RestEndpointPlugin extends CellPlugin {
+public interface RestEndpointPlugin extends SitePlugin {
 
     /**
      * Handles an inbound RESTful request routed to this plugin.

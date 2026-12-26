@@ -5,10 +5,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import lombok.Getter;
 import org.reldb.datasheet.sdk.ActionResponse;
-import org.reldb.datasheet.sdk.CellContext;
-import org.reldb.datasheet.sdk.CellResponse;
 import org.reldb.datasheet.sdk.QueryResult;
 import org.reldb.datasheet.sdk.SemanticVersion;
+import org.reldb.datasheet.sdk.SiteContext;
+import org.reldb.datasheet.sdk.SiteResponse;
 import org.reldb.datasheet.sdk.TableMetadata;
 
 import java.io.IOException;
@@ -31,12 +31,12 @@ import java.util.Objects;
 import java.util.Optional;
 
 /**
- * REST/HTTP-backed {@link CellContext} implementation.
+ * REST/HTTP-backed {@link SiteContext} implementation.
  *
- * <p>Used inside containerized or remote Cell Workers so that {@code CellPlugin} code
- * communicates transparently with the host Cell Engine over HTTP(S).</p>
+ * <p>Used inside containerized or remote Site Workers so that {@code SitePlugin} code
+ * communicates transparently with the host Site Engine over HTTP(S).</p>
  */
-public class RestCellContext implements CellContext {
+public class RestSiteContext implements SiteContext {
 
     private static final int MAX_CACHE_ENTRIES = 256;
     private static final HttpClient SHARED_HTTP_CLIENT = HttpClient.newBuilder()
@@ -48,8 +48,8 @@ public class RestCellContext implements CellContext {
     }
 
     @Getter
-    private final String cellId;
-    private final String cellApiBaseUrl;
+    private final String siteId;
+    private final String siteApiBaseUrl;
     private final String defaultDatasourceId;
     private final HttpClient httpClient;
     private final ObjectMapper objectMapper;
@@ -63,13 +63,13 @@ public class RestCellContext implements CellContext {
     private volatile String authToken;
     private volatile SemanticVersion cachedEngineVersion;
 
-    public RestCellContext(String cellId, String cellApiBaseUrl, String defaultDatasourceId) {
-        this(cellId, cellApiBaseUrl, defaultDatasourceId, System.getenv("DATASHEET_AUTH_TOKEN"));
+    public RestSiteContext(String siteId, String siteApiBaseUrl, String defaultDatasourceId) {
+        this(siteId, siteApiBaseUrl, defaultDatasourceId, System.getenv("DATASHEET_AUTH_TOKEN"));
     }
 
-    public RestCellContext(String cellId, String cellApiBaseUrl, String defaultDatasourceId, String authToken) {
-        this.cellId = Objects.requireNonNull(cellId, "cellId must not be null");
-        this.cellApiBaseUrl = stripTrailingSlashes(Objects.requireNonNull(cellApiBaseUrl, "cellApiBaseUrl must not be null"));
+    public RestSiteContext(String siteId, String siteApiBaseUrl, String defaultDatasourceId, String authToken) {
+        this.siteId = Objects.requireNonNull(siteId, "siteId must not be null");
+        this.siteApiBaseUrl = stripTrailingSlashes(Objects.requireNonNull(siteApiBaseUrl, "siteApiBaseUrl must not be null"));
         this.defaultDatasourceId = defaultDatasourceId;
         this.authToken = (authToken == null || authToken.isBlank()) ? null : authToken.trim();
         this.httpClient = SHARED_HTTP_CLIENT;
@@ -91,7 +91,7 @@ public class RestCellContext implements CellContext {
             return Optional.of(cached);
         }
         try {
-            URI uri = URI.create(cellApiBaseUrl + "/api/v1/version");
+            URI uri = URI.create(siteApiBaseUrl + "/api/v1/version");
             HttpRequest.Builder req = HttpRequest.newBuilder(uri)
                     .timeout(Duration.ofSeconds(5))
                     .GET();
@@ -134,13 +134,13 @@ public class RestCellContext implements CellContext {
             String json = objectMapper.writeValueAsString(body);
             URI uri;
             if (isExternalDsDatasource(datasourceId)) {
-                uri = URI.create(cellApiBaseUrl + "/api/v1/ds/" + encode(stripDsPrefix(datasourceId)) + "/query");
+                uri = URI.create(siteApiBaseUrl + "/api/v1/ds/" + encode(stripDsPrefix(datasourceId)) + "/query");
             } else if (isProgrammaticDatasource(datasourceId)) {
-                uri = URI.create(cellApiBaseUrl + "/api/v1/programmatic/" + encode(stripProgPrefix(datasourceId)) + "/query");
+                uri = URI.create(siteApiBaseUrl + "/api/v1/programmatic/" + encode(stripProgPrefix(datasourceId)) + "/query");
             } else if (isViewsDatasource(datasourceId)) {
-                uri = URI.create(cellApiBaseUrl + "/api/v1/views/query");
+                uri = URI.create(siteApiBaseUrl + "/api/v1/views/query");
             } else {
-                uri = URI.create(cellApiBaseUrl + "/api/v1/datasources/" + encode(datasourceId) + "/query");
+                uri = URI.create(siteApiBaseUrl + "/api/v1/datasources/" + encode(datasourceId) + "/query");
             }
             HttpRequest.Builder req = HttpRequest.newBuilder(uri)
                     .header("Content-Type", "application/json")
@@ -150,14 +150,14 @@ public class RestCellContext implements CellContext {
             applyAuthHeader(req);
             HttpResponse<String> response = httpClient.send(req.build(), HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() >= 400) {
-                throw new RuntimeException("Cell API query failed (" + response.statusCode() + "): " + response.body());
+                throw new RuntimeException("Site API query failed (" + response.statusCode() + "): " + response.body());
             }
             return objectMapper.readValue(response.body(), QueryResult.class);
         } catch (IOException | InterruptedException e) {
             if (e instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
             }
-            throw new RuntimeException("Failed to execute query via Cell API", e);
+            throw new RuntimeException("Failed to execute query via Site API", e);
         }
     }
 
@@ -171,21 +171,21 @@ public class RestCellContext implements CellContext {
         try {
             URI uri;
             if (isRestDatasource(datasourceId)) {
-                uri = URI.create(cellApiBaseUrl + "/api/v1/rest/" + encode(stripRestPrefix(datasourceId))
+                uri = URI.create(siteApiBaseUrl + "/api/v1/rest/" + encode(stripRestPrefix(datasourceId))
                         + "/resources/" + encode(tableName) + "/schema");
             } else if (isExternalDsDatasource(datasourceId)) {
-                uri = URI.create(cellApiBaseUrl + "/api/v1/ds/" + encode(stripDsPrefix(datasourceId))
+                uri = URI.create(siteApiBaseUrl + "/api/v1/ds/" + encode(stripDsPrefix(datasourceId))
                         + "/tables/" + encode(tableName) + "/schema");
             } else if (isProgrammaticDatasource(datasourceId)) {
-                uri = URI.create(cellApiBaseUrl + "/api/v1/programmatic/" + encode(stripProgPrefix(datasourceId))
+                uri = URI.create(siteApiBaseUrl + "/api/v1/programmatic/" + encode(stripProgPrefix(datasourceId))
                         + "/tables/" + encode(tableName) + "/schema");
             } else if (isFileDatasource(datasourceId)) {
-                uri = URI.create(cellApiBaseUrl + "/api/v1/files/" + encode(stripFilePrefix(datasourceId))
+                uri = URI.create(siteApiBaseUrl + "/api/v1/files/" + encode(stripFilePrefix(datasourceId))
                         + "/tables/" + encode(tableName) + "/schema");
             } else if (isViewsDatasource(datasourceId)) {
-                uri = URI.create(cellApiBaseUrl + "/api/v1/views/" + encode(tableName) + "/schema");
+                uri = URI.create(siteApiBaseUrl + "/api/v1/views/" + encode(tableName) + "/schema");
             } else {
-                uri = URI.create(cellApiBaseUrl + "/api/v1/datasources/" + encode(datasourceId)
+                uri = URI.create(siteApiBaseUrl + "/api/v1/datasources/" + encode(datasourceId)
                         + "/tables/" + encode(tableName) + "/schema");
             }
             String cacheKey = uri + "|" + authHash();
@@ -212,11 +212,11 @@ public class RestCellContext implements CellContext {
                 applyAuthHeader(retryReq);
                 response = httpClient.send(retryReq.build(), HttpResponse.BodyHandlers.ofString());
                 if (response.statusCode() == 304) {
-                    throw new RuntimeException("Cell API schema lookup returned 304 Not Modified without cached representation");
+                    throw new RuntimeException("Site API schema lookup returned 304 Not Modified without cached representation");
                 }
             }
             if (response.statusCode() >= 400) {
-                throw new RuntimeException("Cell API schema lookup failed (" + response.statusCode() + "): " + response.body());
+                throw new RuntimeException("Site API schema lookup failed (" + response.statusCode() + "): " + response.body());
             }
             String body = response.body();
             if (isCacheable(response.headers())) {
@@ -229,7 +229,7 @@ public class RestCellContext implements CellContext {
             if (e instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
             }
-            throw new RuntimeException("Failed to fetch table metadata via Cell API", e);
+            throw new RuntimeException("Failed to fetch table metadata via Site API", e);
         }
     }
 
@@ -267,17 +267,17 @@ public class RestCellContext implements CellContext {
     }
 
     @Override
-    public CellResponse callRemoteCell(String cellUri, String function, Object payload) {
+    public SiteResponse callRemoteSite(String siteUri, String function, Object payload) {
         try {
             Map<String, Object> body = new LinkedHashMap<>();
-            body.put("cellUri", cellUri);
+            body.put("siteUri", siteUri);
             body.put("function", function);
             body.put("payload", payload);
             if (activeTransactionId != null) {
                 body.put("transactionId", activeTransactionId);
             }
             String json = objectMapper.writeValueAsString(body);
-            URI uri = URI.create(cellApiBaseUrl + "/api/v1/peers/call");
+            URI uri = URI.create(siteApiBaseUrl + "/api/v1/peers/call");
             HttpRequest.Builder req = HttpRequest.newBuilder(uri)
                     .header("Content-Type", "application/json")
                     .timeout(Duration.ofSeconds(15))
@@ -286,33 +286,33 @@ public class RestCellContext implements CellContext {
             applyAuthHeader(req);
             HttpResponse<String> response = httpClient.send(req.build(), HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() >= 400) {
-                return CellResponse.failure(response.statusCode(), response.body());
+                return SiteResponse.failure(response.statusCode(), response.body());
             }
-            return objectMapper.readValue(response.body(), CellResponse.class);
+            return objectMapper.readValue(response.body(), SiteResponse.class);
         } catch (IOException | InterruptedException e) {
             if (e instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
             }
-            return CellResponse.failure(500, "Failed calling remote Cell: " + e.getMessage());
+            return SiteResponse.failure(500, "Failed calling remote Site: " + e.getMessage());
         }
     }
 
     @Override
-    public CellResponse callEndpoint(String method, String cellUri, Map<String, String> queryParams, Object payload) {
-        return callEndpoint(method, cellUri, queryParams, null, payload);
+    public SiteResponse callEndpoint(String method, String siteUri, Map<String, String> queryParams, Object payload) {
+        return callEndpoint(method, siteUri, queryParams, null, payload);
     }
 
     @Override
-    public CellResponse callEndpoint(
+    public SiteResponse callEndpoint(
             String method,
-            String cellUri,
+            String siteUri,
             Map<String, String> queryParams,
             Map<String, String> headers,
             Object payload) {
         try {
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("method", method == null ? "GET" : method.toUpperCase(Locale.ROOT));
-            body.put("cellUri", cellUri);
+            body.put("siteUri", siteUri);
             if (queryParams != null && !queryParams.isEmpty()) {
                 body.put("queryParams", queryParams);
             }
@@ -326,7 +326,7 @@ public class RestCellContext implements CellContext {
                 body.put("transactionId", activeTransactionId);
             }
             String json = objectMapper.writeValueAsString(body);
-            URI uri = URI.create(cellApiBaseUrl + "/api/v1/peers/request");
+            URI uri = URI.create(siteApiBaseUrl + "/api/v1/peers/request");
             HttpRequest.Builder req = HttpRequest.newBuilder(uri)
                     .header("Content-Type", "application/json")
                     .timeout(Duration.ofSeconds(15))
@@ -336,11 +336,11 @@ public class RestCellContext implements CellContext {
             HttpResponse<String> response = httpClient.send(req.build(), HttpResponse.BodyHandlers.ofString());
             Map<String, String> respHeaders = extractSafeHeaders(response.headers());
             if (response.statusCode() == 304) {
-                return new CellResponse(304, true, null, null, respHeaders);
+                return new SiteResponse(304, true, null, null, respHeaders);
             }
             if (response.body() != null && !response.body().isBlank()) {
                 try {
-                    CellResponse parsed = objectMapper.readValue(response.body(), CellResponse.class);
+                    SiteResponse parsed = objectMapper.readValue(response.body(), SiteResponse.class);
                     if (parsed.headers() == null && !respHeaders.isEmpty()) {
                         return parsed.withHeaders(respHeaders);
                     }
@@ -350,14 +350,14 @@ public class RestCellContext implements CellContext {
                 }
             }
             if (response.statusCode() >= 400) {
-                return new CellResponse(response.statusCode(), false, null, response.body(), respHeaders);
+                return new SiteResponse(response.statusCode(), false, null, response.body(), respHeaders);
             }
-            return new CellResponse(response.statusCode(), true, null, null, respHeaders);
+            return new SiteResponse(response.statusCode(), true, null, null, respHeaders);
         } catch (IOException | InterruptedException e) {
             if (e instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
             }
-            return CellResponse.failure(500, "Failed calling Cell endpoint: " + e.getMessage());
+            return SiteResponse.failure(500, "Failed calling Site endpoint: " + e.getMessage());
         }
     }
 
@@ -460,7 +460,7 @@ public class RestCellContext implements CellContext {
             if (e instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
             }
-            return ActionResponse.reject("Failed executing guarded mutation via Cell API: " + e.getMessage());
+            return ActionResponse.reject("Failed executing guarded mutation via Site API: " + e.getMessage());
         }
     }
 
@@ -478,25 +478,25 @@ public class RestCellContext implements CellContext {
 
     private String rowCollectionUrl(String datasourceId, String tableName) {
         if (isRestDatasource(datasourceId)) {
-            return cellApiBaseUrl + "/api/v1/rest/" + encode(stripRestPrefix(datasourceId))
+            return siteApiBaseUrl + "/api/v1/rest/" + encode(stripRestPrefix(datasourceId))
                     + "/resources/" + encode(tableName) + "/rows";
         }
         if (isExternalDsDatasource(datasourceId)) {
-            return cellApiBaseUrl + "/api/v1/ds/" + encode(stripDsPrefix(datasourceId))
+            return siteApiBaseUrl + "/api/v1/ds/" + encode(stripDsPrefix(datasourceId))
                     + "/tables/" + encode(tableName) + "/rows";
         }
         if (isProgrammaticDatasource(datasourceId)) {
-            return cellApiBaseUrl + "/api/v1/programmatic/" + encode(stripProgPrefix(datasourceId))
+            return siteApiBaseUrl + "/api/v1/programmatic/" + encode(stripProgPrefix(datasourceId))
                     + "/tables/" + encode(tableName) + "/rows";
         }
         if (isFileDatasource(datasourceId)) {
-            return cellApiBaseUrl + "/api/v1/files/" + encode(stripFilePrefix(datasourceId))
+            return siteApiBaseUrl + "/api/v1/files/" + encode(stripFilePrefix(datasourceId))
                     + "/tables/" + encode(tableName) + "/rows";
         }
         if (isViewsDatasource(datasourceId)) {
-            return cellApiBaseUrl + "/api/v1/views/" + encode(tableName) + "/rows";
+            return siteApiBaseUrl + "/api/v1/views/" + encode(tableName) + "/rows";
         }
-        return cellApiBaseUrl + "/api/v1/datasources/" + encode(datasourceId)
+        return siteApiBaseUrl + "/api/v1/datasources/" + encode(datasourceId)
                 + "/tables/" + encode(tableName) + "/rows";
     }
 

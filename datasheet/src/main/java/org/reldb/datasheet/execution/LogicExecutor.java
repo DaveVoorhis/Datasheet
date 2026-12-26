@@ -3,7 +3,7 @@ package org.reldb.datasheet.execution;
 import org.reldb.datasheet.endpoint.EndpointDefinition;
 import org.reldb.datasheet.programmatic.ProgrammaticDatasourceConfig;
 import org.reldb.datasheet.sdk.ActionResponse;
-import org.reldb.datasheet.sdk.CellContext;
+import org.reldb.datasheet.sdk.SiteContext;
 import org.reldb.datasheet.sdk.DatasheetTypeDefinition;
 import org.reldb.datasheet.sdk.DatasheetTypeRequest;
 import org.reldb.datasheet.sdk.DatasheetTypeResponse;
@@ -22,39 +22,39 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Strategy interface for invoking Cell Logic plugins—either in-process or inside an
+ * Strategy interface for invoking Datasheet Logic plugins—either in-process or inside an
  * isolated container/polyglot worker pool over REST/HTTP.
  */
 public interface LogicExecutor {
 
-    ActionResponse execute(String pluginName, TriggerEvent event, CellContext context);
+    ActionResponse execute(String pluginName, TriggerEvent event, SiteContext context);
 
-    EndpointResponse executeEndpoint(String pluginName, EndpointRequest request, CellContext context);
+    EndpointResponse executeEndpoint(String pluginName, EndpointRequest request, SiteContext context);
 
     List<String> listAvailablePlugins();
 
-    default ActionResponse executeHook(PluginHook hook, TriggerEvent event, CellContext context) {
+    default ActionResponse executeHook(PluginHook hook, TriggerEvent event, SiteContext context) {
         return execute(hook.pluginName(), event, context);
     }
 
     default EndpointResponse executeEndpoint(
             EndpointDefinition definition,
             EndpointRequest request,
-            CellContext context) {
+            SiteContext context) {
         return executeEndpoint(definition.pluginName(), request, context);
     }
 
     default DatasourceResponse executeDatasource(
             String pluginName,
             DatasourceRequest request,
-            CellContext context) {
+            SiteContext context) {
         return DatasourceResponse.error(501, "Programmatic datasources not supported by this LogicExecutor");
     }
 
     default DatasourceResponse executeDatasource(
             ProgrammaticDatasourceConfig config,
             DatasourceRequest request,
-            CellContext context) {
+            SiteContext context) {
         return executeDatasource(config.pluginName(), request, context);
     }
 
@@ -67,7 +67,7 @@ public interface LogicExecutor {
             String tableName,
             String columnName,
             Map<String, Object> params,
-            CellContext context) {
+            SiteContext context) {
         return List.of();
     }
 
@@ -83,7 +83,7 @@ public interface LogicExecutor {
             String gitRepo,
             String gitCommitHash,
             DatasheetTypeRequest request,
-            CellContext context) {
+            SiteContext context) {
         return DatasheetTypeResponse.error(501, "Extensible datasheet types not supported by this LogicExecutor");
     }
 
@@ -97,7 +97,7 @@ public interface LogicExecutor {
             String gitRepo,
             String gitCommitHash,
             FormEventRequest request,
-            CellContext context) {
+            SiteContext context) {
         return FormEventResponse.error(501, "Form code-behind not supported by this LogicExecutor");
     }
 
@@ -112,7 +112,7 @@ public interface LogicExecutor {
             String gitRepo,
             String gitCommitHash,
             ReportEventRequest request,
-            CellContext context) {
+            SiteContext context) {
         return ReportEventResponse.error(501, "Report code-behind not supported by this LogicExecutor");
     }
 

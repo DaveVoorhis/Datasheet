@@ -10,7 +10,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Capability interface for a {@link CellPlugin} providing polyglot code-behind logic
+ * Capability interface for a {@link SitePlugin} providing polyglot code-behind logic
  * for Datasheet summary reports.
  *
  * <p>Implementations may override the strongly-typed lifecycle hooks ({@link #onBeforeExecute},
@@ -19,7 +19,7 @@ import java.util.Set;
  * (for example {@code report_BeforeExecute}, {@code report_Open}, {@code report_TransformRows},
  * {@code report_AfterEvaluate}, or {@code report_Render}).</p>
  */
-public interface ReportCodeBehindPlugin extends CellPlugin {
+public interface ReportCodeBehindPlugin extends SitePlugin {
 
     /**
      * Human-readable description shown when inspecting this code-behind plugin in the Report Designer.

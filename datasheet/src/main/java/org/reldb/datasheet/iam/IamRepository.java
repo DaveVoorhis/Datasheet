@@ -51,8 +51,9 @@ import java.util.concurrent.TimeUnit;
 public final class IamRepository implements AutoCloseable {
 
     public static final String CHANGELOG_PATH = "iam/db.changelog-master.xml";
-    public static final String CELL_ADMIN_ROLE_ID = "role_cell_admin";
-    public static final String CELL_ADMIN_ROLE_NAME = "cell-admin";
+    public static final String SITE_ADMIN_ROLE_ID = "role_cell_admin";
+    public static final String SITE_ADMIN_ROLE_NAME = "site-admin";
+    public static final String LEGACY_ADMIN_ROLE_NAME = "cell-admin";
     private static final long SESSION_TOUCH_INTERVAL_MS = 60_000L;
     private static final int AUDIT_QUEUE_CAPACITY = 2_048;
 
@@ -173,13 +174,13 @@ public final class IamRepository implements AutoCloseable {
                     ps.executeUpdate();
                 }
             }
-            if (queryLong(conn, "SELECT COUNT(*) FROM iam_roles WHERE id = ? OR LOWER(name) = ?",
-                    CELL_ADMIN_ROLE_ID, CELL_ADMIN_ROLE_NAME) == 0L) {
+            if (queryLong(conn, "SELECT COUNT(*) FROM iam_roles WHERE id = ? OR LOWER(name) IN (?, ?)",
+                    SITE_ADMIN_ROLE_ID, SITE_ADMIN_ROLE_NAME, LEGACY_ADMIN_ROLE_NAME) == 0L) {
                 try (PreparedStatement ps = conn.prepareStatement(
                         "INSERT INTO iam_roles (id, name, description, system_builtin, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)")) {
-                    ps.setString(1, CELL_ADMIN_ROLE_ID);
-                    ps.setString(2, CELL_ADMIN_ROLE_NAME);
-                    ps.setString(3, "Built-in super-administrator role with full Cell privileges");
+                    ps.setString(1, SITE_ADMIN_ROLE_ID);
+                    ps.setString(2, SITE_ADMIN_ROLE_NAME);
+                    ps.setString(3, "Built-in super-administrator role with full Site privileges");
                     ps.setBoolean(4, true);
                     ps.setLong(5, now);
                     ps.setLong(6, now);
@@ -553,7 +554,7 @@ public final class IamRepository implements AutoCloseable {
             IamUser.Status nextStatus = status == null ? existing.status() : status;
             if (existing.status() == IamUser.Status.ACTIVE && nextStatus != IamUser.Status.ACTIVE
                     && isUserAdminInConn(conn, userId) && countActiveAdminsInConn(conn) <= 1) {
-                throw new IllegalStateException("Cannot deactivate or suspend the last active cell-admin user");
+                throw new IllegalStateException("Cannot deactivate or suspend the last active site-admin user");
             }
             IamUser updated = new IamUser(
                     existing.id(),
@@ -606,7 +607,7 @@ public final class IamRepository implements AutoCloseable {
         long now = System.currentTimeMillis();
         return runWrite(conn -> {
             if (isUserAdminInConn(conn, userId) && countActiveAdminsInConn(conn) <= 1) {
-                throw new IllegalStateException("Cannot delete the last active cell-admin user");
+                throw new IllegalStateException("Cannot delete the last active site-admin user");
             }
             try (PreparedStatement ps = conn.prepareStatement("DELETE FROM iam_users WHERE id = ?")) {
                 ps.setString(1, userId);
@@ -939,9 +940,9 @@ public final class IamRepository implements AutoCloseable {
             if (role == null) {
                 return false;
             }
-            if (CELL_ADMIN_ROLE_ID.equals(role.id()) && countActiveAdminsInConn(conn) <= 1
+            if (SITE_ADMIN_ROLE_ID.equals(role.id()) && countActiveAdminsInConn(conn) <= 1
                     && isUserAdminInConn(conn, userId)) {
-                throw new IllegalStateException("Cannot revoke cell-admin from the last active administrator");
+                throw new IllegalStateException("Cannot revoke site-admin from the last active administrator");
             }
             int removed;
             if (sourceFilter != null && !sourceFilter.isBlank()) {
@@ -1026,7 +1027,7 @@ public final class IamRepository implements AutoCloseable {
                 JOIN iam_user_roles ur ON ur.user_id = u.id
                 JOIN iam_roles r ON r.id = ur.role_id
                 WHERE u.status = 'ACTIVE'
-                  AND (LOWER(r.name) = 'cell-admin' OR LOWER(r.name) = 'admin')
+                  AND (LOWER(r.name) = 'site-admin' OR LOWER(r.name) = 'cell-admin' OR LOWER(r.name) = 'admin')
                   AND (ur.expires_at IS NULL OR ur.expires_at <= 0 OR ur.expires_at > ?)
                 """)) {
             ps.setLong(1, now);
@@ -1043,7 +1044,7 @@ public final class IamRepository implements AutoCloseable {
                 FROM iam_user_roles ur
                 JOIN iam_roles r ON r.id = ur.role_id
                 WHERE ur.user_id = ?
-                  AND (LOWER(r.name) = 'cell-admin' OR LOWER(r.name) = 'admin')
+                  AND (LOWER(r.name) = 'site-admin' OR LOWER(r.name) = 'cell-admin' OR LOWER(r.name) = 'admin')
                   AND (ur.expires_at IS NULL OR ur.expires_at <= 0 OR ur.expires_at > ?)
                 """)) {
             ps.setString(1, userId);
@@ -1058,20 +1059,41 @@ public final class IamRepository implements AutoCloseable {
         try (PreparedStatement ps = conn.prepareStatement("SELECT * FROM iam_roles WHERE LOWER(name) = LOWER(?)")) {
             ps.setString(1, name);
             try (ResultSet rs = ps.executeQuery()) {
-                return rs.next() ? Optional.of(readRole(rs)) : Optional.empty();
+                if (rs.next()) {
+                    return Optional.of(readRole(rs));
+                }
             }
         }
+        if (name != null && LEGACY_ADMIN_ROLE_NAME.equalsIgnoreCase(name.trim())) {
+            try (PreparedStatement ps = conn.prepareStatement("SELECT * FROM iam_roles WHERE id = ? OR LOWER(name) = ?")) {
+                ps.setString(1, SITE_ADMIN_ROLE_ID);
+                ps.setString(2, SITE_ADMIN_ROLE_NAME);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next()) {
+                        return Optional.of(readRole(rs));
+                    }
+                }
+            }
+        }
+        return Optional.empty();
     }
 
     private Optional<IamRole> findRoleByIdOrNameInConn(Connection conn, String idOrName) throws SQLException {
+        String trimmed = idOrName.trim();
         try (PreparedStatement ps = conn.prepareStatement(
                 "SELECT * FROM iam_roles WHERE id = ? OR LOWER(name) = LOWER(?)")) {
-            ps.setString(1, idOrName.trim());
-            ps.setString(2, idOrName.trim());
+            ps.setString(1, trimmed);
+            ps.setString(2, trimmed);
             try (ResultSet rs = ps.executeQuery()) {
-                return rs.next() ? Optional.of(readRole(rs)) : Optional.empty();
+                if (rs.next()) {
+                    return Optional.of(readRole(rs));
+                }
             }
         }
+        if (LEGACY_ADMIN_ROLE_NAME.equalsIgnoreCase(trimmed)) {
+            return findRoleByNameInConn(conn, SITE_ADMIN_ROLE_NAME);
+        }
+        return Optional.empty();
     }
 
     private static IamRole readRole(ResultSet rs) throws SQLException {

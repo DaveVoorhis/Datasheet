@@ -12,7 +12,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.iam.JwtVerifier;
 
 import javax.imageio.ImageIO;
@@ -34,7 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 class PwaInstallabilityIntegrationAndPlaywrightTest {
 
@@ -68,7 +68,7 @@ class PwaInstallabilityIntegrationAndPlaywrightTest {
         Path iamDir = tempDir.resolve("iam");
 
         // 1. Hosted mode: Workbench + multiple applications + custom/no/raw-SVG icons + SPA subroutes
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("pwa-cell", "127.0.0.1", 0, hostedDir, true, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("pwa-cell", "127.0.0.1", 0, hostedDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -166,9 +166,9 @@ class PwaInstallabilityIntegrationAndPlaywrightTest {
         }
 
         // 2. Standalone mode (--app operations-portal)
-        CellConfig standaloneCfg = new CellConfig("sa-pwa-cell", "127.0.0.1", 0, standaloneDir, true, null)
+        SiteConfig standaloneCfg = new SiteConfig("sa-pwa-cell", "127.0.0.1", 0, standaloneDir, true, null)
                 .withStandaloneApp("operations-portal");
-        try (CellEngineServer saServer = new CellEngineServer(standaloneCfg);
+        try (SiteEngineServer saServer = new SiteEngineServer(standaloneCfg);
              HttpClient http = HttpClient.newHttpClient()) {
             saServer.start();
             String baseUrl = "http://127.0.0.1:" + saServer.getActualPort();
@@ -200,9 +200,9 @@ class PwaInstallabilityIntegrationAndPlaywrightTest {
         }
 
         // 3. IAM enabled: public manifest/SW/icons return 200 without auth, shortcuts omitted until authenticated
-        CellConfig iamCfg = new CellConfig("iam-pwa-cell", "127.0.0.1", 0, iamDir, true, null)
+        SiteConfig iamCfg = new SiteConfig("iam-pwa-cell", "127.0.0.1", 0, iamDir, true, null)
                 .withAuth(true, SHARED_SECRET, null, null, ISSUER, AUDIENCE);
-        try (CellEngineServer iamServer = new CellEngineServer(iamCfg);
+        try (SiteEngineServer iamServer = new SiteEngineServer(iamCfg);
              HttpClient http = HttpClient.newHttpClient()) {
             iamServer.start();
             String baseUrl = "http://127.0.0.1:" + iamServer.getActualPort();
@@ -241,7 +241,7 @@ class PwaInstallabilityIntegrationAndPlaywrightTest {
         Path standaloneDir = tempDir.resolve("pw-standalone");
 
         // 1. Hosted mode Playwright E2E: Workbench PWA + App Editor PWA settings + Hosted App SPA + Offline reload
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("pw-pwa-cell", "127.0.0.1", 0, hostedDir, true, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("pw-pwa-cell", "127.0.0.1", 0, hostedDir, true, null));
              BrowserContext context = browser.newContext(new Browser.NewContextOptions()
                      .setViewportSize(1400, 900)
                      .setColorScheme(ColorScheme.DARK));
@@ -254,7 +254,7 @@ class PwaInstallabilityIntegrationAndPlaywrightTest {
             attachErrorListeners(wbPage, wbErrors);
 
             wbPage.navigate(baseUrl + "/");
-            assertThat(wbPage.locator("#cell-badge")).containsText("pw-pwa-cell");
+            assertThat(wbPage.locator("#site-badge")).containsText("pw-pwa-cell");
             assertThat(wbPage.locator("link[rel='manifest']")).hasAttribute("href", "manifest.webmanifest");
             assertEquals(baseUrl + "/manifest.webmanifest", wbPage.evaluate("() => document.querySelector(\"link[rel='manifest']\").href"));
             assertThat(wbPage.locator("meta[name='theme-color']")).hasAttribute("content", "#0f172a");
@@ -379,9 +379,9 @@ class PwaInstallabilityIntegrationAndPlaywrightTest {
         }
 
         // 2. Standalone mode Playwright E2E at /
-        CellConfig standaloneCfg = new CellConfig("pw-sa-cell", "127.0.0.1", 0, standaloneDir, true, null)
+        SiteConfig standaloneCfg = new SiteConfig("pw-sa-cell", "127.0.0.1", 0, standaloneDir, true, null)
                 .withStandaloneApp("operations-portal");
-        try (CellEngineServer saServer = new CellEngineServer(standaloneCfg);
+        try (SiteEngineServer saServer = new SiteEngineServer(standaloneCfg);
              BrowserContext saContext = browser.newContext(new Browser.NewContextOptions().setViewportSize(1280, 860))) {
             saServer.start();
             String baseUrl = "http://127.0.0.1:" + saServer.getActualPort();

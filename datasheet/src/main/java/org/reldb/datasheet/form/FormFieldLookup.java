@@ -21,8 +21,8 @@ import java.util.Set;
  *     <li>{@code AUTO}: inherit any lookup defined on the bound datasource/write-target column (default).</li>
  *     <li>{@code NONE}: disable datasource lookup inheritance for this field on this form.</li>
  *     <li>{@code STATIC}: inline selectable options.</li>
- *     <li>{@code TABLE}: selectable options queried from any Cell datasource table.</li>
- *     <li>{@code CODE}: dynamic selectable options produced by a polyglot {@code CellPlugin}.</li>
+ *     <li>{@code TABLE}: selectable options queried from any Site datasource table.</li>
+ *     <li>{@code CODE}: dynamic selectable options produced by a polyglot {@code SitePlugin}.</li>
  * </ul></p>
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)

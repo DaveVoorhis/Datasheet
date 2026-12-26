@@ -1,6 +1,8 @@
 package org.reldb.datasheet.tx;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonProperty;
 
 import java.time.Instant;
 import java.util.List;
@@ -16,7 +18,7 @@ public record TxWalRecord(
         RecordType type,
         String txId,
         DistributedTransaction.Role role,
-        String coordinatorCellId,
+        @JsonProperty("coordinatorSiteId") @JsonAlias("coordinatorCellId") String coordinatorSiteId,
         String ownerSubject,
         Instant createdAt,
         DistributedTransaction.State state,

@@ -1,6 +1,8 @@
 package org.reldb.datasheet.stream;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
 
 import java.time.Instant;
 import java.util.Map;
@@ -13,7 +15,7 @@ import java.util.Map;
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record GridChangeEvent(
         long seq,
-        String cellId,
+        @JsonProperty("siteId") @JsonAlias("cellId") String siteId,
         String datasheetId,
         String eventType,
         String datasourceId,

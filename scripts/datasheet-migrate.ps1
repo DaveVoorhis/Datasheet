@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Copies or migrates one or all Datasheets from one Cell to another (direct or -Relay).
+Copies or migrates one or all Datasheets from one Site to another (direct or -Relay).
 #>
 [CmdletBinding()]
 param(
@@ -24,7 +24,7 @@ param(
     [switch]$NoDatabases,
     [switch]$NoExternalDbs,
     [string]$ExternalDbStrategy = "CONVERT_TO_SQLITE",
-    [switch]$NoRewriteCellRefs,
+    [Alias("NoRewriteCellRefs")] [switch]$NoRewriteSiteRefs,
     [switch]$DryRun,
     [int]$TimeoutSec = 600
 )
@@ -77,7 +77,7 @@ foreach ($id in $ids) {
                 externalDbStrategy = $ExternalDbStrategy
                 preserveExistingSecrets = $true
                 restoreUiState = $false
-                rewriteCellReferences = (-not $NoRewriteCellRefs)
+                rewriteSiteReferences = (-not $NoRewriteSiteRefs)
                 verifyChecksums = $true
             } | ConvertTo-Json -Compress
             $upHeaders = $tgtHeaders.Clone()
@@ -102,7 +102,7 @@ foreach ($id in $ids) {
     }
 
     $payload = @{
-        targetCellUrl = $tgt
+        targetSiteUrl = $tgt
         bearerToken = $(if ($TargetToken) { $TargetToken } else { $null })
         targetDatasheetId = $(if ($TargetId) { $TargetId } else { $null })
         mode = $Mode
@@ -113,7 +113,7 @@ foreach ($id in $ids) {
         includeDatabases = (-not $NoDatabases)
         includeExternalDatabases = (-not $NoExternalDbs)
         externalDbStrategy = $ExternalDbStrategy
-        rewriteCellReferences = (-not $NoRewriteCellRefs)
+        rewriteSiteReferences = (-not $NoRewriteSiteRefs)
     } | ConvertTo-Json -Depth 6
     $postHeaders = $srcHeaders.Clone()
     $postHeaders["Content-Type"] = "application/json"

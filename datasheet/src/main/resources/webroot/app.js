@@ -31,7 +31,7 @@ import {
     startAuthKeepaliveLoop,
     startHeartbeatLoop,
     stopAuthKeepaliveLoop,
-    updateCellBadgeConnectionState,
+    updateSiteBadgeConnectionState,
     wireConnectionEvents
 } from "./app/connection.js";
 import {
@@ -118,14 +118,14 @@ import {
 import {
     openErdView,
     refreshActiveErdView,
-    syncErdDbSelectFromCellInfo,
+    syncErdDbSelectFromSiteInfo,
     wireErdViewerEvents
 } from "./app/erd-viewer.js";
 import { closeErdFkModal, wireErdEditorModalEvents } from "./app/erd-editor.js";
 import {
     clearWorkspaceGrid,
     highlightActiveNav,
-    loadCellInfo,
+    loadSiteInfo,
     populateGroupDatalist,
     renderEngineVersionBadge,
     wireSidebarEvents
@@ -221,10 +221,10 @@ import {
     openDatabaseMigratorModal,
     openMigratorModal,
     openTableMigratorModal,
-    syncMigratorUiFromCellInfo,
+    syncMigratorUiFromSiteInfo,
     wireMigratorEvents
 } from "./app/migrator-modal.js";
-import { openSqlSessionPanel, openSqlSessionWithQuery, syncSqlSessionUiFromCellInfo, wireSqlSessionsEvents } from "./app/sql-sessions.js";
+import { openSqlSessionPanel, openSqlSessionWithQuery, syncSqlSessionUiFromSiteInfo, wireSqlSessionsEvents } from "./app/sql-sessions.js";
 import { openHostedTryEndpoint, openRestProxyTryEndpoint, wireTryEndpointEvents } from "./app/try-endpoint.js";
 import { wireTypesModalEvents } from "./app/types-modal.js";
 import { openDatasheet, wireDatasheetWorkspaceEvents } from "./app/datasheet-workspace.js";
@@ -250,11 +250,11 @@ function initControllers() {
         els,
         apiJson,
         formatApiErrorMessage,
-        getCellInfo: () => state.cellInfo,
+        getSiteInfo: () => state.siteInfo,
         getActiveBindableTarget,
         openWorkspacePanel,
         closeWorkspacePanel,
-        loadCellInfo,
+        loadSiteInfo,
         openFormView: (form, opts) => openFormView(form, opts),
         openFormWithFilter: async (form, filterText) => {
             await openFormView(form);
@@ -372,7 +372,7 @@ function wireWorkspaceToolbarEvents(formsController) {
     els.refreshBtn.addEventListener("click", async () => {
         clearBanner();
         if (!state.activeView) {
-            await loadCellInfo();
+            await loadSiteInfo();
             return;
         }
         const hadPending = isTxtEditorActive()
@@ -386,10 +386,10 @@ function wireWorkspaceToolbarEvents(formsController) {
             return;
         }
         if (state.activeView.kind === "rest-ops") {
-            const loaded = await loadCellInfo();
+            const loaded = await loadSiteInfo();
             if (!loaded) return;
             resetPendingChanges();
-            const updated = (state.cellInfo?.restDatasources || []).find(r => r.id === state.activeView.id);
+            const updated = (state.siteInfo?.restDatasources || []).find(r => r.id === state.activeView.id);
             if (updated) {
                 state.activeView.meta = updated;
                 state.rows = updated.operations || [];
@@ -399,7 +399,7 @@ function wireWorkspaceToolbarEvents(formsController) {
             return;
         }
         if (state.activeView.kind === "system" || state.activeView.kind === "endpoints") {
-            const loaded = await loadCellInfo();
+            const loaded = await loadSiteInfo();
             if (!loaded) return;
         }
         let ok;
@@ -453,7 +453,7 @@ function wireWorkspaceToolbarEvents(formsController) {
     if (els.editDsBtn) {
         els.editDsBtn.addEventListener("click", () => {
             if (state.activeView && state.activeView.kind === "ds") {
-                const current = (state.cellInfo?.dsDatasources || []).find(d => d.id === state.activeView.id) || state.activeView.meta;
+                const current = (state.siteInfo?.dsDatasources || []).find(d => d.id === state.activeView.id) || state.activeView.meta;
                 if (current) openEditDsModal(current);
             }
         });
@@ -461,7 +461,7 @@ function wireWorkspaceToolbarEvents(formsController) {
     if (els.editProgBtn) {
         els.editProgBtn.addEventListener("click", () => {
             if (state.activeView && state.activeView.kind === "prog") {
-                const current = (state.cellInfo?.programmaticDatasources || []).find(p => p.id === state.activeView.id) || state.activeView.meta;
+                const current = (state.siteInfo?.programmaticDatasources || []).find(p => p.id === state.activeView.id) || state.activeView.meta;
                 if (current) openProgModal(current);
             }
         });
@@ -469,7 +469,7 @@ function wireWorkspaceToolbarEvents(formsController) {
     if (els.editFileBtn) {
         els.editFileBtn.addEventListener("click", () => {
             if (state.activeView && state.activeView.kind === "file") {
-                const current = (state.cellInfo?.fileDatasources || []).find(f => f.id === state.activeView.id) || state.activeView.meta;
+                const current = (state.siteInfo?.fileDatasources || []).find(f => f.id === state.activeView.id) || state.activeView.meta;
                 if (current) openFileModal(current);
             }
         });
@@ -484,7 +484,7 @@ function wireWorkspaceToolbarEvents(formsController) {
     if (els.editDerivedBtn) {
         els.editDerivedBtn.addEventListener("click", () => {
             if (state.activeView && state.activeView.kind === "derived") {
-                const current = (state.cellInfo?.derivedDatasources || []).find(d => d.id === state.activeView.id) || state.activeView.meta;
+                const current = (state.siteInfo?.derivedDatasources || []).find(d => d.id === state.activeView.id) || state.activeView.meta;
                 if (current) void openEditDerivedModal(current);
             }
         });
@@ -492,10 +492,10 @@ function wireWorkspaceToolbarEvents(formsController) {
     if (els.migrateDerivedToSqlViewBtn) {
         els.migrateDerivedToSqlViewBtn.addEventListener("click", () => {
             if (state.activeView?.kind === "derived") {
-                const meta = (state.cellInfo?.derivedDatasources || []).find(d => d.id === state.activeView.id) || state.activeView.meta;
+                const meta = (state.siteInfo?.derivedDatasources || []).find(d => d.id === state.activeView.id) || state.activeView.meta;
                 const defaultTargetDb = meta?.sourceDatasourceId
                     || meta?.inputs?.[0]?.datasourceId
-                    || state.cellInfo?.datasources?.[0]?.id
+                    || state.siteInfo?.datasources?.[0]?.id
                     || "";
                 void openMigratorModal({
                     scope: "TABLE",
@@ -550,7 +550,7 @@ function wireWorkspaceToolbarEvents(formsController) {
     if (els.openExposedBtn) {
         els.openExposedBtn.addEventListener("click", () => {
             if (state.activeView && state.activeView.kind === "exposed") {
-                const current = (state.cellInfo?.exposedResources || []).find(
+                const current = (state.siteInfo?.exposedResources || []).find(
                     r => String(r.resourceName || "").toLowerCase() === String(state.activeView.id || "").toLowerCase()
                 ) || state.activeView.meta;
                 if (current && typeof navigateToDsUri === "function") {
@@ -562,7 +562,7 @@ function wireWorkspaceToolbarEvents(formsController) {
     if (els.editExposedBtn) {
         els.editExposedBtn.addEventListener("click", () => {
             if (state.activeView && state.activeView.kind === "exposed") {
-                const current = (state.cellInfo?.exposedResources || []).find(
+                const current = (state.siteInfo?.exposedResources || []).find(
                     r => String(r.resourceName || "").toLowerCase() === String(state.activeView.id || "").toLowerCase()
                 ) || state.activeView.meta;
                 if (current) void openEditExposedResourceModal(current);
@@ -572,7 +572,7 @@ function wireWorkspaceToolbarEvents(formsController) {
     if (els.toggleExposedBtn) {
         els.toggleExposedBtn.addEventListener("click", () => {
             if (state.activeView && state.activeView.kind === "exposed") {
-                const current = (state.cellInfo?.exposedResources || []).find(
+                const current = (state.siteInfo?.exposedResources || []).find(
                     r => String(r.resourceName || "").toLowerCase() === String(state.activeView.id || "").toLowerCase()
                 ) || state.activeView.meta;
                 if (current) void toggleExposedResourceEnabled(current);
@@ -603,19 +603,19 @@ function wireWorkspaceToolbarEvents(formsController) {
     if (els.openHookTargetBtn) {
         els.openHookTargetBtn.addEventListener("click", () => {
             if (state.activeView?.kind !== "hook") return;
-            const hook = (state.cellInfo?.hooks || []).find(
+            const hook = (state.siteInfo?.hooks || []).find(
                 h => String(h.hookId || "").toLowerCase() === String(state.activeView.id || "").toLowerCase()
             ) || state.activeView.meta;
-            if (hook?.datasourceId && hook?.tableName && state.cellInfo?.cellId) {
+            if (hook?.datasourceId && hook?.tableName && state.siteInfo?.siteId) {
                 const dsId = getCurrentDatasheetId();
-                void navigateToDsUri(`ds://${state.cellInfo.cellId}/datasheets/${encodeURIComponent(dsId)}/${hook.datasourceId}/${hook.tableName}`);
+                void navigateToDsUri(`ds://${state.siteInfo.siteId}/datasheets/${encodeURIComponent(dsId)}/${hook.datasourceId}/${hook.tableName}`);
             }
         });
     }
     if (els.openHookGitBtn) {
         els.openHookGitBtn.addEventListener("click", () => {
             if (state.activeView?.kind !== "hook") return;
-            const hook = (state.cellInfo?.hooks || []).find(
+            const hook = (state.siteInfo?.hooks || []).find(
                 h => String(h.hookId || "").toLowerCase() === String(state.activeView.id || "").toLowerCase()
             ) || state.activeView.meta;
             if (hook?.gitRepo) {
@@ -626,7 +626,7 @@ function wireWorkspaceToolbarEvents(formsController) {
     if (els.openHookCodeBtn) {
         els.openHookCodeBtn.addEventListener("click", () => {
             if (state.activeView?.kind !== "hook") return;
-            const hook = (state.cellInfo?.hooks || []).find(
+            const hook = (state.siteInfo?.hooks || []).find(
                 h => String(h.hookId || "").toLowerCase() === String(state.activeView.id || "").toLowerCase()
             ) || state.activeView.meta;
             if (hook) {
@@ -741,7 +741,7 @@ function wireWorkspaceToolbarEvents(formsController) {
     if (els.editFormBtn) {
         els.editFormBtn.addEventListener("click", () => {
             if (state.activeView?.kind !== "form") return;
-            const formObj = (state.cellInfo?.forms || []).find(
+            const formObj = (state.siteInfo?.forms || []).find(
                 f => String(f.id || "").toLowerCase() === String(state.activeView.id || "").toLowerCase()
             ) || state.activeView.meta;
             if (formObj) {
@@ -752,7 +752,7 @@ function wireWorkspaceToolbarEvents(formsController) {
     if (els.formCodeBtn) {
         els.formCodeBtn.addEventListener("click", () => {
             if (state.activeView?.kind !== "form") return;
-            const formObj = (state.cellInfo?.forms || []).find(
+            const formObj = (state.siteInfo?.forms || []).find(
                 f => String(f.id || "").toLowerCase() === String(state.activeView.id || "").toLowerCase()
             ) || state.activeView.meta;
             if (formObj) {
@@ -770,7 +770,7 @@ function wireWorkspaceToolbarEvents(formsController) {
     if (els.editAppBtn) {
         els.editAppBtn.addEventListener("click", () => {
             if (state.activeView?.kind !== "app") return;
-            const appObj = (state.cellInfo?.applications || []).find(
+            const appObj = (state.siteInfo?.applications || []).find(
                 a => String(a.id || "").toLowerCase() === String(state.activeView.id || "").toLowerCase()
             ) || state.activeView.meta;
             if (appObj) openAppEditor(appObj);
@@ -779,7 +779,7 @@ function wireWorkspaceToolbarEvents(formsController) {
     if (els.releaseAppBtn) {
         els.releaseAppBtn.addEventListener("click", () => {
             if (state.activeView?.kind !== "app") return;
-            const appObj = (state.cellInfo?.applications || []).find(
+            const appObj = (state.siteInfo?.applications || []).find(
                 a => String(a.id || "").toLowerCase() === String(state.activeView.id || "").toLowerCase()
             ) || state.activeView.meta;
             if (appObj) openAppReleasePanel(appObj);
@@ -968,7 +968,7 @@ function wireGridBarEvents() {
                 void openMigratorModal({
                     scope: "TABLE",
                     targetKind: "SQL_TABLE",
-                    sourceDatasourceId: v.id || "cell:system",
+                    sourceDatasourceId: v.id || "site:system",
                     sourceTable: v.table
                 });
             }
@@ -1148,8 +1148,8 @@ async function resolveInitialDatasheetId() {
     if (fromStorage) {
         return fromStorage;
     }
-    const cellRes = await apiJson("/api/v1/cell/info", {
-        actionLabel: "Load Cell Engine info",
+    const cellRes = await apiJson("/api/v1/site/info", {
+        actionLabel: "Load Site Engine info",
         isMutation: false,
         skipDisconnectModal: true
     });
@@ -1161,7 +1161,7 @@ async function resolveInitialDatasheetId() {
 
 async function bootstrapApp() {
     try {
-        updateBootSplashStatus("Connecting to Cell Engine…");
+        updateBootSplashStatus("Connecting to Site Engine…");
         void notifyFrontendOpened();
         const urlParams = new URLSearchParams(window.location.search);
         const authError = urlParams.get("authError");
@@ -1176,7 +1176,7 @@ async function bootstrapApp() {
             if (vRes.ok) {
                 renderEngineVersionBadge(vRes.data);
             }
-            updateCellBadgeConnectionState();
+            updateSiteBadgeConnectionState();
             startAuthKeepaliveLoop();
             dismissBootSplash();
             openAuthModal(authError || "Authentication required. Sign in with an identity provider or apply a token.");
@@ -1191,16 +1191,16 @@ async function bootstrapApp() {
         const initialUri = rawSearchUri ? rawSearchUri.trim() : "";
         let initialDsId = await resolveInitialDatasheetId();
         state.currentDatasheetId = initialDsId;
-        let loaded = await loadCellInfo({ autoOpenDefault: !initialUri, datasheetId: initialDsId });
+        let loaded = await loadSiteInfo({ autoOpenDefault: !initialUri, datasheetId: initialDsId });
         if (!loaded && initialDsId !== "default") {
-            const cellRes = await apiJson("/api/v1/cell/info", { isMutation: false, skipDisconnectModal: true });
+            const cellRes = await apiJson("/api/v1/site/info", { isMutation: false, skipDisconnectModal: true });
             const fallbackId = cellRes.ok && cellRes.data?.defaultDatasheetId
                 ? String(cellRes.data.defaultDatasheetId).trim()
                 : null;
             if (fallbackId && fallbackId !== initialDsId) {
                 initialDsId = fallbackId;
                 state.currentDatasheetId = initialDsId;
-                loaded = await loadCellInfo({ autoOpenDefault: !initialUri, datasheetId: initialDsId });
+                loaded = await loadSiteInfo({ autoOpenDefault: !initialUri, datasheetId: initialDsId });
             }
         }
         if (loaded) {
@@ -1250,7 +1250,7 @@ registerActions({
     handleCodeStreamEvent,
     handleRowEditingEvent,
     highlightActiveNav,
-    loadCellInfo,
+    loadSiteInfo,
     loadNextInfiniteChunk,
     markConnectionRestored,
     maybePrefetchInfiniteIfUnderfilled,
@@ -1325,13 +1325,13 @@ registerActions({
     sendExternalEditingState,
     setGridLayoutMode,
     syncDebugFloatingBar,
-    syncErdDbSelectFromCellInfo,
+    syncErdDbSelectFromSiteInfo,
     syncLocalGridEditingState,
     syncLocationBar,
-    syncMigratorUiFromCellInfo,
+    syncMigratorUiFromSiteInfo,
     syncRecordViewMultiSelectDom,
     syncRecordViewPendingActions,
-    syncSqlSessionUiFromCellInfo,
+    syncSqlSessionUiFromSiteInfo,
     updateCommitButton,
     updateFilterBarControls
 });

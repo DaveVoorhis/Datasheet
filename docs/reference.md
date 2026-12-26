@@ -1,8 +1,8 @@
-[Home](index.md) · [Getting Started](getting-started.md) · [Building Applications](building-applications.md) · [Local Setup](local-setup.md) · [Hosted Setup](hosted-setup.md) · [Cell Logic & APIs](cell-logic-and-apis.md) · **Reference**
+[Home](index.md) · [Getting Started](getting-started.md) · [Building Applications](building-applications.md) · [Local Setup](local-setup.md) · [Hosted Setup](hosted-setup.md) · [Logic & APIs](logic-and-apis.md) · **Reference**
 
 # Reference: CLI, Config, URIs and Shortcuts
 
-Quick reference for command-line flags, environment variables, `ds://` URI patterns, grid filter syntax, keyboard shortcuts, `cell:system` tables, and common troubleshooting steps.
+Quick reference for command-line flags, environment variables, `ds://` URI patterns, grid filter syntax, keyboard shortcuts, `site:system` tables, and common troubleshooting steps.
 
 ---
 
@@ -19,7 +19,7 @@ All options accepted by `Datasheet` (and the `StandAloneServer` launcher scripts
 | `--deploy-app <path>` | Deploy a `.dsapp.zip` bundle on startup (`DATASHEET_DEPLOY_APP`). |
 | `--host <addr>` | HTTP bind address (default: `127.0.0.1`; `DATASHEET_HOST`). |
 | `--port <port>` | HTTP listen port (default: `8080`; `DATASHEET_PORT`). |
-| `--cell-id <id>` | Unique Cell identifier (default: `local-cell`; `DATASHEET_CELL_ID`). |
+| `--site-id <id>` | Unique Site identifier (default: `local-site`; `DATASHEET_SITE_ID`; legacy alias: `--cell-id`). |
 | `--cors-origins <list>` | Comma-separated allowed CORS and MCP HTTP origins (`DATASHEET_CORS_ORIGINS`). |
 | `--bootstrap` / `--no-bootstrap` | Enable or disable seeding the demo workspace when empty (default: enabled). |
 | `--noopen, --no-open` / `--open` | Disable or force opening the default browser on startup. |
@@ -30,7 +30,7 @@ All options accepted by `Datasheet` (and the `StandAloneServer` launcher scripts
 | `--iam-db-user <user>` | IAM database username. |
 | `--iam-db-password <pass>` | IAM database password. |
 | `--iam-db-driver <class>` | IAM database JDBC driver class name. |
-| `--bootstrap-admin <id>` | Bootstrap `cell-admin` email or `provider:sub`. |
+| `--bootstrap-admin <id>` | Bootstrap `site-admin` email or `provider:sub`. |
 | `--public-base-url <url>` | External base URL for OAuth/OIDC callbacks. |
 | `--migrate-iam-db` | Migrate the current IAM DB into `--iam-target-url` and exit. |
 | `--iam-target-url <url>` | Target JDBC URL for `--migrate-iam-db`. |
@@ -64,11 +64,11 @@ All options accepted by `Datasheet` (and the `StandAloneServer` launcher scripts
 
 ## Environment Variables
 
-### Core Cell Engine
+### Core Site Engine
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `DATASHEET_CELL_ID` | `local-cell` | Unique Cell identifier. |
+| `DATASHEET_SITE_ID` | `local-site` | Unique Site identifier (legacy fallback: `DATASHEET_CELL_ID`). |
 | `DATASHEET_HOST` | `127.0.0.1` | HTTP bind address (`0.0.0.0` for remote access). |
 | `DATASHEET_PORT` | `8080` | HTTP listen port (`0` ephemeral in `--mcp-stdio` when unset). |
 | `DATASHEET_DATA_DIR` | `.datasheet-data` | Root data directory (`~/.datasheet-data` for packaged desktop apps). |
@@ -84,7 +84,7 @@ All options accepted by `Datasheet` (and the `StandAloneServer` launcher scripts
 | `DATASHEET_CORS_ORIGINS` | *(empty — same-origin)* | Comma-separated allowed CORS and MCP HTTP `Origin` values. |
 | `DATASHEET_DISABLE_IDE_LAUNCH` | `false` | Disable loopback **Open in IDE** launching from the Code Workbench. |
 | `DATASHEET_ALLOW_REMOTE_DEBUG` | `false` | Permit Code Workbench live debugging from non-loopback connections. |
-| `DATASHEET_BLOCK_PRIVATE_NETWORKS` | `false` | Block outbound Cell requests to private/loopback network targets when `true`. |
+| `DATASHEET_BLOCK_PRIVATE_NETWORKS` | `false` | Block outbound Site requests to private/loopback network targets when `true`. |
 | `DATASHEET_LOCAL_WORKERS` | `true` | Auto-spawn loopback Python and Node.js workers when available. |
 | `DATASHEET_MAX_BACKUP_BYTES` | `2147483648` (2 GiB) | Maximum upload and uncompressed size for `.dsbackup.zip` inspect/restore operations. |
 
@@ -93,7 +93,7 @@ All options accepted by `Datasheet` (and the `StandAloneServer` launcher scripts
 | Variable | Default | Description |
 | --- | --- | --- |
 | `DATASHEET_AUTH_ENABLED` | `false` | Require authentication and enforce RBAC policies. |
-| `DATASHEET_BOOTSTRAP_ADMIN` | *(empty)* | Email or `provider:sub` automatically granted `cell-admin`. |
+| `DATASHEET_BOOTSTRAP_ADMIN` | *(empty)* | Email or `provider:sub` automatically granted `site-admin`. |
 | `DATASHEET_PUBLIC_BASE_URL` | *(empty)* | Public origin used to construct OAuth/OIDC callback URLs. |
 | `DATASHEET_IAM_SESSION_SECRET` | *(empty)* | Signing secret for browser login sessions. |
 | `DATASHEET_IAM_SESSION_TTL` | `28800` | Maximum session lifetime in seconds (8 hours). |
@@ -113,7 +113,7 @@ All options accepted by `Datasheet` (and the `StandAloneServer` launcher scripts
 | `DATASHEET_JWKS_JSON` / `_FILE` | *(empty)* | Offline JWKS JSON (inline or path; also auto-loads `<dataDir>/jwks.json`). |
 | `DATASHEET_JWT_ISSUER` / `_AUDIENCE` | *(empty)* | Optional expected `iss` / `aud` claim checks. |
 
-### Worker Connections (Cell Engine and Worker Processes)
+### Worker Connections (Site Engine and Worker Processes)
 
 | Variable | Scope | Default | Description |
 | --- | --- | --- | --- |
@@ -128,37 +128,37 @@ All options accepted by `Datasheet` (and the `StandAloneServer` launcher scripts
 | `DATASHEET_PLUGIN_DIR` | Worker | `./plugins` (`/plugins` in Docker) | Directory for plugin artifacts and modules. |
 | `DATASHEET_BUILTIN_PLUGIN_DIR` | Python / JS | `./plugins` | Built-in sample plugin scan directory. |
 | `DATASHEET_SDK_PYTHON_DIR` / `_JS_DIR` | Python / JS | *(empty)* | Optional SDK module root for workspace plugins. |
-| `DATASHEET_CELL_API_URL` | Worker | `http://host.docker.internal:8080` | Fallback Cell API URL when `X-Cell-Api-Url` is omitted. |
-| `DATASHEET_AUTH_TOKEN` | Worker | *(empty)* | Optional fallback Bearer token for Cell API callbacks. |
+| `DATASHEET_SITE_API_URL` | Worker | `http://host.docker.internal:8080` | Fallback Site API URL when `X-Site-Api-Url` is omitted (legacy fallbacks: `DATASHEET_CELL_API_URL`, `X-Cell-Api-Url`). |
+| `DATASHEET_AUTH_TOKEN` | Worker | *(empty)* | Optional fallback Bearer token for Site API callbacks. |
 
 ---
 
 ## `ds://` URI Reference
 
-Paste any `ds://` URI directly into the workbench location bar (or pass it to `CellUri` / `CellContext` / MCP tools):
+Paste any `ds://` URI directly into the workbench location bar (or pass it to `SiteUri` / `SiteContext` / MCP tools):
 
 | Resource | Pattern / Example |
 | --- | --- |
-| Datasheet workspace | `ds://local-cell/datasheets/default` |
-| SQL table grid | `ds://local-cell/datasheets/default/inventory/Inventory` |
-| SQL view grid | `ds://local-cell/datasheets/default/fulfillment/ActiveShipments` |
-| SQL stored procedure / function | `ds://local-cell/datasheets/default/fulfillment/procedures/CalculateFreightQuote` |
-| Interactive SQL session | `ds://local-cell/datasheets/default/inventory/sql` |
-| Database ERD (editable when writable) | `ds://local-cell/datasheets/default/inventory/erd` |
-| External REST table | `ds://local-cell/datasheets/default/rest:inventory-api/Items` |
-| Linked `ds://` feed | `ds://local-cell/datasheets/default/ds:shared-finance/Budgets` |
-| Programmatic datasource | `ds://local-cell/datasheets/default/prog:fx-rates/ExchangeRates` |
-| File datasource | `ds://local-cell/datasheets/default/file:regional-sales/regional-sales` |
-| Git repository | `ds://local-cell/datasheets/default/git:code/Source_Files` |
-| View (and parameterized View) | `ds://local-cell/datasheets/default/views/low-stock-alerts` · `ds://local-cell/datasheets/default/views/inventory-stock-search?min_stock=50` |
-| Update definition | `ds://local-cell/datasheets/default/updates/log-low-stock-work-notes` |
-| Form | `ds://local-cell/datasheets/default/forms/order-entry-master-detail` |
-| Application (and metadata grids) | `ds://local-cell/datasheets/default/apps/operations-portal` · `ds://local-cell/datasheets/default/applications/Applications` · `ds://local-cell/datasheets/default/app:operations-portal/Forms` |
-| Summary Report (and metadata grids) | `ds://local-cell/datasheets/default/reports/inventory-executive-summary` · `ds://local-cell/datasheets/default/report:inventory-executive-summary/Charts` |
-| Custom column type | `ds://local-cell/datasheets/default/types/EMAIL` |
-| Exposed shared resource | `ds://local-cell/datasheets/default/resources/inventory-feed` |
-| Hosted REST endpoint | `ds://local-cell/datasheets/default/endpoints/quotes/SKU-1001?qty=4` |
-| System registry table | `ds://local-cell/datasheets/default/cell:system/Endpoints` |
+| Datasheet workspace | `ds://local-site/datasheets/default` |
+| SQL table grid | `ds://local-site/datasheets/default/inventory/Inventory` |
+| SQL view grid | `ds://local-site/datasheets/default/fulfillment/ActiveShipments` |
+| SQL stored procedure / function | `ds://local-site/datasheets/default/fulfillment/procedures/CalculateFreightQuote` |
+| Interactive SQL session | `ds://local-site/datasheets/default/inventory/sql` |
+| Database ERD (editable when writable) | `ds://local-site/datasheets/default/inventory/erd` |
+| External REST table | `ds://local-site/datasheets/default/rest:inventory-api/Items` |
+| Linked `ds://` feed | `ds://local-site/datasheets/default/ds:shared-finance/Budgets` |
+| Programmatic datasource | `ds://local-site/datasheets/default/prog:fx-rates/ExchangeRates` |
+| File datasource | `ds://local-site/datasheets/default/file:regional-sales/regional-sales` |
+| Git repository | `ds://local-site/datasheets/default/git:code/Source_Files` |
+| View (and parameterized View) | `ds://local-site/datasheets/default/views/low-stock-alerts` · `ds://local-site/datasheets/default/views/inventory-stock-search?min_stock=50` |
+| Update definition | `ds://local-site/datasheets/default/updates/log-low-stock-work-notes` |
+| Form | `ds://local-site/datasheets/default/forms/order-entry-master-detail` |
+| Application (and metadata grids) | `ds://local-site/datasheets/default/apps/operations-portal` · `ds://local-site/datasheets/default/applications/Applications` · `ds://local-site/datasheets/default/app:operations-portal/Forms` |
+| Summary Report (and metadata grids) | `ds://local-site/datasheets/default/reports/inventory-executive-summary` · `ds://local-site/datasheets/default/report:inventory-executive-summary/Charts` |
+| Custom column type | `ds://local-site/datasheets/default/types/EMAIL` |
+| Exposed shared resource | `ds://local-site/datasheets/default/resources/inventory-feed` |
+| Hosted REST endpoint | `ds://local-site/datasheets/default/endpoints/quotes/SKU-1001?qty=4` |
+| System registry table | `ds://local-site/datasheets/default/site:system/Endpoints` |
 
 ---
 
@@ -193,9 +193,9 @@ Paste any `ds://` URI directly into the workbench location bar (or pass it to `C
 
 ---
 
-## `cell:system` Virtual Tables
+## `site:system` Virtual Tables
 
-Expand **Datasources → System** (or query `/datasheets/<dsId>/api/v1/system/tables`) to inspect internal Cell registries as standard grids:
+Expand **Datasources → System** (or query `/datasheets/<dsId>/api/v1/system/tables`) to inspect internal Site registries as standard grids:
 
 - `Endpoints`
 - `Hooks`
@@ -221,3 +221,20 @@ Expand **Datasources → System** (or query `/datasheets/<dsId>/api/v1/system/ta
 | **HTTP `410 Gone` (`DATASOURCE_RENAMED`)** | A datasource was renamed atomically; read the response body for the replacement datasource ID and update any external clients or bookmarks. |
 | **HTTP `403 STANDALONE_APP_MODE`** | The server was started with `--app <appId>`, which intentionally blocks workbench, design, and MCP routes so end users only access the Application Player at `/`. |
 | **Python or Node.js plugin shows no worker** | Confirm `python3` or `node` is on `PATH` and `DATASHEET_LOCAL_WORKERS=true` (or point `DATASHEET_PYTHON_WORKER_URL` / `DATASHEET_JS_WORKER_URL` at running Docker worker containers). |
+
+## Legacy `Cell` Compatibility Aliases
+
+The term **Site** replaced **Cell** for deployment instances (spreadsheet/form/report **cells** keep the name *cell*). For backward compatibility, the following legacy aliases are still accepted:
+
+| Canonical Name | Legacy Alias |
+| --- | --- |
+| `--site-id` | `--cell-id` (`--site-id` takes precedence) |
+| `DATASHEET_SITE_ID` / `datasheet.site.id` | `DATASHEET_CELL_ID` / `datasheet.cell.id` |
+| `DATASHEET_SITE_API_URL` | `DATASHEET_CELL_API_URL` |
+| `X-Site-Api-Url`, `X-Site-Auth` | `X-Cell-Api-Url`, `X-Cell-Auth` |
+| `GET /api/v1/site/info` | `GET /api/v1/cell/info` |
+| `site:system` | `cell:system` |
+| `site-admin` | `cell-admin` (plus `admin`) |
+| MCP `get_site_info` | `get_cell_info` |
+| JSON fields `*SiteId`, `*SiteUrl`, `rewriteSiteReferences` | `*CellId`, `*CellUrl`, `rewriteCellReferences` |
+| Backup/restore/migrate scripts `--no-rewrite-site-refs` / `-NoRewriteSiteRefs` | `--no-rewrite-cell-refs` / `-NoRewriteCellRefs` |

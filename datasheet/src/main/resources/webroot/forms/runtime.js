@@ -346,7 +346,7 @@ export class FormRuntime {
         if (!form || String(form.datasourceId || "").toLowerCase() !== "views" || !form.tableName) {
             return null;
         }
-        const views = this.ctrl.deps.getCellInfo()?.derivedDatasources || [];
+        const views = this.ctrl.deps.getSiteInfo()?.derivedDatasources || [];
         return views.find(v => String(v.id || "").toLowerCase() === String(form.tableName).toLowerCase()) || null;
     }
 

@@ -39,8 +39,8 @@
  */
 
 /**
- * @typedef {Object} CellInfo
- * @property {string} cellId
+ * @typedef {Object} SiteInfo
+ * @property {string} siteId
  * @property {string} [engineVersion]
  * @property {string} [sdkVersion]
  * @property {any} [versions]
@@ -108,7 +108,7 @@
 /**
  * @typedef {Object} AppState
  * @property {string|null} currentDatasheetId
- * @property {CellInfo|null} cellInfo
+ * @property {SiteInfo|null} siteInfo
  * @property {ActiveView|null} activeView
  * @property {boolean} showSystemDatasources
  * @property {Set<string>} collapsedTreeSections
@@ -243,7 +243,7 @@
  * @property {(...args: any[]) => any} focusRecordNewRowFirstEditable
  * @property {(...args: any[]) => any} getDirtyPendingInserts
  * @property {(...args: any[]) => any} highlightActiveNav
- * @property {(...args: any[]) => any} loadCellInfo
+ * @property {(...args: any[]) => any} loadSiteInfo
  * @property {(...args: any[]) => any} markConnectionRestored
  * @property {(...args: any[]) => any} maybePrefetchInfiniteIfUnderfilled
  * @property {(...args: any[]) => any} navigateToDsUri
@@ -300,7 +300,7 @@
  * @property {(...args: any[]) => any} syncLocationBar
  * @property {(...args: any[]) => any} syncRecordViewMultiSelectDom
  * @property {(...args: any[]) => any} syncRecordViewPendingActions
- * @property {(...args: any[]) => any} syncSqlSessionUiFromCellInfo
+ * @property {(...args: any[]) => any} syncSqlSessionUiFromSiteInfo
  * @property {(...args: any[]) => any} updateCommitButton
  * @property {(...args: any[]) => any} updateFilterBarControls
  */

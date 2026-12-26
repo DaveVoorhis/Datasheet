@@ -7,9 +7,6 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import lombok.extern.slf4j.Slf4j;
 import org.reldb.datasheet.sdk.ActionResponse;
-import org.reldb.datasheet.sdk.CellContext;
-import org.reldb.datasheet.sdk.CellPlugin;
-import org.reldb.datasheet.sdk.CellResponse;
 import org.reldb.datasheet.sdk.DatasheetTypePlugin;
 import org.reldb.datasheet.sdk.DatasheetTypeRequest;
 import org.reldb.datasheet.sdk.DatasheetTypeResponse;
@@ -28,9 +25,12 @@ import org.reldb.datasheet.sdk.ReportEventResponse;
 import org.reldb.datasheet.sdk.RestEndpointPlugin;
 import org.reldb.datasheet.sdk.SdkVersion;
 import org.reldb.datasheet.sdk.SemanticVersion;
+import org.reldb.datasheet.sdk.SiteContext;
+import org.reldb.datasheet.sdk.SitePlugin;
+import org.reldb.datasheet.sdk.SiteResponse;
 import org.reldb.datasheet.sdk.TableMetadata;
 import org.reldb.datasheet.sdk.TriggerEvent;
-import org.reldb.datasheet.sdk.http.RestCellContext;
+import org.reldb.datasheet.sdk.http.RestSiteContext;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -62,11 +62,11 @@ import java.util.concurrent.atomic.AtomicInteger;
  *
  * <p>Receives {@link TriggerEvent}, {@link EndpointRequest}, {@link DatasourceRequest},
  * {@link DatasheetTypeRequest}, and {@link FormEventRequest} payloads over HTTP from the
- * host Cell Engine, attaches a thread-local {@link RestCellContext} proxy pointing back to
- * the host Cell API, executes the target plugin, and returns the resulting JSON payload.</p>
+ * host Site Engine, attaches a thread-local {@link RestSiteContext} proxy pointing back to
+ * the host Site API, executes the target plugin, and returns the resulting JSON payload.</p>
  */
 @Slf4j
-public final class CellWorkerMain {
+public final class SiteWorkerMain {
 
     private static final int MAX_BODY_BYTES = 25 * 1024 * 1024;
     private static final String HEADER_WORKER_SECRET = "X-Worker-Secret";
@@ -74,9 +74,9 @@ public final class CellWorkerMain {
     static void main() throws IOException {
         String host = env("DATASHEET_WORKER_HOST", "127.0.0.1");
         int port = Integer.parseInt(env("DATASHEET_WORKER_PORT", "9090"));
-        String cellId = env("DATASHEET_CELL_ID", "local-cell");
-        String cellApiUrl = env("DATASHEET_CELL_API_URL", "http://host.docker.internal:8080");
-        String configuredOrigin = originOf(cellApiUrl);
+        String siteId = envWithFallback("DATASHEET_SITE_ID", "DATASHEET_CELL_ID", "local-site");
+        String siteApiUrl = envWithFallback("DATASHEET_SITE_API_URL", "DATASHEET_CELL_API_URL", "http://host.docker.internal:8080");
+        String configuredOrigin = originOf(siteApiUrl);
         String workerSecret = envOrNull("DATASHEET_WORKER_SECRET");
         Path pluginDir = Path.of(env("DATASHEET_PLUGIN_DIR", "/plugins")).toAbsolutePath().normalize();
 
@@ -84,9 +84,9 @@ public final class CellWorkerMain {
         // Lives for the worker server's lifetime and is closed in the shutdown hook below.
         @SuppressWarnings("resource")
         PluginJarLoader.LoadedBundle defaultBundle = PluginJarLoader.loadBundleFromDirectory(pluginDir);
-        Map<String, CellPlugin> defaultPlugins = new ConcurrentHashMap<>(defaultBundle.plugins());
+        Map<String, SitePlugin> defaultPlugins = new ConcurrentHashMap<>(defaultBundle.plugins());
         Map<String, PluginJarLoader.LoadedBundle> artifactBundles = new ConcurrentHashMap<>();
-        Map<CellPlugin, ThreadLocalCellContext> pluginContexts = new ConcurrentHashMap<>();
+        Map<SitePlugin, ThreadLocalSiteContext> pluginContexts = new ConcurrentHashMap<>();
 
         HttpServer server = HttpServer.create(new InetSocketAddress(host, port), 0);
         if ("true".equalsIgnoreCase(env("DATASHEET_WORKER_PLATFORM_THREADS", "false"))) {
@@ -101,7 +101,7 @@ public final class CellWorkerMain {
         }
 
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-            log.info("Shutting down Datasheet Cell Worker...");
+            log.info("Shutting down Datasheet Site Worker...");
             try {
                 server.stop(2);
             } catch (Throwable ignored) {
@@ -130,7 +130,7 @@ public final class CellWorkerMain {
             health.put("runtime", "jvm-container");
             health.put("workerProtocol", 1);
             health.put("sdkVersion", SdkVersion.versionString());
-            health.put("cellId", cellId);
+            health.put("siteId", siteId);
             health.put("plugins", allPlugins.stream().sorted().toList());
             health.put("restEndpoints", restPlugins.stream().sorted().toList());
             health.put("datasources", dsPlugins.stream().sorted().toList());
@@ -247,7 +247,7 @@ public final class CellWorkerMain {
             }
             String pluginName = decodePluginName(exchange, "/invoke/");
             String artifactKey = resolveArtifactKey(exchange);
-            CellPlugin plugin = resolvePlugin(pluginName, artifactKey, artifactBundles, defaultPlugins);
+            SitePlugin plugin = resolvePlugin(pluginName, artifactKey, artifactBundles, defaultPlugins);
             if (plugin == null) {
                 sendJson(exchange, 404, mapper.writeValueAsBytes(Map.of(
                         "error", "Plugin not loaded in worker: " + pluginName)));
@@ -255,9 +255,9 @@ public final class CellWorkerMain {
             }
             try {
                 TriggerEvent event = mapper.readValue(readBodyLimited(exchange), TriggerEvent.class);
-                String apiUrl = resolveCellApiUrl(exchange, cellApiUrl);
+                String apiUrl = resolveSiteApiUrl(exchange, siteApiUrl);
                 String authToken = resolveBearerToken(exchange, apiUrl, configuredOrigin);
-                RestCellContext ctx = new RestCellContext(cellId, apiUrl, event.getDatasourceId(), authToken);
+                RestSiteContext ctx = new RestSiteContext(siteId, apiUrl, event.getDatasourceId(), authToken);
                 if (event.getTransactionId() != null) {
                     ctx.joinTransaction(event.getTransactionId());
                 }
@@ -278,7 +278,7 @@ public final class CellWorkerMain {
             }
             String pluginName = decodePluginName(exchange, "/endpoint/");
             String artifactKey = resolveArtifactKey(exchange);
-            CellPlugin plugin = resolvePlugin(pluginName, artifactKey, artifactBundles, defaultPlugins);
+            SitePlugin plugin = resolvePlugin(pluginName, artifactKey, artifactBundles, defaultPlugins);
             if (plugin == null) {
                 sendJson(exchange, 404, mapper.writeValueAsBytes(
                         EndpointResponse.error(404, "Plugin not loaded in worker: " + pluginName)));
@@ -291,9 +291,9 @@ public final class CellWorkerMain {
             }
             try {
                 EndpointRequest request = mapper.readValue(readBodyLimited(exchange), EndpointRequest.class);
-                String apiUrl = resolveCellApiUrl(exchange, cellApiUrl);
+                String apiUrl = resolveSiteApiUrl(exchange, siteApiUrl);
                 String authToken = resolveBearerToken(exchange, apiUrl, configuredOrigin);
-                RestCellContext ctx = new RestCellContext(cellId, apiUrl, request.getDatasourceId(), authToken);
+                RestSiteContext ctx = new RestSiteContext(siteId, apiUrl, request.getDatasourceId(), authToken);
                 if (request.getTransactionId() != null) {
                     ctx.joinTransaction(request.getTransactionId());
                 }
@@ -316,7 +316,7 @@ public final class CellWorkerMain {
             }
             String pluginName = decodePluginName(exchange, "/datasource/");
             String artifactKey = resolveArtifactKey(exchange);
-            CellPlugin plugin = resolvePlugin(pluginName, artifactKey, artifactBundles, defaultPlugins);
+            SitePlugin plugin = resolvePlugin(pluginName, artifactKey, artifactBundles, defaultPlugins);
             if (plugin == null) {
                 sendJson(exchange, 404, mapper.writeValueAsBytes(
                         DatasourceResponse.error(404, "Plugin not loaded in worker: " + pluginName)));
@@ -329,9 +329,9 @@ public final class CellWorkerMain {
             }
             try {
                 DatasourceRequest request = mapper.readValue(readBodyLimited(exchange), DatasourceRequest.class);
-                String apiUrl = resolveCellApiUrl(exchange, cellApiUrl);
+                String apiUrl = resolveSiteApiUrl(exchange, siteApiUrl);
                 String authToken = resolveBearerToken(exchange, apiUrl, configuredOrigin);
-                RestCellContext ctx = new RestCellContext(cellId, apiUrl, request.getDatasourceId(), authToken);
+                RestSiteContext ctx = new RestSiteContext(siteId, apiUrl, request.getDatasourceId(), authToken);
                 if (request.getTransactionId() != null) {
                     ctx.joinTransaction(request.getTransactionId());
                 }
@@ -369,7 +369,7 @@ public final class CellWorkerMain {
             }
             String pluginName = decodePluginName(exchange, "/type/");
             String artifactKey = resolveArtifactKey(exchange);
-            CellPlugin plugin = resolvePlugin(pluginName, artifactKey, artifactBundles, defaultPlugins);
+            SitePlugin plugin = resolvePlugin(pluginName, artifactKey, artifactBundles, defaultPlugins);
             if (plugin == null) {
                 sendJson(exchange, 404, mapper.writeValueAsBytes(
                         DatasheetTypeResponse.error(404, "Plugin not loaded in worker: " + pluginName)));
@@ -382,9 +382,9 @@ public final class CellWorkerMain {
             }
             try {
                 DatasheetTypeRequest request = mapper.readValue(readBodyLimited(exchange), DatasheetTypeRequest.class);
-                String apiUrl = resolveCellApiUrl(exchange, cellApiUrl);
+                String apiUrl = resolveSiteApiUrl(exchange, siteApiUrl);
                 String authToken = resolveBearerToken(exchange, apiUrl, configuredOrigin);
-                RestCellContext ctx = new RestCellContext(cellId, apiUrl, request.getDatasourceId(), authToken);
+                RestSiteContext ctx = new RestSiteContext(siteId, apiUrl, request.getDatasourceId(), authToken);
                 DatasheetTypeResponse response = withPluginContext(pluginContexts, typePlugin, ctx,
                         () -> typePlugin.handleType(request));
                 if (response == null) {
@@ -407,7 +407,7 @@ public final class CellWorkerMain {
             }
             String pluginName = decodePluginName(exchange, "/form/");
             String artifactKey = resolveArtifactKey(exchange);
-            CellPlugin plugin = resolvePlugin(pluginName, artifactKey, artifactBundles, defaultPlugins);
+            SitePlugin plugin = resolvePlugin(pluginName, artifactKey, artifactBundles, defaultPlugins);
             if (plugin == null) {
                 sendJson(exchange, 404, mapper.writeValueAsBytes(
                         FormEventResponse.error(404, "Plugin not loaded in worker: " + pluginName)));
@@ -420,9 +420,9 @@ public final class CellWorkerMain {
             }
             try {
                 FormEventRequest request = mapper.readValue(readBodyLimited(exchange), FormEventRequest.class);
-                String apiUrl = resolveCellApiUrl(exchange, cellApiUrl);
+                String apiUrl = resolveSiteApiUrl(exchange, siteApiUrl);
                 String authToken = resolveBearerToken(exchange, apiUrl, configuredOrigin);
-                RestCellContext ctx = new RestCellContext(cellId, apiUrl, request.getDatasourceId(), authToken);
+                RestSiteContext ctx = new RestSiteContext(siteId, apiUrl, request.getDatasourceId(), authToken);
                 if (request.getTransactionId() != null) {
                     ctx.joinTransaction(request.getTransactionId());
                 }
@@ -448,7 +448,7 @@ public final class CellWorkerMain {
             }
             String pluginName = decodePluginName(exchange, "/report/");
             String artifactKey = resolveArtifactKey(exchange);
-            CellPlugin plugin = resolvePlugin(pluginName, artifactKey, artifactBundles, defaultPlugins);
+            SitePlugin plugin = resolvePlugin(pluginName, artifactKey, artifactBundles, defaultPlugins);
             if (plugin == null) {
                 sendJson(exchange, 404, mapper.writeValueAsBytes(
                         ReportEventResponse.error(404, "Plugin not loaded in worker: " + pluginName)));
@@ -461,9 +461,9 @@ public final class CellWorkerMain {
             }
             try {
                 ReportEventRequest request = mapper.readValue(readBodyLimited(exchange), ReportEventRequest.class);
-                String apiUrl = resolveCellApiUrl(exchange, cellApiUrl);
+                String apiUrl = resolveSiteApiUrl(exchange, siteApiUrl);
                 String authToken = resolveBearerToken(exchange, apiUrl, configuredOrigin);
-                RestCellContext ctx = new RestCellContext(cellId, apiUrl, request.getDatasourceId(), authToken);
+                RestSiteContext ctx = new RestSiteContext(siteId, apiUrl, request.getDatasourceId(), authToken);
                 if (request.getTransactionId() != null) {
                     ctx.joinTransaction(request.getTransactionId());
                 }
@@ -484,8 +484,8 @@ public final class CellWorkerMain {
         });
 
         server.start();
-        log.info("Datasheet Cell Worker listening on {}:{} (cellId={}, apiUrl={}, plugins={})",
-                host, server.getAddress().getPort(), cellId, cellApiUrl, defaultPlugins.keySet());
+        log.info("Datasheet Site Worker listening on {}:{} (siteId={}, apiUrl={}, plugins={})",
+                host, server.getAddress().getPort(), siteId, siteApiUrl, defaultPlugins.keySet());
     }
 
     @FunctionalInterface
@@ -494,11 +494,11 @@ public final class CellWorkerMain {
     }
 
     private static <T> T withPluginContext(
-            Map<CellPlugin, ThreadLocalCellContext> pluginContexts,
-            CellPlugin plugin,
-            CellContext delegate,
+            Map<SitePlugin, ThreadLocalSiteContext> pluginContexts,
+            SitePlugin plugin,
+            SiteContext delegate,
             PluginSupplier<T> invocation) throws Exception {
-        ThreadLocalCellContext proxy = pluginContexts.computeIfAbsent(plugin, _ -> new ThreadLocalCellContext());
+        ThreadLocalSiteContext proxy = pluginContexts.computeIfAbsent(plugin, _ -> new ThreadLocalSiteContext());
         proxy.set(delegate);
         try {
             if (proxy.markAttached()) {
@@ -516,7 +516,7 @@ public final class CellWorkerMain {
     }
 
     private static void collectCapabilities(
-            Map<String, CellPlugin> plugins,
+            Map<String, SitePlugin> plugins,
             Set<String> allPlugins,
             Set<String> restPlugins,
             Set<String> dsPlugins,
@@ -613,15 +613,15 @@ public final class CellWorkerMain {
         return dest;
     }
 
-    private static CellPlugin resolvePlugin(
+    private static SitePlugin resolvePlugin(
             String pluginName,
             String artifactKey,
             Map<String, PluginJarLoader.LoadedBundle> artifactBundles,
-            Map<String, CellPlugin> defaultPlugins) {
+            Map<String, SitePlugin> defaultPlugins) {
         if (artifactKey != null && !artifactKey.isBlank()) {
             PluginJarLoader.LoadedBundle bundle = artifactBundles.get(artifactKey);
             if (bundle != null) {
-                CellPlugin found = bundle.plugins().get(pluginName);
+                SitePlugin found = bundle.plugins().get(pluginName);
                 if (found != null) {
                     return found;
                 }
@@ -647,8 +647,11 @@ public final class CellWorkerMain {
         return null;
     }
 
-    private static String resolveCellApiUrl(HttpExchange exchange, String fallbackUrl) {
-        String header = exchange.getRequestHeaders().getFirst("X-Cell-Api-Url");
+    private static String resolveSiteApiUrl(HttpExchange exchange, String fallbackUrl) {
+        String header = exchange.getRequestHeaders().getFirst("X-Site-Api-Url");
+        if (header == null || header.isBlank()) {
+            header = exchange.getRequestHeaders().getFirst("X-Cell-Api-Url");
+        }
         if (header != null && !header.isBlank()) {
             return header.trim();
         }
@@ -656,7 +659,10 @@ public final class CellWorkerMain {
     }
 
     private static String resolveBearerToken(HttpExchange exchange, String apiUrl, String configuredOrigin) {
-        String auth = exchange.getRequestHeaders().getFirst("X-Cell-Auth");
+        String auth = exchange.getRequestHeaders().getFirst("X-Site-Auth");
+        if (auth == null || auth.isBlank()) {
+            auth = exchange.getRequestHeaders().getFirst("X-Cell-Auth");
+        }
         if (auth == null || auth.isBlank()) {
             auth = exchange.getRequestHeaders().getFirst("Authorization");
         }
@@ -708,6 +714,15 @@ public final class CellWorkerMain {
         }
     }
 
+    private static String envWithFallback(String primary, String fallback, String defaultValue) {
+        String value = System.getenv(primary);
+        if (value != null && !value.isBlank()) {
+            return value;
+        }
+        value = System.getenv(fallback);
+        return (value == null || value.isBlank()) ? defaultValue : value;
+    }
+
     private static String env(String name, String defaultValue) {
         String value = System.getenv(name);
         return (value == null || value.isBlank()) ? defaultValue : value;
@@ -724,8 +739,8 @@ public final class CellWorkerMain {
         }
     }
 
-    private static final class ThreadLocalCellContext implements CellContext {
-        private final ThreadLocal<CellContext> delegate = new ThreadLocal<>();
+    private static final class ThreadLocalSiteContext implements SiteContext {
+        private final ThreadLocal<SiteContext> delegate = new ThreadLocal<>();
         private final AtomicBoolean attached = new AtomicBoolean(false);
 
         boolean markAttached() {
@@ -736,7 +751,7 @@ public final class CellWorkerMain {
             attached.set(false);
         }
 
-        void set(CellContext ctx) {
+        void set(SiteContext ctx) {
             delegate.set(ctx);
         }
 
@@ -744,15 +759,15 @@ public final class CellWorkerMain {
             delegate.remove();
         }
 
-        private CellContext current() {
-            CellContext ctx = delegate.get();
+        private SiteContext current() {
+            SiteContext ctx = delegate.get();
             if (ctx == null) {
-                throw new IllegalStateException("No active CellContext bound to this worker thread");
+                throw new IllegalStateException("No active SiteContext bound to this worker thread");
             }
             return ctx;
         }
 
-        @Override public String getCellId() { return current().getCellId(); }
+        @Override public String getSiteId() { return current().getSiteId(); }
         @Override public Optional<SemanticVersion> getEngineVersion() { return current().getEngineVersion(); }
         @Override public QueryResult executeQuery(String sql, Object... params) { return current().executeQuery(sql, params); }
         @Override public QueryResult executeQuery(String ds, String sql, Object... params) { return current().executeQuery(ds, sql, params); }
@@ -764,8 +779,8 @@ public final class CellWorkerMain {
         @Override public ActionResponse updateRow(String ds, String tableName, String rowKey, Map<String, Object> updates) { return current().updateRow(ds, tableName, rowKey, updates); }
         @Override public ActionResponse deleteRow(String tableName, String rowKey) { return current().deleteRow(tableName, rowKey); }
         @Override public ActionResponse deleteRow(String ds, String tableName, String rowKey) { return current().deleteRow(ds, tableName, rowKey); }
-        @Override public CellResponse callRemoteCell(String cellUri, String function, Object payload) { return current().callRemoteCell(cellUri, function, payload); }
-        @Override public CellResponse callEndpoint(String method, String cellUri, Map<String, String> queryParams, Object payload) { return current().callEndpoint(method, cellUri, queryParams, payload); }
+        @Override public SiteResponse callRemoteSite(String siteUri, String function, Object payload) { return current().callRemoteSite(siteUri, function, payload); }
+        @Override public SiteResponse callEndpoint(String method, String siteUri, Map<String, String> queryParams, Object payload) { return current().callEndpoint(method, siteUri, queryParams, payload); }
         @Override public void joinTransaction(String txId) { current().joinTransaction(txId); }
         @Override public Optional<String> getActiveTransactionId() { return current().getActiveTransactionId(); }
     }

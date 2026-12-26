@@ -5,7 +5,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 /**
- * Binds a table (and optionally a specific column) to a versioned {@code CellPlugin}.
+ * Binds a table (and optionally a specific column) to a versioned {@code SitePlugin}.
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record PluginHook(

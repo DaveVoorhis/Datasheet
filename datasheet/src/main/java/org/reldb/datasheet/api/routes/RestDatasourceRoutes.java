@@ -14,7 +14,7 @@ import org.reldb.datasheet.rest.RestActionMapping;
 import org.reldb.datasheet.rest.RestDatasourceCatalog;
 import org.reldb.datasheet.rest.RestDatasourceConfig;
 import org.reldb.datasheet.rest.RestResourceMapping;
-import org.reldb.datasheet.sdk.CellResponse;
+import org.reldb.datasheet.sdk.SiteResponse;
 import org.reldb.datasheet.sdk.QueryResult;
 import org.reldb.datasheet.sdk.TableMetadata;
 import java.util.LinkedHashMap;
@@ -394,8 +394,8 @@ public class RestDatasourceRoutes implements RouteModule {
             Map<String, String> queryParams = RouterSupport.toStringMap((Map<String, Object>) reqBody.get("queryParams"));
             Map<String, String> headers = collectForwardHeaders(ctx, reqBody);
             Object payload = reqBody.containsKey("body") ? reqBody.get("body") : reqBody.get("payload");
-            CellResponse response = rt.getRestDataService().invokeAction(id, resource, action, pathParams, queryParams, headers, payload, txId);
-            RouterSupport.sendCellResponseEnvelope(ctx, response);
+            SiteResponse response = rt.getRestDataService().invokeAction(id, resource, action, pathParams, queryParams, headers, payload, txId);
+            RouterSupport.sendSiteResponseEnvelope(ctx, response);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
@@ -451,8 +451,8 @@ public class RestDatasourceRoutes implements RouteModule {
             Map<String, String> queryParams = RouterSupport.toStringMap((Map<String, Object>) reqBody.get("queryParams"));
             Map<String, String> headers = collectForwardHeaders(ctx, reqBody);
             Object payload = reqBody.containsKey("body") ? reqBody.get("body") : reqBody.get("payload");
-            CellResponse response = rt.getRestDataService().invokeOperation(id, operation, pathParams, queryParams, headers, payload, txId);
-            RouterSupport.sendCellResponseEnvelope(ctx, response);
+            SiteResponse response = rt.getRestDataService().invokeOperation(id, operation, pathParams, queryParams, headers, payload, txId);
+            RouterSupport.sendSiteResponseEnvelope(ctx, response);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
@@ -474,8 +474,8 @@ public class RestDatasourceRoutes implements RouteModule {
             Map<String, String> queryParams = RouterSupport.toStringMap((Map<String, Object>) reqBody.get("queryParams"));
             Map<String, String> headers = collectForwardHeaders(ctx, reqBody);
             Object payload = reqBody.containsKey("body") ? reqBody.get("body") : reqBody.get("payload");
-            CellResponse response = rt.getRestDataService().rawRequest(id, method, path, queryParams, headers, payload, txId);
-            RouterSupport.sendCellResponseEnvelope(ctx, response);
+            SiteResponse response = rt.getRestDataService().rawRequest(id, method, path, queryParams, headers, payload, txId);
+            RouterSupport.sendSiteResponseEnvelope(ctx, response);
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {

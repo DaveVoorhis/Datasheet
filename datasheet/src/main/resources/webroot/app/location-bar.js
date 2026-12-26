@@ -23,7 +23,7 @@ import {
     openSqlTable,
     openSystemTable
 } from "./views-loader.js";
-import { clearWorkspaceGrid, loadCellInfo } from "./sidebar.js";
+import { clearWorkspaceGrid, loadSiteInfo } from "./sidebar.js";
 import { openLinkDsModal, updatePeerUrlHint } from "./ds-sharing.js";
 import { openSqlSessionPanel, sqlSessionState } from "./sql-sessions.js";
 import { openDatasheet } from "./datasheet-workspace.js";
@@ -47,8 +47,8 @@ export function parseDsUriString(raw) {
     const rawQuery = qIdx >= 0 ? beforeHash.slice(qIdx + 1) : "";
 
     const rawSegments = pathPart.split("/");
-    const cellId = decodeUriSegmentSafe((rawSegments.shift() || "").trim());
-    if (!cellId) return null;
+    const siteId = decodeUriSegmentSafe((rawSegments.shift() || "").trim());
+    if (!siteId) return null;
 
     const segments = rawSegments
         .map(s => decodeUriSegmentSafe(s.trim()))
@@ -63,11 +63,11 @@ export function parseDsUriString(raw) {
     }
 
     const cleanUriNoQuery = segments.length > 0
-        ? `ds://${cellId}/${segments.join("/")}`
-        : `ds://${cellId}`;
+        ? `ds://${siteId}/${segments.join("/")}`
+        : `ds://${siteId}`;
 
     return {
-        cellId,
+        siteId,
         segments,
         queryParams,
         cleanUriNoQuery,
@@ -76,16 +76,16 @@ export function parseDsUriString(raw) {
 }
 
 export function getCurrentResourceUri() {
-    if (!state.cellInfo) return "";
-    const cellId = state.cellInfo.cellId;
+    if (!state.siteInfo) return "";
+    const siteId = state.siteInfo.siteId;
     const dsId = getCurrentDatasheetId();
     const encDs = encodeURIComponent(dsId);
-    const dsPrefix = `ds://${cellId}/datasheets/${encDs}`;
+    const dsPrefix = `ds://${siteId}/datasheets/${encDs}`;
     if (els.sqlSessionPanel && !els.sqlSessionPanel.classList.contains("hidden") && sqlSessionState.datasourceId) {
         return `${dsPrefix}/${sqlSessionState.datasourceId}/sql`;
     }
     if (!state.activeView) {
-        return state.cellInfo.datasheet?.uri || dsPrefix;
+        return state.siteInfo.datasheet?.uri || dsPrefix;
     }
 
     const { kind, id, table, meta, displayUri } = state.activeView;
@@ -116,12 +116,12 @@ export function getCurrentResourceUri() {
         return `${dsPrefix}/rest:${id}/Operations`;
     }
     if (kind === "endpoints") {
-        const exposed = findExposedForDatasource("cell:system", "Endpoints").find(r => r.enabled);
-        return exposed ? `${exposed.resourceUri}/Endpoints` : `${dsPrefix}/cell:system/Endpoints`;
+        const exposed = findExposedForDatasource("site:system", "Endpoints").find(r => r.enabled);
+        return exposed ? `${exposed.resourceUri}/Endpoints` : `${dsPrefix}/site:system/Endpoints`;
     }
     if (kind === "system") {
-        const exposed = findExposedForDatasource("cell:system", table).find(r => r.enabled);
-        return exposed ? `${exposed.resourceUri}/${table}` : `${dsPrefix}/cell:system/${table}`;
+        const exposed = findExposedForDatasource("site:system", table).find(r => r.enabled);
+        return exposed ? `${exposed.resourceUri}/${table}` : `${dsPrefix}/site:system/${table}`;
     }
     if (kind === "git") {
         const exposed = findExposedForDatasource(`git:${id}`, table).find(r => r.enabled);
@@ -227,10 +227,10 @@ export function syncLocationBar(options = {}) {
 }
 
 export function renderLocationDatalist(info) {
-    if (!els.dsLocationDatalist || !info || !info.cellId) return;
-    const cellId = info.cellId;
+    if (!els.dsLocationDatalist || !info || !info.siteId) return;
+    const siteId = info.siteId;
     const dsId = getCurrentDatasheetId();
-    const dsPrefix = `ds://${cellId}/datasheets/${encodeURIComponent(dsId)}`;
+    const dsPrefix = `ds://${siteId}/datasheets/${encodeURIComponent(dsId)}`;
     const seen = new Set();
     const frag = document.createDocumentFragment();
     const addOption = (uri, label = "") => {
@@ -243,7 +243,7 @@ export function renderLocationDatalist(info) {
     };
 
     for (const d of info.datasheets || []) {
-        const uri = d.uri || `ds://${cellId}/datasheets/${encodeURIComponent(d.id)}`;
+        const uri = d.uri || `ds://${siteId}/datasheets/${encodeURIComponent(d.id)}`;
         const flags = [];
         if (d.id === dsId) flags.push("Viewing");
         if (d.loaded) flags.push("Loaded");
@@ -367,10 +367,10 @@ export function renderLocationDatalist(info) {
             addOption(`${dsPrefix}/git:${repo}/${vTable}`, `Git: git:${repo} / ${vTable}`);
         }
     }
-    addOption(`${dsPrefix}/cell:system/Endpoints`, "Hosted REST Endpoints");
+    addOption(`${dsPrefix}/site:system/Endpoints`, "Hosted REST Endpoints");
     addOption(`${dsPrefix}/endpoints`, "Hosted REST Endpoints (alias)");
     for (const t of info.systemDatasource?.tables || []) {
-        addOption(`${dsPrefix}/cell:system/${t.name}`, `System: ${t.name}`);
+        addOption(`${dsPrefix}/site:system/${t.name}`, `System: ${t.name}`);
     }
     for (const h of info.hooks || []) {
         if (!h || !h.hookId) continue;
@@ -383,7 +383,7 @@ export function renderLocationDatalist(info) {
 }
 
 export function findRecordedRenameAdvisory(candidateId) {
-    const renames = state.cellInfo?.datasourceRenames || [];
+    const renames = state.siteInfo?.datasourceRenames || [];
     const target = String(candidateId || "").trim().toLowerCase();
     if (!target) return null;
     for (const rec of renames) {
@@ -397,19 +397,19 @@ export function findRecordedRenameAdvisory(candidateId) {
 
 export async function openDatasourceTarget(dsIdArg, tableArg = null, options = {}) {
     const { displayUri = null, queryParams = null } = options;
-    const info = state.cellInfo;
-    if (!info) return { ok: false, error: "Cell info is not loaded yet." };
+    const info = state.siteInfo;
+    if (!info) return { ok: false, error: "Site info is not loaded yet." };
 
     const dsId = String(dsIdArg || "").trim();
     const dsLower = dsId.toLowerCase();
     const table = tableArg ? String(tableArg).trim() : null;
 
-    if (dsLower === "cell:system") {
+    if (dsLower === "site:system" || dsLower === "cell:system") {
         const sysTables = info.systemDatasource?.tables || [];
         const targetName = table || "Datasheets";
         const matched = sysTables.find(t => String(t.name).toLowerCase() === targetName.toLowerCase());
         if (!matched) {
-            return { ok: false, error: `System table 'cell:system/${targetName}' was not found.` };
+            return { ok: false, error: `System table 'site:system/${targetName}' was not found.` };
         }
         const loaded = await openSystemTable(matched.name, matched, { displayUri });
         return { ok: Boolean(loaded) };
@@ -758,9 +758,9 @@ export async function openDatasourceTarget(dsIdArg, tableArg = null, options = {
     return { ok: false, error: `Datasource '${dsId}' was not found in the active Datasheet.` };
 }
 
-export async function resolveLocalResourceSegments(selfCellId, rawSegments, queryParams = {}, scopedDatasheetId = null) {
-    const info = state.cellInfo;
-    if (!info) return { ok: false, error: "Cell info is not loaded yet." };
+export async function resolveLocalResourceSegments(selfSiteId, rawSegments, queryParams = {}, scopedDatasheetId = null) {
+    const info = state.siteInfo;
+    if (!info) return { ok: false, error: "Site info is not loaded yet." };
 
     let segments = [...rawSegments];
     if (segments.length >= 3) {
@@ -776,7 +776,7 @@ export async function resolveLocalResourceSegments(selfCellId, rawSegments, quer
     }
 
     const effectiveDsId = scopedDatasheetId || getCurrentDatasheetId();
-    const scopedPrefix = `ds://${selfCellId}/datasheets/${encodeURIComponent(effectiveDsId)}`;
+    const scopedPrefix = `ds://${selfSiteId}/datasheets/${encodeURIComponent(effectiveDsId)}`;
     const buildScopedDisplayUri = (suffixParts) => (
         `${scopedPrefix}/${suffixParts.join("/")}`
     );
@@ -822,7 +822,7 @@ export async function resolveLocalResourceSegments(selfCellId, rawSegments, quer
             };
         }
         const loaded = await openAppView(target, {
-            displayUri: buildScopedDisplayUri(["apps", target.id]) || `ds://${selfCellId}/apps/${target.id}`
+            displayUri: buildScopedDisplayUri(["apps", target.id]) || `ds://${selfSiteId}/apps/${target.id}`
         });
         return { ok: Boolean(loaded) };
     }
@@ -853,7 +853,7 @@ export async function resolveLocalResourceSegments(selfCellId, rawSegments, quer
         if (!optHook) {
             if (hooksList.length > 0) {
                 const loaded = await openHookView(hooksList[0], {
-                    displayUri: buildScopedDisplayUri(["logic", hooksList[0].hookId]) || `ds://${selfCellId}/logic/${hooksList[0].hookId}`
+                    displayUri: buildScopedDisplayUri(["logic", hooksList[0].hookId]) || `ds://${selfSiteId}/logic/${hooksList[0].hookId}`
                 });
                 return { ok: Boolean(loaded) };
             }
@@ -873,7 +873,7 @@ export async function resolveLocalResourceSegments(selfCellId, rawSegments, quer
             return { ok: false, error: `Logic hook '${optHook}' was not found in this Datasheet.` };
         }
         const loaded = await openHookView(matched, {
-            displayUri: buildScopedDisplayUri(["logic", matched.hookId]) || `ds://${selfCellId}/logic/${matched.hookId}`
+            displayUri: buildScopedDisplayUri(["logic", matched.hookId]) || `ds://${selfSiteId}/logic/${matched.hookId}`
         });
         return { ok: Boolean(loaded) };
     }
@@ -895,7 +895,7 @@ export async function resolveLocalResourceSegments(selfCellId, rawSegments, quer
             r => String(r.resourceName || "").toLowerCase() === resName.toLowerCase()
         );
         if (!exposed) {
-            return { ok: false, error: `Shared resource 'resources/${resName}' was not found on cell '${selfCellId}'.` };
+            return { ok: false, error: `Shared resource 'resources/${resName}' was not found on site '${selfSiteId}'.` };
         }
         const included = Array.isArray(exposed.includedTables) ? exposed.includedTables : [];
         const fallbackTables = (included.length > 0 ? included : (exposed.tables || []));
@@ -944,14 +944,14 @@ export async function resolveLocalResourceSegments(selfCellId, rawSegments, quer
     });
     if (directRes.ok) return directRes;
 
-    // Fallback: match bare shared resource name if unique (e.g. ds://cell/<resourceName>[/<table>])
+    // Fallback: match bare shared resource name if unique (e.g. ds://site/<resourceName>[/<table>])
     if (!dsCandidate.includes(":")) {
         const exposed = (info.exposedResources || []).find(
             r => String(r.resourceName || "").toLowerCase() === dsCandidate.toLowerCase()
         );
         if (exposed) {
             return await resolveLocalResourceSegments(
-                selfCellId,
+                selfSiteId,
                 ["resources", exposed.resourceName, ...(tableCandidate ? [tableCandidate] : [])],
                 queryParams,
                 scopedDatasheetId
@@ -965,7 +965,7 @@ export async function resolveLocalResourceSegments(selfCellId, rawSegments, quer
             );
             if (matchedHook) {
                 const loaded = await openHookView(matchedHook, {
-                    displayUri: buildScopedDisplayUri(["logic", matchedHook.hookId]) || `ds://${selfCellId}/logic/${matchedHook.hookId}`
+                    displayUri: buildScopedDisplayUri(["logic", matchedHook.hookId]) || `ds://${selfSiteId}/logic/${matchedHook.hookId}`
                 });
                 return { ok: Boolean(loaded) };
             }
@@ -975,9 +975,9 @@ export async function resolveLocalResourceSegments(selfCellId, rawSegments, quer
     return directRes;
 }
 
-export async function navigateLocalDsSegments(selfCellId, rawSegments, queryParams = {}) {
-    const info = state.cellInfo;
-    if (!info) return { ok: false, error: "Cell info is not loaded yet." };
+export async function navigateLocalDsSegments(selfSiteId, rawSegments, queryParams = {}) {
+    const info = state.siteInfo;
+    if (!info) return { ok: false, error: "Site info is not loaded yet." };
 
     if (!rawSegments || rawSegments.length === 0) {
         const loaded = await openSystemTable("Datasheets");
@@ -992,7 +992,7 @@ export async function navigateLocalDsSegments(selfCellId, rawSegments, queryPara
         const targetWsArg = rawSegments[1];
         const ws = (info.datasheets || []).find(d => String(d.id).toLowerCase() === targetWsArg.toLowerCase());
         if (!ws) {
-            return { ok: false, error: `Datasheet '${targetWsArg}' was not found on cell '${selfCellId}'.` };
+            return { ok: false, error: `Datasheet '${targetWsArg}' was not found on site '${selfSiteId}'.` };
         }
 
         const innerSegments = rawSegments.slice(2);
@@ -1010,7 +1010,7 @@ export async function navigateLocalDsSegments(selfCellId, rawSegments, queryPara
             if (state.activeView.kind === "system" || state.activeView.kind === "endpoints") {
                 saveCurrentViewState();
                 clearWorkspaceGrid({ syncLocation: false });
-                await loadCellInfo({ autoOpenDefault: true });
+                await loadSiteInfo({ autoOpenDefault: true });
                 return { ok: true };
             }
             return { ok: true };
@@ -1020,14 +1020,14 @@ export async function navigateLocalDsSegments(selfCellId, rawSegments, queryPara
             const switched = await openDatasheet(ws.id, { autoOpenDefault: false });
             if (!switched) return { ok: false, error: `Failed to open Datasheet '${ws.id}'.` };
         }
-        return await resolveLocalResourceSegments(selfCellId, innerSegments, queryParams, ws.id);
+        return await resolveLocalResourceSegments(selfSiteId, innerSegments, queryParams, ws.id);
     }
 
-    return await resolveLocalResourceSegments(selfCellId, rawSegments, queryParams, getCurrentDatasheetId());
+    return await resolveLocalResourceSegments(selfSiteId, rawSegments, queryParams, getCurrentDatasheetId());
 }
 
-export function findMatchingLinkedDs(cleanUriNoQuery, targetCellId, segments) {
-    const linkedList = state.cellInfo?.dsDatasources || [];
+export function findMatchingLinkedDs(cleanUriNoQuery, targetSiteId, segments) {
+    const linkedList = state.siteInfo?.dsDatasources || [];
     const targetClean = cleanUriNoQuery.replace(/\/+$/, "").toLowerCase();
 
     for (const ds of linkedList) {
@@ -1046,7 +1046,7 @@ export function findMatchingLinkedDs(cleanUriNoQuery, targetCellId, segments) {
         const resName = segments[0].toLowerCase() === "resources" ? segments[1] : segments[0];
         const tableHint = segments[0].toLowerCase() === "resources" ? (segments[2] || null) : (segments[1] || null);
         const byCell = linkedList.find(ds => {
-            if (!ds.cellId || String(ds.cellId).toLowerCase() !== targetCellId.toLowerCase()) return false;
+            if (!(ds.siteId || ds.cellId) || String(ds.siteId || ds.cellId).toLowerCase() !== targetSiteId.toLowerCase()) return false;
             const parsedLinked = parseDsUriString(ds.resourceUri);
             if (!parsedLinked) return false;
             const linkedName = parsedLinked.segments[0]?.toLowerCase() === "resources"
@@ -1061,10 +1061,10 @@ export function findMatchingLinkedDs(cleanUriNoQuery, targetCellId, segments) {
     return null;
 }
 
-export function pickUniqueLinkedDsId(suggestedId, targetCellId, segments) {
-    const rawBase = suggestedId || (segments[0]?.toLowerCase() === "resources" ? segments[1] : segments[0]) || targetCellId || "external";
+export function pickUniqueLinkedDsId(suggestedId, targetSiteId, segments) {
+    const rawBase = suggestedId || (segments[0]?.toLowerCase() === "resources" ? segments[1] : segments[0]) || targetSiteId || "external";
     const base = String(rawBase).replace(/[^a-zA-Z0-9_-]/g, "-").replace(/^-+|-+$/g, "") || "external";
-    const existingIds = new Set((state.cellInfo?.dsDatasources || []).map(d => String(d.id).toLowerCase()));
+    const existingIds = new Set((state.siteInfo?.dsDatasources || []).map(d => String(d.id).toLowerCase()));
     if (!existingIds.has(base.toLowerCase())) return base;
     let idx = 2;
     while (existingIds.has(`${base}-${idx}`.toLowerCase())) {
@@ -1074,8 +1074,8 @@ export function pickUniqueLinkedDsId(suggestedId, targetCellId, segments) {
 }
 
 export async function navigateRemoteDsUri(parsed) {
-    const { cellId: targetCellId, segments, cleanUriNoQuery, raw } = parsed;
-    const existingMatch = findMatchingLinkedDs(cleanUriNoQuery, targetCellId, segments);
+    const { siteId: targetSiteId, segments, cleanUriNoQuery, raw } = parsed;
+    const existingMatch = findMatchingLinkedDs(cleanUriNoQuery, targetSiteId, segments);
     if (existingMatch) {
         const { ds, table } = existingMatch;
         const tables = ds.tables || [];
@@ -1096,8 +1096,8 @@ export async function navigateRemoteDsUri(parsed) {
         isMutation: false
     });
     if (!previewRes.ok) {
-        const peerMap = state.cellInfo?.peers || {};
-        const knownPeer = Object.keys(peerMap).some(k => k.toLowerCase() === targetCellId.toLowerCase());
+        const peerMap = state.siteInfo?.peers || {};
+        const knownPeer = Object.keys(peerMap).some(k => k.toLowerCase() === targetSiteId.toLowerCase());
         const isRenamed = previewRes.status === 410 || previewRes.data?.code === "DATASOURCE_RENAMED";
         const errMsg = isRenamed
             ? formatApiErrorMessage(previewRes.data, previewRes.status)
@@ -1109,7 +1109,7 @@ export async function navigateRemoteDsUri(parsed) {
                 updatePeerUrlHint();
             }
             if (els.dsError) {
-                els.dsError.textContent = `${errMsg} Enter the peer Cell Base URL to link it.`;
+                els.dsError.textContent = `${errMsg} Enter the peer Site Base URL to link it.`;
                 els.dsError.classList.remove("hidden");
             }
             if (els.dsPeerBaseUrl) els.dsPeerBaseUrl.focus();
@@ -1118,7 +1118,7 @@ export async function navigateRemoteDsUri(parsed) {
     }
 
     const preview = previewRes.data || {};
-    const linkId = pickUniqueLinkedDsId(preview.suggestedId, targetCellId, segments);
+    const linkId = pickUniqueLinkedDsId(preview.suggestedId, targetSiteId, segments);
     const linkRes = await apiJson("/api/v1/ds", {
         method: "POST",
         body: JSON.stringify({ resourceUri: cleanUriNoQuery, id: linkId }),
@@ -1129,8 +1129,8 @@ export async function navigateRemoteDsUri(parsed) {
         return { ok: false, error: linkRes.data?.error || `Failed to link ${cleanUriNoQuery} (${linkRes.status})` };
     }
 
-    await loadCellInfo({ autoOpenDefault: false });
-    const linked = (state.cellInfo?.dsDatasources || []).find(d => d.id === linkRes.data?.id);
+    await loadSiteInfo({ autoOpenDefault: false });
+    const linked = (state.siteInfo?.dsDatasources || []).find(d => d.id === linkRes.data?.id);
     if (!linked || !Array.isArray(linked.tables) || linked.tables.length === 0) {
         return { ok: false, error: `Linked ${cleanUriNoQuery}, but it returned no tables.` };
     }
@@ -1153,12 +1153,12 @@ export async function navigateToDsUri(rawUri, options = {}) {
     const parsed = parseDsUriString(rawUri);
     if (!parsed) {
         setLocationInvalid(true);
-        showBanner("error", "Enter a valid ds:// URI (e.g. ds://<cellId>/datasheets/<id> or ds://<cellId>/<datasource>/<table>).");
+        showBanner("error", "Enter a valid ds:// URI (e.g. ds://<siteId>/datasheets/<id> or ds://<siteId>/<datasource>/<table>).");
         return false;
     }
 
-    if (!state.cellInfo) {
-        const infoOk = await loadCellInfo({ autoOpenDefault: false });
+    if (!state.siteInfo) {
+        const infoOk = await loadSiteInfo({ autoOpenDefault: false });
         if (!infoOk) return false;
     }
 
@@ -1167,8 +1167,8 @@ export async function navigateToDsUri(rawUri, options = {}) {
     }
 
     try {
-        const selfCellId = state.cellInfo?.cellId || "";
-        const isSelf = !selfCellId || parsed.cellId.toLowerCase() === selfCellId.toLowerCase();
+        const selfSiteId = state.siteInfo?.siteId || "";
+        const isSelf = !selfSiteId || parsed.siteId.toLowerCase() === selfSiteId.toLowerCase();
 
         if (fromHistory && targetDatasheetId) {
             const currentWs = getCurrentDatasheetId();
@@ -1179,7 +1179,7 @@ export async function navigateToDsUri(rawUri, options = {}) {
         }
 
         const result = isSelf
-            ? await navigateLocalDsSegments(selfCellId, parsed.segments, parsed.queryParams)
+            ? await navigateLocalDsSegments(selfSiteId, parsed.segments, parsed.queryParams)
             : await navigateRemoteDsUri(parsed);
 
         if (!result || !result.ok) {

@@ -1,10 +1,11 @@
 package org.reldb.datasheet.type;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
-import org.reldb.datasheet.sdk.CellUri;
+import org.reldb.datasheet.sdk.SiteUri;
 import org.reldb.datasheet.sdk.DatasheetType;
 import org.reldb.datasheet.sdk.DatasheetTypeDefinition;
 
@@ -35,7 +36,7 @@ public record CustomDatasheetTypeConfig(
         @JsonProperty("gitCommitHash") String gitCommitHash,
         @JsonProperty("config") Map<String, Object> config,
         @JsonProperty("shareable") boolean shareable,
-        @JsonProperty("sourceCellId") String sourceCellId,
+        @JsonProperty("sourceSiteId") @JsonAlias("sourceCellId") String sourceSiteId,
         @JsonProperty("sourceUri") String sourceUri) {
 
     @JsonCreator
@@ -59,15 +60,15 @@ public record CustomDatasheetTypeConfig(
         config = (config == null || config.isEmpty())
                 ? Collections.emptyMap()
                 : Collections.unmodifiableMap(new LinkedHashMap<>(config));
-        sourceCellId = blankToNull(sourceCellId);
+        sourceSiteId = blankToNull(sourceSiteId);
         sourceUri = blankToNull(sourceUri);
     }
 
-    public DatasheetTypeDefinition toDefinition(String localCellId, String datasheetId) {
+    public DatasheetTypeDefinition toDefinition(String localSiteId, String datasheetId) {
         boolean programmatic = pluginName != null && !pluginName.isBlank();
         String uri = sourceUri;
-        if (uri == null && shareable && localCellId != null && !localCellId.isBlank()) {
-            uri = CellUri.forType(localCellId, datasheetId, name).toString();
+        if (uri == null && shareable && localSiteId != null && !localSiteId.isBlank()) {
+            uri = SiteUri.forType(localSiteId, datasheetId, name).toString();
         }
         return new DatasheetTypeDefinition(
                 name,
@@ -88,18 +89,18 @@ public record CustomDatasheetTypeConfig(
                 gitCommitHash,
                 config,
                 shareable,
-                sourceCellId,
+                sourceSiteId,
                 uri);
     }
 
-    public CustomDatasheetTypeConfig withShareable(boolean isShareable, String localCellId, String datasheetId) {
-        String nextUri = sourceCellId != null ? sourceUri : (isShareable && localCellId != null
-                ? CellUri.forType(localCellId, datasheetId, name).toString()
+    public CustomDatasheetTypeConfig withShareable(boolean isShareable, String localSiteId, String datasheetId) {
+        String nextUri = sourceSiteId != null ? sourceUri : (isShareable && localSiteId != null
+                ? SiteUri.forType(localSiteId, datasheetId, name).toString()
                 : null);
         return new CustomDatasheetTypeConfig(
                 name, baseType, description, defaultSqlType, maxLength, defaultValue, pattern,
                 placeholder, inputHint, align, pluginName, runtime, gitRepo, gitCommitHash,
-                config, isShareable, sourceCellId, nextUri);
+                config, isShareable, sourceSiteId, nextUri);
     }
 
     private static String blankToNull(String val) {

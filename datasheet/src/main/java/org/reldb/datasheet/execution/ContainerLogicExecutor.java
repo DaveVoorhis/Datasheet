@@ -10,7 +10,7 @@ import org.reldb.datasheet.iam.IamContext;
 import org.reldb.datasheet.programmatic.ProgrammaticDatasourceConfig;
 import org.reldb.datasheet.util.UrlPathSupport;
 import org.reldb.datasheet.sdk.ActionResponse;
-import org.reldb.datasheet.sdk.CellContext;
+import org.reldb.datasheet.sdk.SiteContext;
 import org.reldb.datasheet.sdk.DatasheetTypeDefinition;
 import org.reldb.datasheet.sdk.DatasheetTypeRequest;
 import org.reldb.datasheet.sdk.DatasheetTypeResponse;
@@ -44,7 +44,7 @@ import java.util.Set;
 import java.util.function.BiFunction;
 
 /**
- * Delegates {@link org.reldb.datasheet.sdk.CellPlugin} and
+ * Delegates {@link org.reldb.datasheet.sdk.SitePlugin} and
  * {@link org.reldb.datasheet.sdk.RestEndpointPlugin} execution over HTTP(S)
  * to isolated container/polyglot worker pools ({@code ds-runtime-jvm},
  * {@code ds-runtime-python}, {@code ds-runtime-js}).
@@ -57,7 +57,7 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
     private final GitArtifactService artifactService;
     private final HttpClient httpClient;
     @lombok.Setter
-    private volatile String cellApiBaseUrl;
+    private volatile String siteApiBaseUrl;
     @lombok.Setter
     private volatile String workerSecret;
     @lombok.Setter
@@ -92,18 +92,18 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
     }
 
     @Override
-    public ActionResponse execute(String pluginName, TriggerEvent event, CellContext context) {
+    public ActionResponse execute(String pluginName, TriggerEvent event, SiteContext context) {
         return invokeTrigger(defaultRuntime, pluginName, null, null, event);
     }
 
     @Override
-    public ActionResponse executeHook(PluginHook hook, TriggerEvent event, CellContext context) {
+    public ActionResponse executeHook(PluginHook hook, TriggerEvent event, SiteContext context) {
         String runtime = resolveEffectiveRuntime(hook.runtime());
         return invokeTrigger(runtime, hook.pluginName(), hook.gitRepo(), hook.gitCommitHash(), event);
     }
 
     @Override
-    public EndpointResponse executeEndpoint(String pluginName, EndpointRequest request, CellContext context) {
+    public EndpointResponse executeEndpoint(String pluginName, EndpointRequest request, SiteContext context) {
         return invokeEndpoint(defaultRuntime, pluginName, null, null, request);
     }
 
@@ -111,7 +111,7 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
     public EndpointResponse executeEndpoint(
             EndpointDefinition definition,
             EndpointRequest request,
-            CellContext context) {
+            SiteContext context) {
         String runtime = resolveEffectiveRuntime(definition.runtime());
         return invokeEndpoint(
                 runtime,
@@ -125,7 +125,7 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
     public DatasourceResponse executeDatasource(
             String pluginName,
             DatasourceRequest request,
-            CellContext context) {
+            SiteContext context) {
         return invokeDatasource(defaultRuntime, pluginName, null, null, request);
     }
 
@@ -133,7 +133,7 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
     public DatasourceResponse executeDatasource(
             ProgrammaticDatasourceConfig config,
             DatasourceRequest request,
-            CellContext context) {
+            SiteContext context) {
         String runtime = resolveEffectiveRuntime(config.runtime());
         return invokeDatasource(
                 runtime,
@@ -153,7 +153,7 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
             String tableName,
             String columnName,
             Map<String, Object> params,
-            CellContext context) {
+            SiteContext context) {
         String effectiveRuntime = resolveEffectiveRuntime(runtime);
         Map<String, String> qp = new LinkedHashMap<>();
         qp.put("datasourceId", datasourceId == null ? "" : datasourceId);
@@ -245,7 +245,7 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
             String gitRepo,
             String gitCommitHash,
             DatasheetTypeRequest request,
-            CellContext context) {
+            SiteContext context) {
         return postToWorker(
                 resolveEffectiveRuntime(runtime), "/type/", pluginName, gitRepo, gitCommitHash,
                 request, DatasheetTypeResponse.class, DatasheetTypeResponse::error);
@@ -271,7 +271,7 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
                                         d.name(), d.baseType(), d.description(), d.defaultSqlType(),
                                         d.maxLength(), d.defaultValue(), d.pattern(), d.placeholder(),
                                         d.inputHint(), d.align(), false, true, pluginName, rt,
-                                        null, null, d.config(), d.shareable(), d.sourceCellId(), d.sourceUri()));
+                                        null, null, d.config(), d.shareable(), d.sourceSiteId(), d.sourceUri()));
                             }
                         }
                     }
@@ -288,7 +288,7 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
             String gitRepo,
             String gitCommitHash,
             FormEventRequest request,
-            CellContext context) {
+            SiteContext context) {
         return postToWorker(
                 resolveEffectiveRuntime(runtime), "/form/", pluginName, gitRepo, gitCommitHash,
                 request, FormEventResponse.class, FormEventResponse::error);
@@ -322,7 +322,7 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
             String gitRepo,
             String gitCommitHash,
             ReportEventRequest request,
-            CellContext context) {
+            SiteContext context) {
         return postToWorker(
                 resolveEffectiveRuntime(runtime), "/report/", pluginName, gitRepo, gitCommitHash,
                 request, ReportEventResponse.class, ReportEventResponse::error);
@@ -500,7 +500,7 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
                 Thread.currentThread().interrupt();
             }
             log.error("Failed communicating with {} worker at {}", runtime, workerBaseUrl, e);
-            return errorFactory.apply(502, "Cell Worker unreachable (" + runtime + "): " + e.getMessage());
+            return errorFactory.apply(502, "Site Worker unreachable (" + runtime + "): " + e.getMessage());
         }
     }
 
@@ -677,10 +677,10 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
         String bearer = IamContext.currentBearerToken();
         if (bearer != null && !bearer.isBlank()) {
             reqBuilder.header("Authorization", "Bearer " + bearer);
-            reqBuilder.header("X-Cell-Auth", bearer);
+            reqBuilder.header("X-Site-Auth", bearer);
         }
-        if (cellApiBaseUrl != null && !cellApiBaseUrl.isBlank()) {
-            reqBuilder.header("X-Cell-Api-Url", cellApiBaseUrl);
+        if (siteApiBaseUrl != null && !siteApiBaseUrl.isBlank()) {
+            reqBuilder.header("X-Site-Api-Url", siteApiBaseUrl);
         }
     }
 

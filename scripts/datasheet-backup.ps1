@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
 Creates full, SHA-256 verified .dsbackup.zip backups of one, several, or all Datasheets.
-Supports online mode (Cell API) and offline mode (Datasheet CLI).
+Supports online mode (Site API) and offline mode (Datasheet CLI).
 #>
 [CmdletBinding()]
 param(
@@ -12,7 +12,7 @@ param(
     [switch]$Offline,
     [string]$DataDir = $env:DATASHEET_DATA_DIR,
     [string]$JarPath = $env:DATASHEET_JAR,
-    [string]$CellId = $(if ($env:DATASHEET_CELL_ID) { $env:DATASHEET_CELL_ID } else { "local-cell" }),
+    [Alias("CellId")] [string]$SiteId = $(if ($env:DATASHEET_SITE_ID) { $env:DATASHEET_SITE_ID } elseif ($env:DATASHEET_CELL_ID) { $env:DATASHEET_CELL_ID } else { "local-site" }),
     [string]$Token = $env:DATASHEET_AUTH_TOKEN,
     [string]$TokenFile = "",
     [string]$Output = "",
@@ -82,7 +82,7 @@ if ($TokenFile) {
 if ($Offline) {
     if (-not $DataDir) { throw "-Offline requires -DataDir." }
     New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
-    $baseArgs = @("--data-dir", $DataDir, "--cell-id", $CellId)
+    $baseArgs = @("--data-dir", $DataDir, "--site-id", $SiteId)
     if ($IncludeSecrets) { $baseArgs += "--backup-include-secrets" }
     if ($NoDatabases) { $baseArgs += "--backup-no-databases" }
     if ($NoExternalDbs) { $baseArgs += "--backup-no-external-dbs" }

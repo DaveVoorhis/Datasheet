@@ -10,7 +10,7 @@ import {
 } from "./utils.js";
 import { apiJson, dsUrl } from "./api.js";
 import { openRestOperationsGrid, openRestResource, reloadActiveViewRows } from "./views-loader.js";
-import { clearWorkspaceGrid, loadCellInfo } from "./sidebar.js";
+import { clearWorkspaceGrid, loadSiteInfo } from "./sidebar.js";
 import { runWithRenameLiveGuard } from "./iam-stream-logic.js";
 import { actions as appActions } from "./actions.js";
 import { upgradeTextareaToCodeEditor } from "./cm-toolbar.js";
@@ -279,8 +279,8 @@ export async function submitLinkRest() {
             return;
         }
         closeWorkspacePanel(els.restModal);
-        await loadCellInfo();
-        const linked = (state.cellInfo?.restDatasources || []).find(r => r.id === res.data.id);
+        await loadSiteInfo();
+        const linked = (state.siteInfo?.restDatasources || []).find(r => r.id === res.data.id);
         if (linked && (linked.operations || []).length > 0) {
             openRestOperationsGrid(linked);
         }
@@ -304,7 +304,7 @@ export async function submitLinkRest() {
             return;
         }
         closeWorkspacePanel(els.restModal);
-        await loadCellInfo();
+        await loadSiteInfo();
         showBanner("ok", `Linked external REST datasource '${res.data.datasourceId}' with ${(res.data.resources || []).length} virtual table(s).`);
     } catch (err) {
         showBanner("error", `Invalid REST config JSON: ${err.message}`);
@@ -378,9 +378,9 @@ export async function renameRestDatasource() {
     const finalId = res.data.bareNewId || newId;
     migrateDatasourceViewStateKeys(["rest", "rest-ops"], restId, finalId);
     closeWorkspacePanel(els.editRestModal);
-    await loadCellInfo({ autoOpenDefault: !wasActive });
+    await loadSiteInfo({ autoOpenDefault: !wasActive });
     if (wasActive) {
-        const updated = (state.cellInfo?.restDatasources || []).find(r => r.id === finalId);
+        const updated = (state.siteInfo?.restDatasources || []).find(r => r.id === finalId);
         if (updated) {
             if (prevKind === "rest") {
                 const matchRes = (updated.resources || []).find(r => r.name === prevTable) || (updated.resources || [])[0];
@@ -441,9 +441,9 @@ export async function submitEditRest() {
         return;
     }
     closeWorkspacePanel(els.editRestModal);
-    await loadCellInfo();
+    await loadSiteInfo();
     if (state.activeView && (state.activeView.kind === "rest" || state.activeView.kind === "rest-ops") && state.activeView.id === restId) {
-        const updated = (state.cellInfo?.restDatasources || []).find(r => r.id === restId);
+        const updated = (state.siteInfo?.restDatasources || []).find(r => r.id === restId);
         if (state.activeView.kind === "rest" && updated) {
             const matchRes = (updated.resources || []).find(r => r.name === state.activeView.table);
             if (matchRes) {
@@ -480,7 +480,7 @@ export async function deleteRestDatasource() {
     if (state.activeView && (state.activeView.kind === "rest" || state.activeView.kind === "rest-ops") && state.activeView.id === restId) {
         clearWorkspaceGrid({ clearLastDisplayed: true });
     }
-    await loadCellInfo({ autoOpenDefault: false });
+    await loadSiteInfo({ autoOpenDefault: false });
     showBanner("ok", `Unlinked REST datasource rest:${restId}.`);
 }
 

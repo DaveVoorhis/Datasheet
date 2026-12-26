@@ -1,5 +1,6 @@
 package org.reldb.datasheet.backup;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -12,7 +13,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Options controlling how a {@code .dsbackup.zip} archive is restored into a Datasheet Cell.
+ * Options controlling how a {@code .dsbackup.zip} archive is restored into a Datasheet Site.
  */
 @Builder(toBuilder = true)
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -27,7 +28,7 @@ public record RestoreOptions(
         @JsonProperty("datasourceOverrides") Map<String, DatasourceTargetOverride> datasourceOverrides,
         @JsonProperty("preserveExistingSecrets") boolean preserveExistingSecrets,
         @JsonProperty("restoreUiState") boolean restoreUiState,
-        @JsonProperty("rewriteCellReferences") boolean rewriteCellReferences,
+        @JsonProperty("rewriteSiteReferences") @JsonAlias("rewriteCellReferences") boolean rewriteSiteReferences,
         @JsonProperty("verifyChecksums") boolean verifyChecksums) {
 
     public static final String STRATEGY_CONVERT_TO_SQLITE = "CONVERT_TO_SQLITE";

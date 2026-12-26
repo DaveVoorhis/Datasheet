@@ -13,8 +13,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.config.CellConfig;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.config.SiteConfig;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 import java.net.URI;
 import java.net.URLEncoder;
@@ -41,7 +41,7 @@ class CodeDebuggerPlaywrightTest {
     @TempDir
     Path tempDir;
 
-    private CellEngineServer server;
+    private SiteEngineServer server;
     private String baseUrl;
     private BrowserContext context;
     private Page page;
@@ -61,8 +61,8 @@ class CodeDebuggerPlaywrightTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        CellConfig config = new CellConfig("code-dbg-ui-cell", "127.0.0.1", 0, tempDir, true, null);
-        server = new CellEngineServer(config);
+        SiteConfig config = new SiteConfig("code-dbg-ui-cell", "127.0.0.1", 0, tempDir, true, null);
+        server = new SiteEngineServer(config);
         server.start();
         baseUrl = "http://127.0.0.1:" + server.getActualPort();
 

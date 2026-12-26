@@ -6,7 +6,7 @@ import org.reldb.datasheet.api.HttpEtagSupport;
 import org.reldb.datasheet.api.PreconditionFailedException;
 import org.reldb.datasheet.catalog.JdbcDataService;
 import org.reldb.datasheet.iam.IamService;
-import org.reldb.datasheet.peer.PeerCellClient;
+import org.reldb.datasheet.peer.PeerSiteClient;
 import org.reldb.datasheet.provider.DataProviderRegistry;
 import org.reldb.datasheet.provider.GridDataProvider;
 import org.reldb.datasheet.resource.ExternalDsDataService;
@@ -15,7 +15,7 @@ import org.reldb.datasheet.stream.GridEventBus;
 import org.reldb.datasheet.stream.RowEditingRegistry;
 import org.reldb.datasheet.type.DatasheetTypeService;
 import org.reldb.datasheet.sdk.ActionResponse;
-import org.reldb.datasheet.sdk.CellContext;
+import org.reldb.datasheet.sdk.SiteContext;
 import org.reldb.datasheet.sdk.ColumnMetadata;
 import org.reldb.datasheet.sdk.DatasheetType;
 import org.reldb.datasheet.sdk.TableMetadata;
@@ -34,7 +34,7 @@ import java.util.function.Supplier;
 
 /**
  * Single hook-enforced mutation gate shared across Grid UI REST calls,
- * {@link CellContext} plugin mutations, hosted {@code TABLE_RESOURCE} endpoints,
+ * {@link SiteContext} plugin mutations, hosted {@code TABLE_RESOURCE} endpoints,
  * external REST datasources, and linked external {@code ds://} resources.
  */
 @RequiredArgsConstructor
@@ -64,12 +64,12 @@ public class GuardedMutationService {
         }
     }
 
-    private final String cellId;
+    private final String siteId;
     private final DataProviderRegistry providerRegistry;
     private final JdbcDataService jdbcDataService;
     private final HookRegistry hookRegistry;
     private final LogicExecutor logicExecutor;
-    private final PeerCellClient peerClient;
+    private final PeerSiteClient peerClient;
     private final ExternalDsDataService externalDsDataService;
     @Setter
     private volatile GridEventBus eventBus;
@@ -89,9 +89,9 @@ public class GuardedMutationService {
         }
     }
 
-    public CellContext createContext(String defaultDatasourceId, String txId) {
-        LocalCellContext ctx = new LocalCellContext(
-                cellId, defaultDatasourceId, jdbcDataService, externalDsDataService, providerRegistry, this, peerClient);
+    public SiteContext createContext(String defaultDatasourceId, String txId) {
+        LocalSiteContext ctx = new LocalSiteContext(
+                siteId, defaultDatasourceId, jdbcDataService, externalDsDataService, providerRegistry, this, peerClient);
         if (txId != null && !txId.isBlank()) {
             ctx.joinTransaction(txId);
         }
@@ -738,7 +738,7 @@ public class GuardedMutationService {
         try {
             Object currentValue = newValue;
             boolean modified = false;
-            CellContext cellContext = createContext(datasourceId, txId);
+            SiteContext siteContext = createContext(datasourceId, txId);
 
             for (PluginHook hook : matching) {
                 TriggerEvent event = TriggerEvent.builder()
@@ -752,7 +752,7 @@ public class GuardedMutationService {
                         .row(row)
                         .transactionId(txId)
                         .build();
-                ActionResponse response = logicExecutor.executeHook(hook, event, cellContext);
+                ActionResponse response = logicExecutor.executeHook(hook, event, siteContext);
                 if (response == null) {
                     continue;
                 }

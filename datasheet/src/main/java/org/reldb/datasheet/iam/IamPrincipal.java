@@ -30,7 +30,7 @@ public record IamPrincipal(
 
     public static final IamPrincipal ANONYMOUS_LOCAL_ADMIN = new IamPrincipal(
             "local-admin",
-            Set.of("admin", "cell-admin"),
+            Set.of("admin", "site-admin", "cell-admin"),
             Set.of("*"),
             Set.of("*"),
             Map.of(),

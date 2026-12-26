@@ -14,7 +14,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * Outcome returned by a {@link CellPlugin#handleTrigger(TriggerEvent)} invocation.
+ * Outcome returned by a {@link SitePlugin#handleTrigger(TriggerEvent)} invocation.
  */
 @Getter
 @EqualsAndHashCode

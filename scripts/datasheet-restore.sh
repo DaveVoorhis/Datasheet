@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Inspects or restores a .dsbackup.zip Datasheet backup archive.
-# Supports both online mode (via running Cell API) and offline mode (via Datasheet CLI).
+# Supports both online mode (via running Site API) and offline mode (via Datasheet CLI).
 # Compatible with macOS Bash 3.2 and Linux Bash 4+/5+.
 
 set -euo pipefail
@@ -10,7 +10,7 @@ URL="${DATASHEET_URL:-http://127.0.0.1:8080}"
 OFFLINE="false"
 DATA_DIR="${DATASHEET_DATA_DIR:-}"
 JAR_PATH="${DATASHEET_JAR:-}"
-CELL_ID="${DATASHEET_CELL_ID:-local-cell}"
+SITE_ID="${DATASHEET_SITE_ID:-${DATASHEET_CELL_ID:-local-site}}"
 TOKEN="${DATASHEET_AUTH_TOKEN:-}"
 TOKEN_FILE=""
 CA_CERT=""
@@ -28,7 +28,7 @@ OVERRIDES_RAW=""
 OVERRIDES_FILE=""
 PRESERVE_SECRETS="true"
 RESTORE_UI_STATE="true"
-REWRITE_CELL_REFS="true"
+REWRITE_SITE_REFS="true"
 VERIFY="true"
 
 err() {
@@ -40,11 +40,11 @@ usage() {
 Usage: $(basename "$0") <backup.dsbackup.zip> [options]
 
 Options:
-  --url <url>                      Cell base URL (default: \$DATASHEET_URL or http://127.0.0.1:8080)
+  --url <url>                      Site base URL (default: \$DATASHEET_URL or http://127.0.0.1:8080)
   --offline                        Run offline directly against --data-dir
   --data-dir <path>                Datasheet data directory (for --offline)
   --jar <path>                     Path to datasheet-*-all.jar (optional, for --offline)
-  --cell-id <id>                   Destination Cell ID (for --offline, default: local-cell)
+  --site-id <id>                   Destination Site ID (for --offline, default: local-site; alias: --cell-id)
   --token <tok>                    Bearer JWT or API token (env: DATASHEET_AUTH_TOKEN)
   --token-file <path>              Read Bearer token from file
   --ca-cert <path>                 Custom CA certificate bundle for HTTPS
@@ -55,14 +55,14 @@ Restore Behavior:
   --inspect-only                   Inspect and verify archive without restoring
   --target-id <id>                 Restore under a different Datasheet ID
   --overwrite                      Overwrite if target Datasheet ID already exists
-  --activate                       Mark the restored Datasheet as the Cell default
+  --activate                       Mark the restored Datasheet as the Site default
   --no-databases                   Skip restoring SQL databases
   --external-db-strategy <mode>    CONVERT_TO_SQLITE (default), RESTORE_TO_TARGET, or SKIP_DATA
   --datasource-override <id=url>   Override JDBC URL for an external DB (repeatable)
   --overrides-file <json>          JSON file with full datasourceOverrides map
   --no-preserve-existing-secrets   Do not merge existing secrets when overwriting redacted backup
   --no-restore-ui-state            Skip restoring ui-state.json
-  --no-rewrite-cell-refs           Keep original sourceCellId ds:// URIs verbatim
+  --no-rewrite-site-refs           Keep original sourceSiteId ds:// URIs verbatim (alias: --no-rewrite-cell-refs)
   --no-verify                      Skip SHA-256 sidecar and entry checksum checks
   -h, --help                       Show this help message
 EOF
@@ -81,7 +81,7 @@ while [ $# -gt 0 ]; do
     --offline) OFFLINE="true"; shift ;;
     --data-dir) require_arg "$1" $#; DATA_DIR="$2"; shift 2 ;;
     --jar) require_arg "$1" $#; JAR_PATH="$2"; shift 2 ;;
-    --cell-id) require_arg "$1" $#; CELL_ID="$2"; shift 2 ;;
+    --site-id|--cell-id) require_arg "$1" $#; SITE_ID="$2"; shift 2 ;;
     --token) require_arg "$1" $#; TOKEN="$2"; shift 2 ;;
     --token-file) require_arg "$1" $#; TOKEN_FILE="$2"; shift 2 ;;
     --ca-cert) require_arg "$1" $#; CA_CERT="$2"; shift 2 ;;
@@ -97,7 +97,7 @@ while [ $# -gt 0 ]; do
     --overrides-file) require_arg "$1" $#; OVERRIDES_FILE="$2"; shift 2 ;;
     --no-preserve-existing-secrets) PRESERVE_SECRETS="false"; shift ;;
     --no-restore-ui-state) RESTORE_UI_STATE="false"; shift ;;
-    --no-rewrite-cell-refs) REWRITE_CELL_REFS="false"; shift ;;
+    --no-rewrite-site-refs|--no-rewrite-cell-refs) REWRITE_SITE_REFS="false"; shift ;;
     --no-verify) VERIFY="false"; shift ;;
     -h|--help) usage; exit 0 ;;
     -*) err "Unknown option: $1"; usage >&2; exit 2 ;;
@@ -193,7 +193,7 @@ if [ "$OFFLINE" = "true" ]; then
     run_java_cli "${CLI_ARGS[@]}"
     exit 0
   fi
-  CLI_ARGS=("--data-dir" "$DATA_DIR" "--cell-id" "$CELL_ID" "--restore-datasheet" "$ARCHIVE" "--external-db-strategy" "$EXT_DB_STRATEGY")
+  CLI_ARGS=("--data-dir" "$DATA_DIR" "--site-id" "$SITE_ID" "--restore-datasheet" "$ARCHIVE" "--external-db-strategy" "$EXT_DB_STRATEGY")
   [ -n "$TARGET_ID" ] && CLI_ARGS+=("--target-datasheet-id" "$TARGET_ID")
   [ "$OVERWRITE" = "true" ] && CLI_ARGS+=("--restore-overwrite")
   [ "$ACTIVATE" = "true" ] && CLI_ARGS+=("--restore-activate")
@@ -237,7 +237,7 @@ if ! command -v python3 >/dev/null 2>&1; then
   exit 1
 fi
 
-OPTS_B64="$(python3 - "$TARGET_ID" "$OVERWRITE" "$ACTIVATE" "$RESTORE_DBS" "$EXT_DB_STRATEGY" "$PRESERVE_SECRETS" "$RESTORE_UI_STATE" "$REWRITE_CELL_REFS" "$VERIFY" "$OVERRIDES_RAW" "$OVERRIDES_FILE" <<'PY'
+OPTS_B64="$(python3 - "$TARGET_ID" "$OVERWRITE" "$ACTIVATE" "$RESTORE_DBS" "$EXT_DB_STRATEGY" "$PRESERVE_SECRETS" "$RESTORE_UI_STATE" "$REWRITE_SITE_REFS" "$VERIFY" "$OVERRIDES_RAW" "$OVERRIDES_FILE" <<'PY'
 import base64, json, sys
 
 target_id, overwrite, activate, restore_dbs, strategy, preserve_secrets, restore_ui, rewrite_refs, verify, overrides_raw, overrides_file = sys.argv[1:12]
@@ -263,7 +263,7 @@ payload = {
     "datasourceOverrides": overrides,
     "preserveExistingSecrets": to_bool(preserve_secrets),
     "restoreUiState": to_bool(restore_ui),
-    "rewriteCellReferences": to_bool(rewrite_refs),
+    "rewriteSiteReferences": to_bool(rewrite_refs),
     "verifyChecksums": to_bool(verify),
 }
 print(base64.b64encode(json.dumps(payload).encode("utf-8")).decode("ascii"))

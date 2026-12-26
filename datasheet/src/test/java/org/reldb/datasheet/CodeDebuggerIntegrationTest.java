@@ -4,9 +4,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.iam.JwtVerifier;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -106,8 +106,8 @@ class CodeDebuggerIntegrationTest {
 
     @Test
     void debugsJavaScriptPluginWithBreakpointsConditionLogpointSteppingAndReload() throws Exception {
-        CellConfig cfg = new CellConfig("dbg-js-cell", "127.0.0.1", 0, tempDir.resolve("js"), true, null);
-        try (CellEngineServer server = new CellEngineServer(cfg)) {
+        SiteConfig cfg = new SiteConfig("dbg-js-cell", "127.0.0.1", 0, tempDir.resolve("js"), true, null);
+        try (SiteEngineServer server = new SiteEngineServer(cfg)) {
             server.start();
             String base = "http://127.0.0.1:" + server.getActualPort();
             String wsUrl = "ws://127.0.0.1:" + server.getActualPort() + "/datasheets/default/api/v1/ws/code/debug";
@@ -242,8 +242,8 @@ class CodeDebuggerIntegrationTest {
 
     @Test
     void debugsPythonPluginWithBreakpointsVariablesExpansionLogpointSteppingAndReload() throws Exception {
-        CellConfig cfg = new CellConfig("dbg-py-cell", "127.0.0.1", 0, tempDir.resolve("py"), true, null);
-        try (CellEngineServer server = new CellEngineServer(cfg)) {
+        SiteConfig cfg = new SiteConfig("dbg-py-cell", "127.0.0.1", 0, tempDir.resolve("py"), true, null);
+        try (SiteEngineServer server = new SiteEngineServer(cfg)) {
             server.start();
             String base = "http://127.0.0.1:" + server.getActualPort();
             String wsUrl = "ws://127.0.0.1:" + server.getActualPort() + "/datasheets/default/api/v1/ws/code/debug";
@@ -381,8 +381,8 @@ class CodeDebuggerIntegrationTest {
 
     @Test
     void debugsJavaPluginWithJdiBreakpointsLocalsEvalSteppingAndHotReload() throws Exception {
-        CellConfig cfg = new CellConfig("dbg-java-cell", "127.0.0.1", 0, tempDir.resolve("java"), true, null);
-        try (CellEngineServer server = new CellEngineServer(cfg)) {
+        SiteConfig cfg = new SiteConfig("dbg-java-cell", "127.0.0.1", 0, tempDir.resolve("java"), true, null);
+        try (SiteEngineServer server = new SiteEngineServer(cfg)) {
             server.start();
             String base = "http://127.0.0.1:" + server.getActualPort();
             String wsUrl = "ws://127.0.0.1:" + server.getActualPort() + "/datasheets/default/api/v1/ws/code/debug";
@@ -501,7 +501,7 @@ class CodeDebuggerIntegrationTest {
     @Test
     void enforcesAdminAndStrictContainerSecurityGates() throws Exception {
         String secret = "super-secret-debug-test-key-1234567890";
-        CellConfig authCfg = new CellConfig("dbg-auth-cell", "127.0.0.1", 0, tempDir.resolve("auth"), true, null)
+        SiteConfig authCfg = new SiteConfig("dbg-auth-cell", "127.0.0.1", 0, tempDir.resolve("auth"), true, null)
                 .withAuth(true, secret, null, null, "https://idp.dbg.local", "datasheet-dbg");
         String userToken = JwtVerifier.signHs256(secret, Map.of(
                 "sub", "viewer",
@@ -510,7 +510,7 @@ class CodeDebuggerIntegrationTest {
                 "exp", Instant.now().getEpochSecond() + 3600,
                 "roles", List.of("viewer")));
 
-        try (CellEngineServer server = new CellEngineServer(authCfg)) {
+        try (SiteEngineServer server = new SiteEngineServer(authCfg)) {
             server.start();
             String base = "http://127.0.0.1:" + server.getActualPort();
             assertEquals(403, get(base + "/datasheets/default/api/v1/code/debug/status", userToken).statusCode());
@@ -519,10 +519,10 @@ class CodeDebuggerIntegrationTest {
         }
 
         // Strict container mode must report supported=false and reject /start with 403
-        CellConfig containerCfg = new CellConfig(
+        SiteConfig containerCfg = new SiteConfig(
                 "dbg-container-cell", "127.0.0.1", 0, tempDir.resolve("container"), false,
                 "http://127.0.0.1:19999");
-        try (CellEngineServer server = new CellEngineServer(containerCfg)) {
+        try (SiteEngineServer server = new SiteEngineServer(containerCfg)) {
             server.start();
             String base = "http://127.0.0.1:" + server.getActualPort();
             JsonNode status = JsonSupport.MAPPER.readTree(get(base + "/datasheets/default/api/v1/code/debug/status", null).body());
@@ -533,8 +533,8 @@ class CodeDebuggerIntegrationTest {
 
     @Test
     void supportsMuteAllBreakpointsRunToCursorExceptionsAndRestartAcrossRuntimes() throws Exception {
-        CellConfig cfg = new CellConfig("dbg-ext-cell", "127.0.0.1", 0, tempDir.resolve("ext"), true, null);
-        try (CellEngineServer server = new CellEngineServer(cfg)) {
+        SiteConfig cfg = new SiteConfig("dbg-ext-cell", "127.0.0.1", 0, tempDir.resolve("ext"), true, null);
+        try (SiteEngineServer server = new SiteEngineServer(cfg)) {
             server.start();
             String base = "http://127.0.0.1:" + server.getActualPort();
             String wsUrl = "ws://127.0.0.1:" + server.getActualPort() + "/datasheets/default/api/v1/ws/code/debug";
@@ -581,12 +581,12 @@ class CodeDebuggerIntegrationTest {
             String javaSrc = String.join("\n",
                     "package org.reldb.datasheet.workspace.hooks;",                 // 1
                     "import org.reldb.datasheet.sdk.ActionResponse;",               // 2
-                    "import org.reldb.datasheet.sdk.CellContext;",                  // 3
-                    "import org.reldb.datasheet.sdk.CellPlugin;",                   // 4
+                    "import org.reldb.datasheet.sdk.SiteContext;",                  // 3
+                    "import org.reldb.datasheet.sdk.SitePlugin;",                   // 4
                     "import org.reldb.datasheet.sdk.TriggerEvent;",                 // 5
-                    "public class DbgExtJavaHook implements CellPlugin {",          // 6
+                    "public class DbgExtJavaHook implements SitePlugin {",          // 6
                     "    @Override public String getName() { return \"DbgExtJavaHook\"; }", // 7
-                    "    @Override public void onAttach(CellContext c) {}",         // 8
+                    "    @Override public void onAttach(SiteContext c) {}",         // 8
                     "    @Override public ActionResponse handleTrigger(TriggerEvent event) {", // 9
                     "        int val = (int) Math.round(event.getNewValue().asDouble());", // 10
                     "        try { if (val == -2) throw new IllegalStateException(\"caught\"); } catch (IllegalStateException ignored) {}", // 11

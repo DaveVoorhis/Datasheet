@@ -13,7 +13,7 @@ import org.reldb.datasheet.resource.ExposedResourceRequest;
 import org.reldb.datasheet.resource.ExternalDsCatalog;
 import org.reldb.datasheet.resource.ExternalDsConfig;
 import org.reldb.datasheet.resource.ExternalDsDataService;
-import org.reldb.datasheet.sdk.CellUri;
+import org.reldb.datasheet.sdk.SiteUri;
 import org.reldb.datasheet.sdk.QueryResult;
 import org.reldb.datasheet.sdk.TableMetadata;
 import java.util.LinkedHashMap;
@@ -68,11 +68,11 @@ public class ExposedAndExternalDsRoutes implements RouteModule {
 
 
     private void handleListExposedResources(RoutingContext ctx, DatasheetRuntime rt) {
-        List<Map<String, Object>> filtered = rt.getExposedResourceService().listSummaries(s.config.cellId()).stream()
+        List<Map<String, Object>> filtered = rt.getExposedResourceService().listSummaries(s.config.siteId()).stream()
                 .filter(r -> s.canReadDatasource(String.valueOf(r.get("datasourceId"))))
                 .toList();
         JsonSupport.sendJson(ctx, 200, Map.of(
-                "cellId", s.config.cellId(),
+                "siteId", s.config.siteId(),
                 "resources", filtered));
     }
 
@@ -80,9 +80,9 @@ public class ExposedAndExternalDsRoutes implements RouteModule {
         try {
             s.iamService.requireAdmin();
             ExposedResourceRequest req = JsonSupport.readBody(ctx, ExposedResourceRequest.class);
-            ExposedDatasourceResource saved = rt.getExposedResourceService().expose(s.config.cellId(), req);
+            ExposedDatasourceResource saved = rt.getExposedResourceService().expose(s.config.siteId(), req);
             rt.persist();
-            JsonSupport.sendJson(ctx, 201, rt.getExposedResourceService().toSummary(s.config.cellId(), saved, false));
+            JsonSupport.sendJson(ctx, 201, rt.getExposedResourceService().toSummary(s.config.siteId(), saved, false));
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
@@ -99,7 +99,7 @@ public class ExposedAndExternalDsRoutes implements RouteModule {
             Map<String, Object> updates = JsonSupport.readBodyMap(ctx);
             ExposedDatasourceResource updated = rt.getExposedResourceService().patch(name, updates);
             rt.persist();
-            JsonSupport.sendJson(ctx, 200, rt.getExposedResourceService().toSummary(s.config.cellId(), updated, false));
+            JsonSupport.sendJson(ctx, 200, rt.getExposedResourceService().toSummary(s.config.siteId(), updated, false));
         } catch (SecurityException e) {
             JsonSupport.sendError(ctx, 403, e.getMessage());
         } catch (IllegalArgumentException e) {
@@ -127,7 +127,7 @@ public class ExposedAndExternalDsRoutes implements RouteModule {
     private void handleGetExposedResource(RoutingContext ctx, DatasheetRuntime rt) {
         String name = ctx.pathParam("name");
         try {
-            JsonSupport.sendJsonWithEtag(ctx, 200, rt.getExposedResourceService().describeResource(s.config.cellId(), name), "no-cache");
+            JsonSupport.sendJsonWithEtag(ctx, 200, rt.getExposedResourceService().describeResource(s.config.siteId(), name), "no-cache");
         } catch (Exception e) {
             RouterSupport.sendResourceException(ctx, e, 500);
         }
@@ -139,7 +139,7 @@ public class ExposedAndExternalDsRoutes implements RouteModule {
             List<String> tables = rt.getExposedResourceService().listTables(name);
             JsonSupport.sendJson(ctx, 200, Map.of(
                     "resourceName", name,
-                    "resourceUri", CellUri.forResource(s.config.cellId(), rt.getId(), name).toString(),
+                    "resourceUri", SiteUri.forResource(s.config.siteId(), rt.getId(), name).toString(),
                     "tables", tables));
         } catch (Exception e) {
             RouterSupport.sendResourceException(ctx, e, 500);
@@ -255,9 +255,9 @@ public class ExposedAndExternalDsRoutes implements RouteModule {
         try {
             s.iamService.requireAdmin();
             JsonNode body = JsonSupport.readBodyTree(ctx);
-            String target = RouterSupport.firstText(body, "peerBaseUrl", "baseUrl", "cellId", "peer", "resourceUri", "uri");
+            String target = RouterSupport.firstText(body, "peerBaseUrl", "baseUrl", "siteId", "cellId", "peer", "resourceUri", "uri");
             if (target == null || target.isBlank()) {
-                JsonSupport.sendError(ctx, 400, "Provide 'peerBaseUrl', 'cellId', or 'resourceUri' to discover peer resources");
+                JsonSupport.sendError(ctx, 400, "Provide 'peerBaseUrl', 'siteId', or 'resourceUri' to discover peer resources");
                 return;
             }
             ExternalDsDataService.PeerDiscoveryResult discovered = rt.getExternalDsDataService().discoverPeer(target);
@@ -311,7 +311,7 @@ public class ExposedAndExternalDsRoutes implements RouteModule {
             out.put("id", cfg.id());
             out.put("datasourceId", cfg.fullDatasourceId());
             out.put("resourceUri", cfg.resourceUri());
-            out.put("cellId", cfg.cellId());
+            out.put("siteId", cfg.siteId());
             out.put("peerBaseUrl", cfg.peerBaseUrl());
             out.put("targetKind", cfg.targetKind());
             out.put("tables", cfg.tables());

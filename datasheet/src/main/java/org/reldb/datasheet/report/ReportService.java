@@ -8,7 +8,7 @@ import org.reldb.datasheet.api.JsonSupport;
 import org.reldb.datasheet.code.CodeWorkspaceManager;
 import org.reldb.datasheet.provider.DataProviderRegistry;
 import org.reldb.datasheet.util.InMemoryGridQueryEngine;
-import org.reldb.datasheet.sdk.CellUri;
+import org.reldb.datasheet.sdk.SiteUri;
 import org.reldb.datasheet.sdk.ColumnMetadata;
 import org.reldb.datasheet.sdk.DatasheetType;
 import org.reldb.datasheet.sdk.QueryResult;
@@ -37,7 +37,7 @@ import java.util.function.Consumer;
 @RequiredArgsConstructor
 public class ReportService {
 
-    private final String cellId;
+    private final String siteId;
     private final ReportCatalog catalog;
     @Setter
     private volatile String datasheetId = "default";
@@ -1200,7 +1200,7 @@ public class ReportService {
         row.put("codeBehind", toMap(report.codeBehind()));
         row.put("definitionMode", report.effectiveDefinitionMode().name());
         row.put("gridLayout", toMap(report.gridLayout()));
-        row.put("uri", CellUri.forReport(cellId, datasheetId, report.id()).toString());
+        row.put("uri", SiteUri.forReport(siteId, datasheetId, report.id()).toString());
         row.put("createdAt", report.createdAt());
         row.put("updatedAt", report.updatedAt());
         row.put("definition", toMap(report));

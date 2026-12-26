@@ -1,7 +1,7 @@
 """
 Datasheet Python Worker (ds-runtime-python).
 
-Implements the Uniform Cell Worker HTTP contract:
+Implements the Uniform Site Worker HTTP contract:
   - GET  /health
   - POST /artifacts/load
   - POST /invoke/{plugin}
@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from cell_context import RestCellContext
+from site_context import RestSiteContext
 
 MAX_BODY_BYTES = 25 * 1024 * 1024
 WORKER_PROTOCOL_VERSION = 1
@@ -62,13 +62,13 @@ def _is_safe_handler_name(name: Optional[str]) -> bool:
 class _ContextProxy:
     """Thread/contextvar-safe proxy so plugin.on_attach(ctx) never races across requests."""
 
-    def __init__(self, var: contextvars.ContextVar[Optional[RestCellContext]]):
+    def __init__(self, var: contextvars.ContextVar[Optional[RestSiteContext]]):
         object.__setattr__(self, "_var", var)
 
-    def _current(self) -> RestCellContext:
+    def _current(self) -> RestSiteContext:
         ctx = object.__getattribute__(self, "_var").get()
         if ctx is None:
-            raise RuntimeError("No active CellContext bound to this worker execution")
+            raise RuntimeError("No active SiteContext bound to this worker execution")
         return ctx
 
     def __getattr__(self, name: str) -> Any:
@@ -96,13 +96,13 @@ class PluginEntry:
         self.is_type = is_type
         self.is_form = is_form
         self.is_report = is_report
-        self._ctx_var: contextvars.ContextVar[Optional[RestCellContext]] = contextvars.ContextVar(
+        self._ctx_var: contextvars.ContextVar[Optional[RestSiteContext]] = contextvars.ContextVar(
             f"datasheet_ctx_{id(self)}", default=None
         )
         self._ctx_proxy: Optional[_ContextProxy] = None
         self._attach_lock = threading.Lock()
 
-    def run_with_context(self, ctx: RestCellContext, fn: Callable[[Any], Any], debugger: Optional[Any] = None) -> Any:
+    def run_with_context(self, ctx: RestSiteContext, fn: Callable[[Any], Any], debugger: Optional[Any] = None) -> Any:
         token = self._ctx_var.set(ctx)
         try:
             if self._ctx_proxy is None:
@@ -1192,15 +1192,15 @@ class WorkerDebugger:
 class WorkerState:
     def __init__(
         self,
-        cell_id: str,
-        cell_api_url: str,
+        site_id: str,
+        site_api_url: str,
         plugin_dir: Path,
         builtin_dir: Optional[Path],
         worker_secret: Optional[str] = None,
     ):
-        self.cell_id = cell_id
-        self.cell_api_url = cell_api_url
-        self.configured_origin = _origin_of(cell_api_url)
+        self.site_id = site_id
+        self.site_api_url = site_api_url
+        self.configured_origin = _origin_of(site_api_url)
         self.worker_secret = worker_secret
         self.plugin_dir = plugin_dir.resolve()
         self.debugger = WorkerDebugger()
@@ -1252,7 +1252,7 @@ def make_handler(state: WorkerState):
                         "status": "UP",
                         "runtime": "python",
                         "workerProtocol": WORKER_PROTOCOL_VERSION,
-                        "cellId": state.cell_id,
+                        "siteId": state.site_id,
                         "plugins": sorted(all_names),
                         "restEndpoints": sorted(rest_names),
                         "datasources": sorted(ds_names),
@@ -1622,17 +1622,17 @@ def make_handler(state: WorkerState):
             except Exception as exc:
                 self._send_json(500, {"statusCode": 500, "cancel": True, "error": f"Python report error: {exc}"})
 
-        def _build_context(self, datasource_id: Optional[str], tx_id: Optional[str]) -> RestCellContext:
-            auth = self.headers.get("X-Cell-Auth") or self.headers.get("Authorization")
+        def _build_context(self, datasource_id: Optional[str], tx_id: Optional[str]) -> RestSiteContext:
+            auth = self.headers.get("X-Site-Auth") or self.headers.get("X-Cell-Auth") or self.headers.get("Authorization")
             if auth and auth.lower().startswith("bearer "):
                 auth = auth[7:].strip()
-            api_url = self.headers.get("X-Cell-Api-Url") or state.cell_api_url
+            api_url = self.headers.get("X-Site-Api-Url") or self.headers.get("X-Cell-Api-Url") or state.site_api_url
             if not auth:
                 if state.configured_origin and _origin_of(api_url) == state.configured_origin:
                     auth = os.environ.get("DATASHEET_AUTH_TOKEN")
                 else:
                     auth = None
-            ctx = RestCellContext(state.cell_id, api_url, datasource_id, auth)
+            ctx = RestSiteContext(state.site_id, api_url, datasource_id, auth)
             if tx_id:
                 ctx.join_transaction(tx_id)
             return ctx
@@ -1663,14 +1663,14 @@ def make_handler(state: WorkerState):
 def main() -> None:
     host = os.environ.get("DATASHEET_WORKER_HOST", "127.0.0.1")
     port = int(os.environ.get("DATASHEET_WORKER_PORT", "9091"))
-    cell_id = os.environ.get("DATASHEET_CELL_ID", "local-cell")
-    cell_api_url = os.environ.get("DATASHEET_CELL_API_URL", "http://host.docker.internal:8080")
+    site_id = os.environ.get("DATASHEET_SITE_ID") or os.environ.get("DATASHEET_CELL_ID") or "local-site"
+    site_api_url = os.environ.get("DATASHEET_SITE_API_URL") or os.environ.get("DATASHEET_CELL_API_URL") or "http://host.docker.internal:8080"
     worker_secret = (os.environ.get("DATASHEET_WORKER_SECRET") or "").strip() or None
     plugin_dir = Path(os.environ.get("DATASHEET_PLUGIN_DIR", str(Path(__file__).parent / "plugins")))
     builtin_env = os.environ.get("DATASHEET_BUILTIN_PLUGIN_DIR", str(Path(__file__).parent / "plugins"))
     builtin_dir = Path(builtin_env) if builtin_env else None
 
-    state = WorkerState(cell_id, cell_api_url, plugin_dir, builtin_dir, worker_secret=worker_secret)
+    state = WorkerState(site_id, site_api_url, plugin_dir, builtin_dir, worker_secret=worker_secret)
     server = ThreadingHTTPServer((host, port), make_handler(state))
     server.daemon_threads = True
 
@@ -1683,7 +1683,7 @@ def main() -> None:
     actual_port = server.server_address[1]
     print(
         f"Datasheet Python Worker listening on {host}:{actual_port} "
-        f"(cellId={cell_id}, plugins={sorted(state.default_plugins.keys())})",
+        f"(siteId={site_id}, plugins={sorted(state.default_plugins.keys())})",
         flush=True,
     )
     server.serve_forever()

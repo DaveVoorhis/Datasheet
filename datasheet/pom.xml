@@ -13,7 +13,7 @@
     <artifactId>datasheet</artifactId>
     <name>Datasheet</name>
     <description>
-        Core Uniform Cell host combining Vert.x REST API, JDBC/ODBC abstraction (HikariCP),
+        Core Uniform Site host combining Vert.x REST API, JDBC/ODBC abstraction (HikariCP),
         Git-as-a-Database (JGit), plugin execution orchestration, and Dynamic Grid UI.
     </description>
 
@@ -182,7 +182,7 @@
                                     <directory>${project.basedir}/../worker-python</directory>
                                     <includes>
                                         <include>worker.py</include>
-                                        <include>cell_context.py</include>
+                                        <include>site_context.py</include>
                                     </includes>
                                 </resource>
                             </resources>
@@ -201,7 +201,7 @@
                                     <directory>${project.basedir}/../worker-js</directory>
                                     <includes>
                                         <include>worker.js</include>
-                                        <include>cell-context.js</include>
+                                        <include>site-context.js</include>
                                     </includes>
                                 </resource>
                             </resources>

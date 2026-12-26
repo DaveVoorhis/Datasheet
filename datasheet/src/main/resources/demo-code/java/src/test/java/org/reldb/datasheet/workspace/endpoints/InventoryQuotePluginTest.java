@@ -2,8 +2,8 @@ package org.reldb.datasheet.workspace.endpoints;
 
 import org.junit.jupiter.api.Test;
 import org.reldb.datasheet.sdk.ActionResponse;
-import org.reldb.datasheet.sdk.CellContext;
-import org.reldb.datasheet.sdk.CellResponse;
+import org.reldb.datasheet.sdk.SiteContext;
+import org.reldb.datasheet.sdk.SiteResponse;
 import org.reldb.datasheet.sdk.EndpointRequest;
 import org.reldb.datasheet.sdk.EndpointResponse;
 import org.reldb.datasheet.sdk.QueryResult;
@@ -61,11 +61,11 @@ class InventoryQuotePluginTest {
         assertEquals(422, res.getStatusCode());
     }
 
-    private static CellContext stubContext(QueryResult queryResult, ActionResponse updateResponse) {
-        return new CellContext() {
+    private static SiteContext stubContext(QueryResult queryResult, ActionResponse updateResponse) {
+        return new SiteContext() {
             @Override
-            public String getCellId() {
-                return "test-cell";
+            public String getSiteId() {
+                return "test-site";
             }
 
             @Override
@@ -102,8 +102,8 @@ class InventoryQuotePluginTest {
             }
 
             @Override
-            public CellResponse callRemoteCell(String cellUri, String function, Object payload) {
-                return CellResponse.ok(Map.of());
+            public SiteResponse callRemoteSite(String siteUri, String function, Object payload) {
+                return SiteResponse.ok(Map.of());
             }
 
             @Override

@@ -203,7 +203,7 @@ export function resolveDatasourceApiPaths(dsId, tableName) {
             rowUrl: (pk) => `/api/v1/files/${id}/tables/${tbl}/rows/${encodeURIComponent(pk)}`
         };
     }
-    if (lower === "cell:system") {
+    if (lower === "site:system" || lower === "cell:system") {
         return {
             schemaUrl: `/api/v1/system/tables/${tbl}/schema`,
             rowsUrl: `/api/v1/system/tables/${tbl}/rows`,
@@ -254,36 +254,36 @@ export function resolveDatasourceApiPaths(dsId, tableName) {
     };
 }
 
-export function getAllDatasourceEntries(cellInfo) {
+export function getAllDatasourceEntries(siteInfo) {
     const out = [];
-    if (!cellInfo) return out;
-    for (const ds of cellInfo.datasources || []) {
+    if (!siteInfo) return out;
+    for (const ds of siteInfo.datasources || []) {
         out.push({ id: ds.id, label: `${ds.id} (SQL)`, tables: ds.tables || [] });
     }
-    for (const rs of cellInfo.restDatasources || []) {
+    for (const rs of siteInfo.restDatasources || []) {
         out.push({
             id: `rest:${rs.id}`,
             label: `rest:${rs.id} (REST)`,
             tables: (rs.resources || []).map(r => r.name)
         });
     }
-    for (const ds of cellInfo.dsDatasources || []) {
+    for (const ds of siteInfo.dsDatasources || []) {
         out.push({ id: `ds:${ds.id}`, label: `ds:${ds.id} (Linked)`, tables: ds.tables || [] });
     }
-    for (const prog of cellInfo.programmaticDatasources || []) {
+    for (const prog of siteInfo.programmaticDatasources || []) {
         out.push({ id: `prog:${prog.id}`, label: `prog:${prog.id} (Programmatic)`, tables: prog.tables || [] });
     }
-    for (const f of cellInfo.fileDatasources || []) {
+    for (const f of siteInfo.fileDatasources || []) {
         out.push({ id: `file:${f.id}`, label: `file:${f.id} (${f.format || "File"})`, tables: f.tables || [] });
     }
-    if ((cellInfo.derivedDatasources || []).length > 0) {
+    if ((siteInfo.derivedDatasources || []).length > 0) {
         out.push({
             id: "views",
             label: "views (Derived Views)",
-            tables: (cellInfo.derivedDatasources || []).map(v => v.id)
+            tables: (siteInfo.derivedDatasources || []).map(v => v.id)
         });
     }
-    if ((cellInfo.applications || []).length > 0) {
+    if ((siteInfo.applications || []).length > 0) {
         out.push({
             id: "applications",
             label: "applications (Applications Catalog)",

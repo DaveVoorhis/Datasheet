@@ -9,7 +9,7 @@ import org.reldb.datasheet.code.LocalWorkerManager;
 import org.reldb.datasheet.execution.CompositeLogicExecutor;
 import org.reldb.datasheet.execution.HookRegistry;
 import org.reldb.datasheet.execution.PluginHook;
-import org.reldb.datasheet.sdk.CellContext;
+import org.reldb.datasheet.sdk.SiteContext;
 import org.reldb.datasheet.sdk.DatasheetTypeRequest;
 import org.reldb.datasheet.sdk.DatasourceRequest;
 import org.reldb.datasheet.sdk.EndpointRequest;
@@ -391,7 +391,7 @@ public final class CodeDebugService implements AutoCloseable, LanguageDebugAdapt
         Map<String, Object> safePayload = payload == null ? Map.of() : payload;
         String dsId = safePayload.get("datasourceId") == null ? null : String.valueOf(safePayload.get("datasourceId"));
         String txId = safePayload.get("transactionId") == null ? null : String.valueOf(safePayload.get("transactionId"));
-        CellContext ctx = mutationService.createContext(dsId, txId);
+        SiteContext ctx = mutationService.createContext(dsId, txId);
 
         long startNs = System.nanoTime();
         try {

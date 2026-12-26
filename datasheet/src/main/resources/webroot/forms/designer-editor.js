@@ -527,7 +527,7 @@ export class FormDesignerEditor {
         e.formEditorTitleInput.value = d.title || "";
         if (e.formEditorGroup) e.formEditorGroup.value = d.group || "";
         if (e.formsGroupDatalist && typeof this.ctrl.deps.populateGroupDatalist === "function") {
-            this.ctrl.deps.populateGroupDatalist(e.formsGroupDatalist, this.ctrl.deps.getCellInfo?.()?.forms || []);
+            this.ctrl.deps.populateGroupDatalist(e.formsGroupDatalist, this.ctrl.deps.getSiteInfo?.()?.forms || []);
         }
         e.formEditorDesc.value = d.description || "";
         e.formEditorReadonly.checked = Boolean(d.readOnly);
@@ -583,7 +583,7 @@ export class FormDesignerEditor {
             if (!isView || !tbl) {
                 e.formEditorViewSummary.textContent = "";
             } else {
-                const viewDef = (this.ctrl.deps.getCellInfo()?.derivedDatasources || [])
+                const viewDef = (this.ctrl.deps.getSiteInfo()?.derivedDatasources || [])
                     .find(v => String(v.id || "").toLowerCase() === String(tbl).toLowerCase());
                 const vm = this.ctrl.editorState.boundViewMeta;
                 const parts = [];
@@ -602,7 +602,7 @@ export class FormDesignerEditor {
         const host = this.ctrl.getEls().formEditorWriteTargetsList;
         if (!host) return;
         const targets = Array.isArray(this.ctrl.editorState.draft?.writeTargets) ? this.ctrl.editorState.draft.writeTargets : [];
-        const dsEntries = getAllDatasourceEntries(this.ctrl.deps.getCellInfo());
+        const dsEntries = getAllDatasourceEntries(this.ctrl.deps.getSiteInfo());
         host.innerHTML = "";
         if (targets.length === 0) {
             const empty = document.createElement("div");
@@ -1124,7 +1124,7 @@ export class FormDesignerEditor {
         blank.textContent = "— Select endpoint or operation —";
         sel.appendChild(blank);
 
-        const info = this.ctrl.deps.getCellInfo() || {};
+        const info = this.ctrl.deps.getSiteInfo() || {};
         const endpoints = Array.isArray(info.endpoints) ? info.endpoints : [];
         if (endpoints.length > 0) {
             const grp = document.createElement("optgroup");
@@ -1160,7 +1160,7 @@ export class FormDesignerEditor {
 
     disambiguateFormId(baseId) {
         const existing = new Set(
-            (this.ctrl.deps.getCellInfo()?.forms || []).map(f => String(f.id || "").toLowerCase())
+            (this.ctrl.deps.getSiteInfo()?.forms || []).map(f => String(f.id || "").toLowerCase())
         );
         const clean = String(baseId || "endpoint-form").trim() || "endpoint-form";
         if (!existing.has(clean.toLowerCase())) return clean;
@@ -1464,7 +1464,7 @@ export class FormDesignerEditor {
     populateDatasourceSelect(selectedDs, selectedTable) {
         const dsSel = this.ctrl.getEls().formEditorDs;
         if (!dsSel) return;
-        const entries = getAllDatasourceEntries(this.ctrl.deps.getCellInfo());
+        const entries = getAllDatasourceEntries(this.ctrl.deps.getSiteInfo());
         dsSel.innerHTML = `<option value="">— None (Unbound) —</option>`;
         for (const entry of entries) {
             const opt = document.createElement("option");
@@ -1483,7 +1483,7 @@ export class FormDesignerEditor {
         if (!tblSel) return;
         tblSel.innerHTML = `<option value="">— Select Table —</option>`;
         if (!dsId) return;
-        const entry = getAllDatasourceEntries(this.ctrl.deps.getCellInfo())
+        const entry = getAllDatasourceEntries(this.ctrl.deps.getSiteInfo())
             .find(x => x.id.toLowerCase() === dsId.toLowerCase());
         for (const tbl of entry?.tables || []) {
             const opt = document.createElement("option");
@@ -1720,7 +1720,7 @@ export class FormDesignerEditor {
     }
 
     async ensureRelatedSubform(rel) {
-        const existingForms = this.ctrl.deps.getCellInfo()?.forms || [];
+        const existingForms = this.ctrl.deps.getSiteInfo()?.forms || [];
         const existing = existingForms.find(f =>
             String(f.datasourceId || "").toLowerCase() === String(rel.datasourceId || "").toLowerCase()
             && String(f.tableName || "").toLowerCase() === String(rel.tableName || "").toLowerCase()
@@ -1746,7 +1746,7 @@ export class FormDesignerEditor {
             this.setEditorError(this.ctrl.deps.formatApiErrorMessage(res.data, res.status));
             return null;
         }
-        await this.ctrl.deps.loadCellInfo({ autoOpenDefault: false });
+        await this.ctrl.deps.loadSiteInfo({ autoOpenDefault: false });
         return res.data.form;
     }
 
@@ -1889,7 +1889,7 @@ export class FormDesignerEditor {
         if (typeof this.ctrl.deps.refreshCodeWorkspaceState === "function") {
             await this.ctrl.deps.refreshCodeWorkspaceState({ includeFiles: true, includeGit: false });
         }
-        await this.ctrl.deps.loadCellInfo({ autoOpenDefault: false });
+        await this.ctrl.deps.loadSiteInfo({ autoOpenDefault: false });
         if (savedForm) {
             await this.ctrl.deps.openFormView(savedForm);
         } else {
@@ -1914,7 +1914,7 @@ export class FormDesignerEditor {
         }
         const dupForm = res.data?.form;
         if (dupForm) {
-            await this.ctrl.deps.loadCellInfo({ autoOpenDefault: false });
+            await this.ctrl.deps.loadSiteInfo({ autoOpenDefault: false });
             await this.ctrl.deps.openFormView(dupForm);
             this.openEditor(dupForm);
         }
@@ -1942,7 +1942,7 @@ export class FormDesignerEditor {
             this.setEditorError("Rename succeeded but returned no form definition.");
             return;
         }
-        await this.ctrl.deps.loadCellInfo({ autoOpenDefault: false });
+        await this.ctrl.deps.loadSiteInfo({ autoOpenDefault: false });
         await this.ctrl.deps.openFormView(renamed);
         this.openEditor(renamed);
     }
@@ -1963,6 +1963,6 @@ export class FormDesignerEditor {
         }
         this.closeEditor();
         this.ctrl.deps.clearWorkspaceGridIfActiveForm(id);
-        await this.ctrl.deps.loadCellInfo({ autoOpenDefault: false });
+        await this.ctrl.deps.loadSiteInfo({ autoOpenDefault: false });
     }
 }

@@ -11,7 +11,7 @@ import {
 import { apiJson, fetchTablesForDatasource, getCurrentDatasheetId } from "./api.js";
 import { collectAllDatasources } from "../shared/datasource-meta.js";
 import { openDsTable, reloadActiveViewRows } from "./views-loader.js";
-import { clearWorkspaceGrid, loadCellInfo } from "./sidebar.js";
+import { clearWorkspaceGrid, loadSiteInfo } from "./sidebar.js";
 import { runWithRenameLiveGuard } from "./iam-stream-logic.js";
 
 export function defaultResourceNameForDatasource(dsId) {
@@ -28,14 +28,14 @@ export function datasourceSupportsSqlQuery(datasourceId, kind) {
     if (kind === "SQL" || kind === "VIEW") return true;
     if (kind === "DS") {
         const bare = String(datasourceId || "").replace(/^ds:/i, "");
-        const ds = (state.cellInfo?.dsDatasources || []).find(
+        const ds = (state.siteInfo?.dsDatasources || []).find(
             d => String(d.id || "").toLowerCase() === bare.toLowerCase()
         );
         return Boolean(ds && ds.allowQuery);
     }
     if (kind === "PROGRAMMATIC") {
         const bare = String(datasourceId || "").replace(/^prog:/i, "");
-        const prog = (state.cellInfo?.programmaticDatasources || []).find(
+        const prog = (state.siteInfo?.programmaticDatasources || []).find(
             p => String(p.id || "").toLowerCase() === bare.toLowerCase()
         );
         return Boolean(prog && prog.supportsQuery);
@@ -59,11 +59,11 @@ export function updateExposeQueryToggle(datasourceId, kind, explicitChecked = nu
 
 export function updateExposeUriPreview() {
     if (!els.exposeUriPreview) return;
-    const cellId = state.cellInfo?.cellId || "cell";
+    const siteId = state.siteInfo?.siteId || "site";
     const name = els.exposeResourceName.value.trim()
         || defaultResourceNameForDatasource(els.exposeDatasourceSelect.value)
         || "resource";
-    const canonicalUri = `ds://${cellId}/datasheets/${encodeURIComponent(getCurrentDatasheetId())}/resources/${name}`;
+    const canonicalUri = `ds://${siteId}/datasheets/${encodeURIComponent(getCurrentDatasheetId())}/resources/${name}`;
     els.exposeUriPreview.textContent = canonicalUri;
 
     if (els.exposeScopedHint) {
@@ -132,7 +132,7 @@ export async function loadExposeTables(datasourceId, preselectedTables = []) {
 }
 
 export function populateExposeDatasourceSelect(defaultDatasourceId = null) {
-    const options = collectAllDatasources(state.cellInfo, {
+    const options = collectAllDatasources(state.siteInfo, {
         includeGit: true,
         includeSystemChildren: true,
         includeCountsInViewsLabel: true
@@ -173,7 +173,7 @@ export async function openExposeResourceModal(defaultDatasourceId = null, presel
     updateExposeQueryToggle(dsId, selectedKind, null);
     els.exposeEnabled.checked = true;
     els.exposeDeleteBtn.classList.add("hidden");
-    els.exposeFooterHint.textContent = "Other Datasheet Cells can discover and link this URI.";
+    els.exposeFooterHint.textContent = "Other Datasheet Sites can discover and link this URI.";
     els.exposeSubmit.textContent = "Share Resource";
     els.exposeError.classList.add("hidden");
     els.exposeError.textContent = "";
@@ -257,7 +257,7 @@ export async function submitExposeResource() {
     }
 
     closeWorkspacePanel(els.exposeModal);
-    await loadCellInfo();
+    await loadSiteInfo();
     showBanner("ok", isEditing
         ? `Updated ${res.data.resourceUri}`
         : `Shared ${datasourceId} at ${res.data.resourceUri}`);
@@ -277,13 +277,13 @@ export async function toggleExposedResourceEnabled(resourceSummary) {
         }
         return;
     }
-    await loadCellInfo();
+    await loadSiteInfo();
     showBanner("ok", `${res.data.resourceUri} is now ${res.data.enabled ? "enabled" : "disabled"}.`);
 }
 
 export async function unexposeResource(resourceName) {
     if (!confirmDestructiveAction(
-        `Unshare ds:// resource '${resourceName}'? Peer Cells will no longer be able to access it.`
+        `Unshare ds:// resource '${resourceName}'? Peer Sites will no longer be able to access it.`
     )) {
         return;
     }
@@ -310,21 +310,21 @@ export async function unexposeResource(resourceName) {
     if (wasActiveExposed) {
         clearWorkspaceGrid({ syncLocation: false, clearLastDisplayed: true });
     }
-    await loadCellInfo({ autoOpenDefault: false });
+    await loadSiteInfo({ autoOpenDefault: false });
     showBanner("ok", `Unshared ds:// resource '${resourceName}'.`);
 }
 
 export function knownPeersForDiscovery() {
     const peers = [];
-    const selfId = state.cellInfo?.cellId;
+    const selfId = state.siteInfo?.siteId;
     const selfUrl = window.location.origin;
     if (selfId) {
-        peers.push({ label: `This Cell (${selfId})`, cellId: selfId, target: selfUrl, isSelf: true });
+        peers.push({ label: `This Site (${selfId})`, siteId: selfId, target: selfUrl, isSelf: true });
     }
-    const peerMap = state.cellInfo?.peers || {};
+    const peerMap = state.siteInfo?.peers || {};
     for (const [peerId, baseUrl] of Object.entries(peerMap)) {
         if (selfId && peerId.toLowerCase() === selfId.toLowerCase()) continue;
-        peers.push({ label: peerId, cellId: peerId, target: baseUrl || peerId, isSelf: false });
+        peers.push({ label: peerId, siteId: peerId, target: baseUrl || peerId, isSelf: false });
     }
     return peers;
 }
@@ -334,17 +334,17 @@ export function updatePeerUrlHint() {
     const raw = (els.dsResourceUri?.value || "").trim();
     const match = /^ds:\/\/([^/?#]+)/i.exec(raw);
     if (!match) {
-        els.dsPeerUrlLabel.textContent = "Peer Cell Base URL (optional if peer cellId is known)";
+        els.dsPeerUrlLabel.textContent = "Peer Site Base URL (optional if peer siteId is known)";
         return;
     }
-    const cellId = match[1];
-    const selfId = state.cellInfo?.cellId;
-    const peerMap = state.cellInfo?.peers || {};
-    const known = (selfId && selfId.toLowerCase() === cellId.toLowerCase())
-        || Object.keys(peerMap).some(k => k.toLowerCase() === cellId.toLowerCase());
+    const siteId = match[1];
+    const selfId = state.siteInfo?.siteId;
+    const peerMap = state.siteInfo?.peers || {};
+    const known = (selfId && selfId.toLowerCase() === siteId.toLowerCase())
+        || Object.keys(peerMap).some(k => k.toLowerCase() === siteId.toLowerCase());
     els.dsPeerUrlLabel.textContent = known
-        ? `Peer Cell Base URL (auto-resolved for '${cellId}' — override optional)`
-        : `Peer Cell Base URL (required for unknown peer '${cellId}')`;
+        ? `Peer Site Base URL (auto-resolved for '${siteId}' — override optional)`
+        : `Peer Site Base URL (required for unknown peer '${siteId}')`;
 }
 
 export function renderPeerPills(activeTarget = null) {
@@ -354,9 +354,9 @@ export function renderPeerPills(activeTarget = null) {
         const pill = document.createElement("button");
         pill.type = "button";
         pill.className = `peer-pill${activeTarget === peer.target ? " active" : ""}`;
-        pill.dataset.peerId = peer.cellId;
+        pill.dataset.peerId = peer.siteId;
         pill.textContent = peer.label;
-        pill.title = `Discover shared ds:// resources on ${peer.cellId}`;
+        pill.title = `Discover shared ds:// resources on ${peer.siteId}`;
         pill.addEventListener("click", () => {
             els.dsDiscoverInput.value = peer.target;
             renderPeerPills(peer.target);
@@ -371,7 +371,7 @@ export async function discoverPeerResources(explicitTarget = null) {
     els.dsError.classList.add("hidden");
     els.dsError.textContent = "";
     if (!target) {
-        els.dsError.textContent = "Enter a peer Cell URL (e.g. http://127.0.0.1:8080) or registered cellId.";
+        els.dsError.textContent = "Enter a peer Site URL (e.g. http://127.0.0.1:8080) or registered siteId.";
         els.dsError.classList.remove("hidden");
         return;
     }
@@ -398,7 +398,7 @@ export async function discoverPeerResources(explicitTarget = null) {
     els.dsDiscoveredList.innerHTML = "";
 
     if (resources.length === 0) {
-        els.dsDiscoveredList.innerHTML = `<div class="form-hint">Cell <code>${escapeHtml(res.data.cellId || target)}</code> has no shared ds:// resources yet.</div>`;
+        els.dsDiscoveredList.innerHTML = `<div class="form-hint">Site <code>${escapeHtml(res.data.siteId || res.data.cellId || target)}</code> has no shared ds:// resources yet.</div>`;
         return;
     }
 
@@ -498,7 +498,7 @@ export async function previewExternalDs() {
 
     els.dsPreviewBox.innerHTML = `
         <div class="ds-preview-header">
-            <div><strong>${escapeHtml(p.targetKind)}</strong> · Cell <code>${escapeHtml(p.cellId)}</code> · Alias <code>ds:${escapeHtml(p.suggestedId)}</code></div>
+            <div><strong>${escapeHtml(p.targetKind)}</strong> · Site <code>${escapeHtml(p.siteId || p.cellId)}</code> · Alias <code>ds:${escapeHtml(p.suggestedId)}</code></div>
             <div class="discovered-card-badges">
                 <span class="ds-badge ${p.readOnly ? "ro" : "ok"}">${p.readOnly ? "Read-Only" : "Read/Write"}</span>
                 ${p.allowQuery ? `<span class="ds-badge">SQL Query</span>` : ""}
@@ -539,8 +539,8 @@ export async function submitLinkExternalDs() {
     }
 
     closeWorkspacePanel(els.dsModal);
-    await loadCellInfo();
-    const linked = (state.cellInfo?.dsDatasources || []).find(d => d.id === res.data.id);
+    await loadSiteInfo();
+    const linked = (state.siteInfo?.dsDatasources || []).find(d => d.id === res.data.id);
     if (linked && Array.isArray(linked.tables) && linked.tables.length > 0) {
         await openDsTable(linked, linked.tables[0]);
     }
@@ -560,9 +560,9 @@ export async function refreshExternalDs(id) {
         }
         return;
     }
-    await loadCellInfo();
+    await loadSiteInfo();
     if (state.activeView && state.activeView.kind === "ds" && state.activeView.id === id) {
-        const updated = (state.cellInfo?.dsDatasources || []).find(d => d.id === id);
+        const updated = (state.siteInfo?.dsDatasources || []).find(d => d.id === id);
         if (updated) {
             state.activeView.meta = updated;
         }
@@ -593,7 +593,7 @@ export async function unlinkExternalDs(id) {
     if (state.activeView && state.activeView.kind === "ds" && state.activeView.id === id) {
         clearWorkspaceGrid({ clearLastDisplayed: true });
     }
-    await loadCellInfo({ autoOpenDefault: false });
+    await loadSiteInfo({ autoOpenDefault: false });
     showBanner("ok", `Unlinked external datasource ds:${id}.`);
 }
 
@@ -647,9 +647,9 @@ export async function renameExternalDsDatasource() {
     const finalId = res.data.bareNewId || newId;
     migrateDatasourceViewStateKeys(["ds"], id, finalId);
     closeWorkspacePanel(els.editDsModal);
-    await loadCellInfo({ autoOpenDefault: !wasActive });
+    await loadSiteInfo({ autoOpenDefault: !wasActive });
     if (wasActive) {
-        const updated = (state.cellInfo?.dsDatasources || []).find(d => d.id === finalId);
+        const updated = (state.siteInfo?.dsDatasources || []).find(d => d.id === finalId);
         if (updated) {
             const targetTable = prevTable || (updated.tables || [])[0];
             if (targetTable) await openDsTable(updated, targetTable);
@@ -680,9 +680,9 @@ export async function submitEditDs() {
         return;
     }
     closeWorkspacePanel(els.editDsModal);
-    await loadCellInfo();
+    await loadSiteInfo();
     if (state.activeView && state.activeView.kind === "ds" && state.activeView.id === id) {
-        const updated = (state.cellInfo?.dsDatasources || []).find(d => d.id === id);
+        const updated = (state.siteInfo?.dsDatasources || []).find(d => d.id === id);
         if (updated) state.activeView.meta = updated;
         await reloadActiveViewRows();
     }

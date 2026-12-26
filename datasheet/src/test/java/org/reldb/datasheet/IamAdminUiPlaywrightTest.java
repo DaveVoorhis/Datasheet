@@ -10,10 +10,10 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.iam.IdentityProviderConfig;
 import org.reldb.datasheet.iam.JwtVerifier;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -54,7 +54,7 @@ class IamAdminUiPlaywrightTest {
 
     @Test
     void verifiesProviderLoginModalRbacAdminTabsAndNonAdminSidebarFiltering(@TempDir Path tempDir) throws Exception {
-        CellConfig cfg = new CellConfig("cell-ui-iam", "127.0.0.1", 0, tempDir.resolve("cell"), true, null)
+        SiteConfig cfg = new SiteConfig("cell-ui-iam", "127.0.0.1", 0, tempDir.resolve("cell"), true, null)
                 .withAuth(true, SECRET, null, null, "https://ui.issuer", "ds");
         long now = Instant.now().getEpochSecond();
         String adminTok = JwtVerifier.signHs256(SECRET, Map.of(
@@ -62,7 +62,7 @@ class IamAdminUiPlaywrightTest {
         String readerTok = JwtVerifier.signHs256(SECRET, Map.of(
                 "sub", "ui-reader", "iss", "https://ui.issuer", "aud", "ds", "exp", now + 600, "roles", List.of("viewer")));
 
-        try (CellEngineServer server = new CellEngineServer(cfg);
+        try (SiteEngineServer server = new SiteEngineServer(cfg);
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String base = "http://127.0.0.1:" + server.getActualPort();

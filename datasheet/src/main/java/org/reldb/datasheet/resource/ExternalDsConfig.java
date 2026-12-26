@@ -1,9 +1,10 @@
 package org.reldb.datasheet.resource;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
-import org.reldb.datasheet.sdk.CellUri;
+import org.reldb.datasheet.sdk.SiteUri;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -19,7 +20,7 @@ import java.util.Objects;
 public record ExternalDsConfig(
         @JsonProperty("id") String id,
         @JsonProperty("resourceUri") String resourceUri,
-        @JsonProperty("cellId") String cellId,
+        @JsonProperty("siteId") @JsonAlias("cellId") String siteId,
         @JsonProperty("remoteDatasheetId") String remoteDatasheetId,
         @JsonProperty("peerBaseUrl") String peerBaseUrl,
         @JsonProperty("targetKind") String targetKind,
@@ -36,7 +37,7 @@ public record ExternalDsConfig(
     public ExternalDsConfig {
         if ((remoteDatasheetId == null || remoteDatasheetId.isBlank()) && resourceUri != null && !resourceUri.isBlank()) {
             try {
-                CellUri parsed = CellUri.parse(resourceUri);
+                SiteUri parsed = SiteUri.parse(resourceUri);
                 if (parsed.hasDatasheetScope()) {
                     remoteDatasheetId = parsed.getDatasheetId();
                 }
@@ -62,7 +63,7 @@ public record ExternalDsConfig(
     public ExternalDsConfig(
             String id,
             String resourceUri,
-            String cellId,
+            String siteId,
             String peerBaseUrl,
             String targetKind,
             String remoteResourceName,
@@ -73,7 +74,7 @@ public record ExternalDsConfig(
             boolean remoteReadOnly,
             boolean allowQuery,
             String description) {
-        this(id, resourceUri, cellId, null, peerBaseUrl, targetKind, remoteResourceName,
+        this(id, resourceUri, siteId, null, peerBaseUrl, targetKind, remoteResourceName,
                 scopedTableName, tables, defaultQueryParams, readOnly, remoteReadOnly, allowQuery, description);
     }
 

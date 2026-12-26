@@ -1,27 +1,27 @@
 package org.reldb.datasheet.execution;
 
 import org.reldb.datasheet.sdk.ActionResponse;
-import org.reldb.datasheet.sdk.CellContext;
-import org.reldb.datasheet.sdk.CellResponse;
 import org.reldb.datasheet.sdk.QueryResult;
 import org.reldb.datasheet.sdk.SdkVersion;
 import org.reldb.datasheet.sdk.SemanticVersion;
+import org.reldb.datasheet.sdk.SiteContext;
+import org.reldb.datasheet.sdk.SiteResponse;
 import org.reldb.datasheet.sdk.TableMetadata;
 
 import java.util.Map;
 import java.util.Optional;
 
 /**
- * Thread-scoped delegating {@link CellContext} attached once to shared singleton
- * {@link org.reldb.datasheet.sdk.CellPlugin} instances so concurrent requests
+ * Thread-scoped delegating {@link SiteContext} attached once to shared singleton
+ * {@link org.reldb.datasheet.sdk.SitePlugin} instances so concurrent requests
  * never overwrite each other's active transaction, principal, or default datasource.
  */
-final class ThreadLocalCellContext implements CellContext {
+final class ThreadLocalSiteContext implements SiteContext {
 
-    private final ThreadLocal<CellContext> current = new ThreadLocal<>();
+    private final ThreadLocal<SiteContext> current = new ThreadLocal<>();
 
-    CellContext push(CellContext ctx) {
-        CellContext prev = current.get();
+    SiteContext push(SiteContext ctx) {
+        SiteContext prev = current.get();
         if (ctx == null) {
             current.remove();
         } else {
@@ -30,7 +30,7 @@ final class ThreadLocalCellContext implements CellContext {
         return prev;
     }
 
-    void pop(CellContext prev) {
+    void pop(SiteContext prev) {
         if (prev == null) {
             current.remove();
         } else {
@@ -38,28 +38,28 @@ final class ThreadLocalCellContext implements CellContext {
         }
     }
 
-    private CellContext delegate() {
-        CellContext ctx = current.get();
+    private SiteContext delegate() {
+        SiteContext ctx = current.get();
         if (ctx == null) {
-            throw new IllegalStateException("No active CellContext bound to current plugin invocation thread");
+            throw new IllegalStateException("No active SiteContext bound to current plugin invocation thread");
         }
         return ctx;
     }
 
     @Override
-    public String getCellId() {
-        return delegate().getCellId();
+    public String getSiteId() {
+        return delegate().getSiteId();
     }
 
     @Override
     public SemanticVersion getSdkVersion() {
-        CellContext ctx = current.get();
+        SiteContext ctx = current.get();
         return ctx != null ? ctx.getSdkVersion() : SdkVersion.current();
     }
 
     @Override
     public Optional<SemanticVersion> getEngineVersion() {
-        CellContext ctx = current.get();
+        SiteContext ctx = current.get();
         return ctx != null ? ctx.getEngineVersion() : Optional.empty();
     }
 
@@ -114,23 +114,23 @@ final class ThreadLocalCellContext implements CellContext {
     }
 
     @Override
-    public CellResponse callRemoteCell(String cellUri, String function, Object payload) {
-        return delegate().callRemoteCell(cellUri, function, payload);
+    public SiteResponse callRemoteSite(String siteUri, String function, Object payload) {
+        return delegate().callRemoteSite(siteUri, function, payload);
     }
 
     @Override
-    public CellResponse callEndpoint(String method, String cellUri, Map<String, String> queryParams, Object payload) {
-        return delegate().callEndpoint(method, cellUri, queryParams, payload);
+    public SiteResponse callEndpoint(String method, String siteUri, Map<String, String> queryParams, Object payload) {
+        return delegate().callEndpoint(method, siteUri, queryParams, payload);
     }
 
     @Override
-    public CellResponse callEndpoint(String method, String cellUri, Object payload) {
-        return delegate().callEndpoint(method, cellUri, payload);
+    public SiteResponse callEndpoint(String method, String siteUri, Object payload) {
+        return delegate().callEndpoint(method, siteUri, payload);
     }
 
     @Override
-    public CellResponse getEndpoint(String cellUri, Map<String, String> queryParams) {
-        return delegate().getEndpoint(cellUri, queryParams);
+    public SiteResponse getEndpoint(String siteUri, Map<String, String> queryParams) {
+        return delegate().getEndpoint(siteUri, queryParams);
     }
 
     @Override
@@ -140,7 +140,7 @@ final class ThreadLocalCellContext implements CellContext {
 
     @Override
     public Optional<String> getActiveTransactionId() {
-        CellContext ctx = current.get();
+        SiteContext ctx = current.get();
         return ctx != null ? ctx.getActiveTransactionId() : Optional.empty();
     }
 }

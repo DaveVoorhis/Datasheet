@@ -25,7 +25,7 @@ class ReportCodeBehindSdkTest {
         }
 
         @Override
-        public void onAttach(CellContext context) {
+        public void onAttach(SiteContext context) {
         }
 
         @SuppressWarnings("unused")

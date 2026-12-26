@@ -10,7 +10,7 @@ import {
 import { createColumnDragController, createColumnDragHandle } from "./grid-col-dnd.js";
 import { apiJson } from "./api.js";
 import { reloadActiveViewRows } from "./views-loader.js";
-import { loadCellInfo } from "./sidebar.js";
+import { loadSiteInfo } from "./sidebar.js";
 import { createToolbarCodeEditor } from "./cm-toolbar.js";
 
 /** @type {any} */
@@ -63,7 +63,7 @@ function ensureSqlEditor() {
 }
 
 export async function openSqlSessionWithQuery(sqlText, { datasourceId = null, run = false } = {}) {
-    const dbList = state.cellInfo?.datasources || [];
+    const dbList = state.siteInfo?.datasources || [];
     const targetDb = datasourceId || sqlSessionState.datasourceId || dbList[0]?.id || null;
     if (!targetDb) {
         showBanner("error", "No SQL datasource available to run SQL.");
@@ -125,7 +125,7 @@ export function setSqlSessionStatus(type, text) {
 
 export function updateSqlSessionHeaderUi(sessionInfo = null) {
     const dbId = sqlSessionState.datasourceId;
-    const dsSummary = (state.cellInfo?.datasources || []).find(d => d.id === dbId) || null;
+    const dsSummary = (state.siteInfo?.datasources || []).find(d => d.id === dbId) || null;
     const info = sessionInfo || (dbId ? sqlSessionState.sessionsByDb[dbId] : null);
     if (els.sqlSessionTitle) {
         els.sqlSessionTitle.textContent = dbId ? `SQL Session — ${dbId}` : "SQL Session";
@@ -158,7 +158,7 @@ export function quoteSqlIdentifier(name) {
 export function renderSqlSessionTablesStrip(dbId) {
     if (!els.sqlSessionTablesStrip) return;
     els.sqlSessionTablesStrip.innerHTML = "";
-    const ds = (state.cellInfo?.datasources || []).find(d => d.id === dbId);
+    const ds = (state.siteInfo?.datasources || []).find(d => d.id === dbId);
     const tables = ds?.tables || [];
     const label = document.createElement("span");
     label.className = "sql-session-tables-label";
@@ -205,8 +205,8 @@ export function renderSqlSessionHistorySelect(dbId) {
     });
 }
 
-export function syncSqlSessionUiFromCellInfo() {
-    const dbList = state.cellInfo?.datasources || [];
+export function syncSqlSessionUiFromSiteInfo() {
+    const dbList = state.siteInfo?.datasources || [];
     if (els.sqlSessionDbSelect) {
         els.sqlSessionDbSelect.innerHTML = "";
         for (const ds of dbList) {
@@ -514,7 +514,7 @@ export function renderActiveSqlStatementResult() {
 }
 
 export async function openSqlSessionPanel(datasourceId = null) {
-    const dbList = state.cellInfo?.datasources || [];
+    const dbList = state.siteInfo?.datasources || [];
     if (dbList.length === 0) {
         showBanner("error", "Connect a SQL database first before opening a SQL session.");
         return false;
@@ -527,7 +527,7 @@ export async function openSqlSessionPanel(datasourceId = null) {
 
     sqlSessionState.datasourceId = matched.id;
     sqlSessionState.dataChangedSinceOpen = false;
-    syncSqlSessionUiFromCellInfo();
+    syncSqlSessionUiFromSiteInfo();
     renderSqlSessionHistorySelect(matched.id);
 
     const editor = ensureSqlEditor();
@@ -650,7 +650,7 @@ export async function executeSqlSessionQuery({ selectionOnly = false } = {}) {
         renderActiveSqlStatementResult();
 
         if (data.schemaChanged) {
-            await loadCellInfo({ autoOpenDefault: false });
+            await loadSiteInfo({ autoOpenDefault: false });
         }
     } finally {
         sqlSessionState.executing = false;

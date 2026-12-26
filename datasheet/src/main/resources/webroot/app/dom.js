@@ -19,7 +19,7 @@ export const els = {
     dsLocationGoBtn: document.getElementById("ds-location-go-btn"),
     pwaInstallBtn: document.getElementById("pwa-install-btn"),
     themeToggle: document.getElementById("theme-toggle"),
-    cellBadge: document.getElementById("cell-badge"),
+    siteBadge: document.getElementById("site-badge"),
     engineVersionBadge: document.getElementById("engine-version-badge"),
     authStatusBtn: document.getElementById("auth-status-btn"),
     datasheetSelect: document.getElementById("datasheet-select"),

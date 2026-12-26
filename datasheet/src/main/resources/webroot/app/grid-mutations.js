@@ -364,7 +364,7 @@ export async function commitSingleInsert(tempId) {
     }
     updateCommitButton();
     if (kind === "system" || kind === "endpoints" || kind === "form-ds" || kind === "app-ds" || kind === "report-ds") {
-        await appActions.loadCellInfo();
+        await appActions.loadSiteInfo();
     }
     await appActions.reloadActiveViewRows();
     showBanner("ok", `Inserted row into ${id} / ${table}.`);
@@ -439,7 +439,7 @@ export async function executeDeleteRow(pkVal) {
     }
     updateCommitButton();
     if (kind === "system" || kind === "endpoints" || kind === "form-ds" || kind === "app-ds" || kind === "report-ds") {
-        await appActions.loadCellInfo();
+        await appActions.loadSiteInfo();
     }
     await appActions.reloadActiveViewRows();
     showBanner("ok", `Deleted row '${pkVal}'.`);
@@ -534,7 +534,7 @@ export async function deleteSelectedRows() {
     }
 
     if ((kind === "system" || kind === "endpoints" || kind === "form-ds" || kind === "app-ds" || kind === "report-ds") && deletedCount > 0) {
-        await appActions.loadCellInfo();
+        await appActions.loadSiteInfo();
     }
     await appActions.reloadActiveViewRows();
 
@@ -729,12 +729,12 @@ export async function commitDirtyEdits() {
     }
 
     if ((kind === "system" || kind === "endpoints" || kind === "form-ds" || kind === "app-ds" || kind === "report-ds") && (updatedCount > 0 || insertedCount > 0)) {
-        await appActions.loadCellInfo();
+        await appActions.loadSiteInfo();
     }
     await appActions.reloadActiveViewRows();
 
     if (errors.length > 0) {
-        showBanner("error", `Blocked by Cell Logic — ${errors.join("; ")}`);
+        showBanner("error", `Blocked by Datasheet Logic — ${errors.join("; ")}`);
     } else if (updatedCount > 0 || insertedCount > 0 || reloadedAny) {
         const parts = [];
         if (updatedCount > 0) parts.push(`committed ${updatedCount} row update(s)`);

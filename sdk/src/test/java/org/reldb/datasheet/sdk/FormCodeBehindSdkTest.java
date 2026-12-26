@@ -29,7 +29,7 @@ class FormCodeBehindSdkTest {
         }
 
         @Override
-        public void onAttach(CellContext context) {
+        public void onAttach(SiteContext context) {
         }
 
         @Override

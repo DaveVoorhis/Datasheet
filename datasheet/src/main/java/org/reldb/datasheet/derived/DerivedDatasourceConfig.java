@@ -15,7 +15,7 @@ import java.util.Map;
 /**
  * Declarative definition of a derived View produced from one or more existing datasources.
  *
- * <p>Mounted in the Cell under datasource {@value #DATASOURCE_ID} ({@code ds://<cellId>/views/<id>})
+ * <p>Mounted in the Site under datasource {@value #DATASOURCE_ID} ({@code ds://<siteId>/views/<id>})
  * and backed either by live on-demand query evaluation or a persisted SQLite materialization
  * that can be refreshed and optionally edited.</p>
  */

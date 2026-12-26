@@ -9,9 +9,9 @@ import com.microsoft.playwright.Playwright;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.iam.JwtVerifier;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -45,7 +45,7 @@ class MultiActiveDatasheetsIntegrationTest {
         Path betaDb = tempDir.resolve("beta-main.db");
 
         // Phase 1: Create alpha & beta with identical datasource/table/endpoint/app names, cross-link, peers, legacy 404, SSE isolation
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("multi-cell", "127.0.0.1", 0, cellDir, false, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("multi-cell", "127.0.0.1", 0, cellDir, false, null));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -112,7 +112,7 @@ class MultiActiveDatasheetsIntegrationTest {
 
             // 4. Per-datasheet peer isolation
             postJson(http, baseUrl + "/datasheets/alpha/api/v1/peers", 201, Map.of(
-                    "cellId", "peer-alpha-only",
+                    "siteId", "peer-alpha-only",
                     "baseUrl", "http://127.0.0.1:19999"));
             JsonNode alphaPeers = getJson(http, baseUrl + "/datasheets/alpha/api/v1/peers");
             JsonNode betaPeers = getJson(http, baseUrl + "/datasheets/beta/api/v1/peers");
@@ -143,7 +143,7 @@ class MultiActiveDatasheetsIntegrationTest {
         }
 
         // Phase 2: Restart and verify lazy loading on startup + unload/reload
-        try (CellEngineServer restarted = new CellEngineServer(new CellConfig("multi-cell", "127.0.0.1", 0, cellDir, false, null));
+        try (SiteEngineServer restarted = new SiteEngineServer(new SiteConfig("multi-cell", "127.0.0.1", 0, cellDir, false, null));
              HttpClient http = HttpClient.newHttpClient()) {
             restarted.start();
             String baseUrl = "http://127.0.0.1:" + restarted.getActualPort();
@@ -172,7 +172,7 @@ class MultiActiveDatasheetsIntegrationTest {
         }
 
         // Phase 3: Playwright two-tab simultaneous viewing + independent switch + full ds:// location bar URIs
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("multi-cell", "127.0.0.1", 0, cellDir, false, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("multi-cell", "127.0.0.1", 0, cellDir, false, null));
              Playwright playwright = Playwright.create();
              Browser browser = playwright.chromium().launch(new BrowserType.LaunchOptions().setHeadless(true))) {
             server.start();
@@ -217,9 +217,9 @@ class MultiActiveDatasheetsIntegrationTest {
     @Test
     void enforcesIamIsolationAcrossMultipleDatasheets(@TempDir Path tempDir) throws Exception {
         String secret = "multi-datasheet-iam-secret-key-at-least-32-bytes";
-        CellConfig cfg = new CellConfig("iam-multi-cell", "127.0.0.1", 0, tempDir, false, null)
+        SiteConfig cfg = new SiteConfig("iam-multi-cell", "127.0.0.1", 0, tempDir, false, null)
                 .withAuth(true, secret, null, null, null, null);
-        try (CellEngineServer server = new CellEngineServer(cfg);
+        try (SiteEngineServer server = new SiteEngineServer(cfg);
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -227,7 +227,7 @@ class MultiActiveDatasheetsIntegrationTest {
             String adminToken = JwtVerifier.signHs256(secret, Map.of(
                     "sub", "admin",
                     "exp", exp,
-                    "roles", List.of("cell-admin")));
+                    "roles", List.of("site-admin")));
             String alphaToken = JwtVerifier.signHs256(secret, Map.of(
                     "sub", "alpha-user",
                     "exp", exp,

@@ -3,7 +3,7 @@ import { actions as appActions } from "./actions.js";
 import { state } from "./state.js";
 import { confirmDestructiveAction, escapeHtml, populateDatasheetTypeSelect } from "./utils.js";
 import { apiJson } from "./api.js";
-import { loadCellInfo } from "./sidebar.js";
+import { loadSiteInfo } from "./sidebar.js";
 
 export function setTypesStatus(kind, message) {
     if (!els.typesStatus) return;
@@ -29,7 +29,7 @@ export function renderDatasheetTypesPanel() {
         info.className = "type-card-info";
         const badges = [`<span class="ds-badge">${escapeHtml(t.baseType || "STRING")}</span>`];
         if (t.builtIn) badges.push(`<span class="ds-badge">Built-in</span>`);
-        else if (t.sourceUri && t.sourceCellId && t.sourceCellId !== state.cellInfo?.cellId) badges.push(`<span class="ds-badge ok">Linked ds://</span>`);
+        else if (t.sourceUri && (t.sourceSiteId || t.sourceCellId) && (t.sourceSiteId || t.sourceCellId) !== state.siteInfo?.siteId) badges.push(`<span class="ds-badge ok">Linked ds://</span>`);
         else if (t.pluginRef) badges.push(`<span class="ds-badge ok">Plugin</span>`);
         else badges.push(`<span class="ds-badge">Declarative</span>`);
         if (t.shareable) badges.push(`<span class="ds-badge ok">Shared</span>`);
@@ -146,7 +146,7 @@ export async function registerCustomTypeFromUi() {
     if (els.typeEnumInput) els.typeEnumInput.value = "";
     if (els.typePlaceholderInput) els.typePlaceholderInput.value = "";
     setTypesStatus("ok", `Registered Datasheet type '${res.data?.type?.name || name}'.`);
-    await Promise.all([refreshDatasheetTypes(), loadCellInfo({ autoOpenDefault: false })]);
+    await Promise.all([refreshDatasheetTypes(), loadSiteInfo({ autoOpenDefault: false })]);
 }
 
 export async function toggleShareDatasheetType(name, shareable) {
@@ -162,7 +162,7 @@ export async function toggleShareDatasheetType(name, shareable) {
         return;
     }
     setTypesStatus("ok", `${shareable ? "Shared" : "Unshared"} type '${name}'.`);
-    await Promise.all([refreshDatasheetTypes(), loadCellInfo({ autoOpenDefault: false })]);
+    await Promise.all([refreshDatasheetTypes(), loadSiteInfo({ autoOpenDefault: false })]);
 }
 
 export async function removeDatasheetType(name) {
@@ -180,7 +180,7 @@ export async function removeDatasheetType(name) {
         return;
     }
     setTypesStatus("ok", `Removed Datasheet type '${name}'.`);
-    await Promise.all([refreshDatasheetTypes(), loadCellInfo({ autoOpenDefault: false })]);
+    await Promise.all([refreshDatasheetTypes(), loadSiteInfo({ autoOpenDefault: false })]);
 }
 
 export async function testCustomTypeValueFromUi() {
@@ -229,7 +229,7 @@ export async function discoverPeerTypesFromUi() {
         chip.className = "btn-mini";
         chip.textContent = `Use ${t.name} (${t.baseType})`;
         chip.addEventListener("click", () => {
-            if (els.typeLinkUri) els.typeLinkUri.value = t.sourceUri || `ds://${t.sourceCellId}/types/${t.name}`;
+            if (els.typeLinkUri) els.typeLinkUri.value = t.sourceUri || `ds://${t.sourceSiteId || t.sourceCellId}/types/${t.name}`;
         });
         els.typePeerDiscovered.appendChild(chip);
     }
@@ -256,7 +256,7 @@ export async function linkPeerTypeFromUi() {
         return;
     }
     setTypesStatus("ok", `Linked remote type '${res.data?.type?.name}'.`);
-    await Promise.all([refreshDatasheetTypes(), loadCellInfo({ autoOpenDefault: false })]);
+    await Promise.all([refreshDatasheetTypes(), loadSiteInfo({ autoOpenDefault: false })]);
 }
 
 export function wireTypesModalEvents() {

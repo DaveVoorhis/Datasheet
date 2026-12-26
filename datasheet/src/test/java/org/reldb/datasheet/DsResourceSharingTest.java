@@ -7,18 +7,18 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.execution.PluginHook;
 import org.reldb.datasheet.git.GitGridSchemas;
-import org.reldb.datasheet.peer.CellRegistry;
-import org.reldb.datasheet.peer.PeerCellClient;
+import org.reldb.datasheet.peer.SiteRegistry;
+import org.reldb.datasheet.peer.PeerSiteClient;
 import org.reldb.datasheet.rest.RestDatasourceConfig;
 import org.reldb.datasheet.rest.RestResourceMapping;
 import org.reldb.datasheet.sdk.ActionResponse;
-import org.reldb.datasheet.sdk.CellResponse;
+import org.reldb.datasheet.sdk.SiteResponse;
 import org.reldb.datasheet.sdk.QueryResult;
 import org.reldb.datasheet.sdk.TableMetadata;
-import org.reldb.datasheet.sdk.http.RestCellContext;
+import org.reldb.datasheet.sdk.http.RestSiteContext;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -40,25 +40,25 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 /**
  * End-to-end tests for exposing datasources as named {@code ds://} URI resources
- * and bringing external {@code ds://} resources into a Datasheet Cell.
+ * and bringing external {@code ds://} resources into a Datasheet Site.
  */
 class DsResourceSharingTest {
 
     @Test
     void exposesSqlRestGitResourcesWithPolicyControlsAndMountsAcrossCells(@TempDir Path tempDir) throws Exception {
-        Path cellADir = tempDir.resolve("cell-a");
-        Path cellBDir = tempDir.resolve("cell-b");
+        Path cellADir = tempDir.resolve("site-a");
+        Path cellBDir = tempDir.resolve("site-b");
 
-        CellConfig configA = new CellConfig("cell-a", "127.0.0.1", 0, cellADir, true, null);
-        CellConfig configB = new CellConfig("cell-b", "127.0.0.1", 0, cellBDir, false, null);
+        SiteConfig configA = new SiteConfig("site-a", "127.0.0.1", 0, cellADir, true, null);
+        SiteConfig configB = new SiteConfig("site-b", "127.0.0.1", 0, cellBDir, false, null);
 
         try (MockOrdersServer mockOrders = new MockOrdersServer();
-             CellEngineServer cellA = new CellEngineServer(configA);
-             CellEngineServer cellB = new CellEngineServer(configB);
+             SiteEngineServer cellA = new SiteEngineServer(configA);
+             SiteEngineServer cellB = new SiteEngineServer(configB);
              HttpClient http = HttpClient.newHttpClient()) {
 
             cellA.start();
@@ -66,7 +66,7 @@ class DsResourceSharingTest {
             String baseA = "http://127.0.0.1:" + cellA.getActualPort();
             String baseB = "http://127.0.0.1:" + cellB.getActualPort();
 
-            // 1. Mount an external REST datasource on cell-a as well, so we can expose SQL, REST, and Git
+            // 1. Mount an external REST datasource on site-a as well, so we can expose SQL, REST, and Git
             RestDatasourceConfig restCfg = new RestDatasourceConfig(
                     "mock-crm",
                     mockOrders.baseUrl(),
@@ -93,7 +93,7 @@ class DsResourceSharingTest {
             HttpResponse<String> restReg = postJson(http, baseA + "/datasheets/default/api/v1/rest", restCfg);
             assertEquals(201, restReg.statusCode(), restReg.body());
 
-            // 2. Expose inventory on cell-a with table whitelist [Inventory]
+            // 2. Expose inventory on site-a with table whitelist [Inventory]
             HttpResponse<String> exposeSql = postJson(http, baseA + "/datasheets/default/api/v1/resources", Map.of(
                     "datasourceId", "inventory",
                     "resourceName", "inventory-feed",
@@ -104,7 +104,7 @@ class DsResourceSharingTest {
                     "enabled", true));
             assertEquals(201, exposeSql.statusCode(), exposeSql.body());
             JsonNode exposeSqlJson = JsonSupport.MAPPER.readTree(exposeSql.body());
-            assertEquals("ds://cell-a/datasheets/default/resources/inventory-feed", exposeSqlJson.get("resourceUri").asText());
+            assertEquals("ds://site-a/datasheets/default/resources/inventory-feed", exposeSqlJson.get("resourceUri").asText());
             assertEquals("SQL", exposeSqlJson.get("sourceKind").asText());
             assertFalse(exposeSqlJson.get("readOnly").asBoolean());
             assertTrue(exposeSqlJson.get("allowQuery").asBoolean());
@@ -118,20 +118,20 @@ class DsResourceSharingTest {
             HttpResponse<String> missingTable = get(http, baseA + "/datasheets/default/api/v1/resources/inventory-feed/tables/SecretTable/schema");
             assertEquals(404, missingTable.statusCode(), missingTable.body());
 
-            // 3. Expose rest:mock-crm and git:code on cell-a
+            // 3. Expose rest:mock-crm and git:code on site-a
             HttpResponse<String> exposeRest = postJson(http, baseA + "/datasheets/default/api/v1/resources", Map.of(
                     "datasourceId", "rest:mock-crm",
                     "resourceName", "crm-orders",
                     "readOnly", false));
             assertEquals(201, exposeRest.statusCode(), exposeRest.body());
-            assertEquals("ds://cell-a/datasheets/default/resources/crm-orders",
+            assertEquals("ds://site-a/datasheets/default/resources/crm-orders",
                     JsonSupport.MAPPER.readTree(exposeRest.body()).get("resourceUri").asText());
 
             HttpResponse<String> exposeGit = postJson(http, baseA + "/datasheets/default/api/v1/resources", Map.of(
                     "datasourceId", "git:code",
                     "resourceName", "logic-repo"));
             assertEquals(201, exposeGit.statusCode(), exposeGit.body());
-            assertEquals("ds://cell-a/datasheets/default/resources/logic-repo",
+            assertEquals("ds://site-a/datasheets/default/resources/logic-repo",
                     JsonSupport.MAPPER.readTree(exposeGit.body()).get("resourceUri").asText());
 
             // Git defaults allowQuery=false (403) and Commits table is read-only (403)
@@ -171,32 +171,32 @@ class DsResourceSharingTest {
             assertEquals(200, reenableRes.statusCode(), reenableRes.body());
             assertTrue(JsonSupport.MAPPER.readTree(reenableRes.body()).get("enabled").asBoolean());
 
-            // 4b. Peer discovery: cell-b discovers cell-a's exposed ds:// resources by baseUrl
+            // 4b. Peer discovery: site-b discovers site-a's exposed ds:// resources by baseUrl
             HttpResponse<String> discoverByUrl = postJson(http, baseB + "/datasheets/default/api/v1/ds/discover", Map.of(
                     "peerBaseUrl", baseA));
             assertEquals(200, discoverByUrl.statusCode(), discoverByUrl.body());
             JsonNode discoverJson = JsonSupport.MAPPER.readTree(discoverByUrl.body());
-            assertEquals("cell-a", discoverJson.get("cellId").asText());
+            assertEquals("site-a", discoverJson.get("siteId").asText());
             assertEquals(baseA, discoverJson.get("baseUrl").asText());
             assertTrue(discoverJson.get("exposedResources").size() >= 3);
-            assertTrue(discoverByUrl.body().contains("ds://cell-a/datasheets/default/resources/inventory-feed"));
-            assertTrue(discoverByUrl.body().contains("ds://cell-a/datasheets/default/resources/crm-orders"));
-            assertTrue(discoverByUrl.body().contains("ds://cell-a/datasheets/default/resources/logic-repo"));
+            assertTrue(discoverByUrl.body().contains("ds://site-a/datasheets/default/resources/inventory-feed"));
+            assertTrue(discoverByUrl.body().contains("ds://site-a/datasheets/default/resources/crm-orders"));
+            assertTrue(discoverByUrl.body().contains("ds://site-a/datasheets/default/resources/logic-repo"));
 
-            // Discovery also learned cell-a in CellRegistry, so discovery by cellId and ds:// URI works too
+            // Discovery also learned site-a in SiteRegistry, so discovery by cellId and ds:// URI works too
             HttpResponse<String> discoverById = postJson(http, baseB + "/datasheets/default/api/v1/ds/discover", Map.of(
-                    "peer", "cell-a"));
+                    "peer", "site-a"));
             assertEquals(200, discoverById.statusCode(), discoverById.body());
             assertTrue(JsonSupport.MAPPER.readTree(discoverById.body()).get("exposedResources").size() >= 3);
 
             HttpResponse<String> discoverByUri = postJson(http, baseB + "/datasheets/default/api/v1/ds/discover", Map.of(
-                    "peer", "ds://cell-a/datasheets/default/resources/inventory-feed"));
+                    "peer", "ds://site-a/datasheets/default/resources/inventory-feed"));
             assertEquals(200, discoverByUri.statusCode(), discoverByUri.body());
-            assertEquals("cell-a", JsonSupport.MAPPER.readTree(discoverByUri.body()).get("cellId").asText());
+            assertEquals("site-a", JsonSupport.MAPPER.readTree(discoverByUri.body()).get("siteId").asText());
 
-            // 5. Consumer cell-b previews and mounts ds://cell-a/resources/inventory-feed with peerBaseUrl
+            // 5. Consumer site-b previews and mounts ds://site-a/resources/inventory-feed with peerBaseUrl
             HttpResponse<String> previewRes = postJson(http, baseB + "/datasheets/default/api/v1/ds/preview", Map.of(
-                    "resourceUri", "ds://cell-a/datasheets/default/resources/inventory-feed",
+                    "resourceUri", "ds://site-a/datasheets/default/resources/inventory-feed",
                     "peerBaseUrl", baseA));
             assertEquals(200, previewRes.statusCode(), previewRes.body());
             JsonNode previewJson = JsonSupport.MAPPER.readTree(previewRes.body());
@@ -205,38 +205,38 @@ class DsResourceSharingTest {
             assertEquals("Inventory", previewJson.get("tables").get(0).asText());
 
             HttpResponse<String> linkRes = postJson(http, baseB + "/datasheets/default/api/v1/ds", Map.of(
-                    "resourceUri", "ds://cell-a/datasheets/default/resources/inventory-feed",
+                    "resourceUri", "ds://site-a/datasheets/default/resources/inventory-feed",
                     "peerBaseUrl", baseA));
             assertEquals(201, linkRes.statusCode(), linkRes.body());
             JsonNode linkJson = JsonSupport.MAPPER.readTree(linkRes.body());
             assertEquals("linked", linkJson.get("status").asText());
             assertEquals("ds:inventory-feed", linkJson.get("datasourceId").asText());
 
-            // Subsequent mounts to cell-a omit peerBaseUrl because CellRegistry learned cell-a's baseUrl
+            // Subsequent mounts to site-a omit peerBaseUrl because SiteRegistry learned site-a's baseUrl
             HttpResponse<String> mountRestRes = postJson(http, baseB + "/datasheets/default/api/v1/ds", Map.of(
-                    "resourceUri", "ds://cell-a/datasheets/default/resources/crm-orders",
+                    "resourceUri", "ds://site-a/datasheets/default/resources/crm-orders",
                     "id", "remote-crm"));
             assertEquals(201, mountRestRes.statusCode(), mountRestRes.body());
             HttpResponse<String> mountGitRes = postJson(http, baseB + "/datasheets/default/api/v1/ds", Map.of(
-                    "resourceUri", "ds://cell-a/datasheets/default/resources/logic-repo",
+                    "resourceUri", "ds://site-a/datasheets/default/resources/logic-repo",
                     "id", "remote-logic"));
             assertEquals(201, mountGitRes.statusCode(), mountGitRes.body());
 
             // Direct unexposed ds:// URIs (table-level & rest: level) also work cleanly
             HttpResponse<String> mountDirectTable = postJson(http, baseB + "/datasheets/default/api/v1/ds", Map.of(
-                    "resourceUri", "ds://cell-a/datasheets/default/inventory/Inventory",
+                    "resourceUri", "ds://site-a/datasheets/default/inventory/Inventory",
                     "id", "direct-inv"));
             assertEquals(201, mountDirectTable.statusCode(), mountDirectTable.body());
             HttpResponse<String> mountDirectRest = postJson(http, baseB + "/datasheets/default/api/v1/ds", Map.of(
-                    "resourceUri", "ds://cell-a/datasheets/default/rest:mock-crm/Orders",
+                    "resourceUri", "ds://site-a/datasheets/default/rest:mock-crm/Orders",
                     "id", "direct-crm"));
             assertEquals(201, mountDirectRest.statusCode(), mountDirectRest.body());
 
-            // Check /datasheets/default/api/v1/info reflects dsDatasources on cell-b
+            // Check /datasheets/default/api/v1/info reflects dsDatasources on site-b
             JsonNode infoB = JsonSupport.MAPPER.readTree(get(http, baseB + "/datasheets/default/api/v1/info").body());
             assertEquals(5, infoB.get("dsDatasources").size());
 
-            // 6. Schema introspection, pagination/sorting/filtering, and CRUD on cell-b's ds:inventory-feed
+            // 6. Schema introspection, pagination/sorting/filtering, and CRUD on site-b's ds:inventory-feed
             HttpResponse<String> schemaBRes = get(http, baseB + "/datasheets/default/api/v1/ds/inventory-feed/tables/Inventory/schema");
             assertEquals(200, schemaBRes.statusCode(), schemaBRes.body());
             TableMetadata schemaB = JsonSupport.MAPPER.readValue(schemaBRes.body(), TableMetadata.class);
@@ -251,20 +251,20 @@ class DsResourceSharingTest {
             assertEquals(250.0, ((Number) sortedRows.getRows().getFirst().get("price")).doubleValue(), 0.001);
             assertTrue(sortedRows.getPageInfo().hasMore());
 
-            // Remote PriceGuardPlugin validation rejection (422) propagates cleanly through consumer cell-b
+            // Remote PriceGuardPlugin validation rejection (422) propagates cleanly through consumer site-b
             HttpResponse<String> badPatch = patchJson(http,
                     baseB + "/datasheets/default/api/v1/ds/inventory-feed/tables/Inventory/rows/1",
                     Map.of("price", 120.0));
             assertEquals(422, badPatch.statusCode(), badPatch.body());
             assertTrue(badPatch.body().contains("20%"), badPatch.body());
 
-            // Valid update propagates through cell-b -> cell-a SQLite
+            // Valid update propagates through site-b -> site-a SQLite
             HttpResponse<String> okPatch = patchJson(http,
                     baseB + "/datasheets/default/api/v1/ds/inventory-feed/tables/Inventory/rows/1",
                     Map.of("stock", 88));
             assertEquals(200, okPatch.statusCode(), okPatch.body());
 
-            // Insert and delete via cell-b ds:inventory-feed
+            // Insert and delete via site-b ds:inventory-feed
             HttpResponse<String> inserted = postJson(http,
                     baseB + "/datasheets/default/api/v1/ds/inventory-feed/tables/Inventory/rows",
                     Map.of("sku", "SKU-777", "name", "Remote Sensor", "category", "IoT", "price", 30.0, "stock", 10, "status", "Active"));
@@ -272,7 +272,7 @@ class DsResourceSharingTest {
             String insertedId = JsonSupport.MAPPER.readTree(inserted.body()).path("row").path("id").asText();
             assertFalse(insertedId.isBlank());
 
-            // Install PriceGuardPlugin into blank consumer cell-b's code/ workspace before registering local hook
+            // Install PriceGuardPlugin into blank consumer site-b's code/ workspace before registering local hook
             String pgSource;
             try (var in = DsResourceSharingTest.class.getResourceAsStream(
                     "/demo-code/java/src/main/java/org/reldb/datasheet/workspace/hooks/PriceGuardPlugin.java")) {
@@ -289,7 +289,7 @@ class DsResourceSharingTest {
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, putPg.statusCode(), putPg.body());
 
-            // Register a local hook on cell-b targeting "ds:inventory-feed"
+            // Register a local hook on site-b targeting "ds:inventory-feed"
             // to prove consumer Cell hooks also guard ds: mutations (and appear in schema attachedPlugins)
             PluginHook consumerHook = new PluginHook(
                     "hook-local-price-guard",
@@ -312,8 +312,8 @@ class DsResourceSharingTest {
             assertEquals(1, queryResult.rowCount());
             assertEquals(10, ((Number) queryResult.getRows().getFirst().get("stock")).intValue());
 
-            // RestCellContext targeting "ds:inventory-feed" on cell-b
-            RestCellContext sdkCtx = new RestCellContext("sdk-worker", baseB + "/datasheets/default", "ds:inventory-feed");
+            // RestSiteContext targeting "ds:inventory-feed" on site-b
+            RestSiteContext sdkCtx = new RestSiteContext("sdk-worker", baseB + "/datasheets/default", "ds:inventory-feed");
             TableMetadata ctxMeta = sdkCtx.getTableMetadata("Inventory");
             assertEquals("Inventory", ctxMeta.tableName());
             QueryResult ctxQueryDefault = sdkCtx.executeQuery("SELECT sku, stock FROM Inventory WHERE sku = ?", new Object[]{"SKU-1001"});
@@ -347,21 +347,21 @@ class DsResourceSharingTest {
             assertTrue(gitRowsRes.body().contains("PriceGuardPlugin.java"));
             assertTrue(gitRowsRes.body().contains("endpoints.json"));
 
-            // PeerCellClient direct ds://<cell>/resources/... routing
-            CellRegistry adHocRegistry = new CellRegistry();
-            adHocRegistry.register("cell-a", baseA);
-            try (PeerCellClient peerClient = new PeerCellClient(adHocRegistry, "test-client", null)) {
-                CellResponse peerRows = peerClient.callEndpoint("GET", "ds://cell-a/datasheets/default/resources/inventory-feed/Inventory", Map.of(), null, null);
-                assertTrue(peerRows.success(), "Expected PeerCellClient resource GET to succeed: " + peerRows.error());
+            // PeerSiteClient direct ds://<cell>/resources/... routing
+            SiteRegistry adHocRegistry = new SiteRegistry();
+            adHocRegistry.register("site-a", baseA);
+            try (PeerSiteClient peerClient = new PeerSiteClient(adHocRegistry, "test-client", null)) {
+                SiteResponse peerRows = peerClient.callEndpoint("GET", "ds://site-a/datasheets/default/resources/inventory-feed/Inventory", Map.of(), null, null);
+                assertTrue(peerRows.success(), "Expected PeerSiteClient resource GET to succeed: " + peerRows.error());
                 assertNotNull(peerRows.body());
 
-                CellResponse peerQuery = peerClient.callEndpoint(
+                SiteResponse peerQuery = peerClient.callEndpoint(
                         "POST",
-                        "ds://cell-a/datasheets/default/resources/inventory-feed/query",
+                        "ds://site-a/datasheets/default/resources/inventory-feed/query",
                         Map.of(),
                         Map.of("sql", "SELECT COUNT(*) AS cnt FROM Inventory"),
                         null);
-                assertTrue(peerQuery.success(), "Expected PeerCellClient resource query to succeed: " + peerQuery.error());
+                assertTrue(peerQuery.success(), "Expected PeerSiteClient resource query to succeed: " + peerQuery.error());
             }
 
             // Producer switches inventory-feed to readOnly -> consumer refreshes & sees readOnly=true, writes blocked (403)

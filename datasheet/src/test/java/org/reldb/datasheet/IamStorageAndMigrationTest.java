@@ -3,7 +3,7 @@ package org.reldb.datasheet;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.iam.IamAction;
 import org.reldb.datasheet.iam.IamApiToken;
 import org.reldb.datasheet.iam.IamAuditEvent;
@@ -20,7 +20,7 @@ import org.reldb.datasheet.iam.IamStorageConfig;
 import org.reldb.datasheet.iam.IamUser;
 import org.reldb.datasheet.iam.IamUserIdentity;
 import org.reldb.datasheet.iam.IdentityProviderConfig;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -59,7 +59,7 @@ class IamStorageAndMigrationTest {
         long now = System.currentTimeMillis();
         Map<String, Object> status = repo.getStorageStatus();
         assertEquals(expectedDialect, status.get("dialect"));
-        assertTrue(repo.findRoleByName(IamRepository.CELL_ADMIN_ROLE_NAME).isPresent());
+        assertTrue(repo.findRoleByName(IamRepository.SITE_ADMIN_ROLE_NAME).isPresent());
 
         IdentityProviderConfig savedProv = repo.upsertProvider(new IdentityProviderConfig(
                 "keycloak-dev",
@@ -76,7 +76,7 @@ class IamStorageAndMigrationTest {
                 IdentityProviderConfig.ProvisioningMode.JIT_ACTIVE,
                 true,
                 List.of("viewer"),
-                Map.of("corp-admin", List.of("cell-admin")),
+                Map.of("corp-admin", List.of("site-admin")),
                 Map.of("preset", "keycloak"),
                 now, now));
         assertEquals("***", savedProv.redactedCopy().clientSecret());
@@ -167,11 +167,11 @@ class IamStorageAndMigrationTest {
             assertTrue(report.totalRowsCopied() >= 6L);
         }
 
-        // Start a CellEngineServer backed directly by the migrated H2 PostgreSQL-mode IAM DB
-        CellConfig h2ServerCfg = new CellConfig("cell-h2-iam", "127.0.0.1", 0, tempDir.resolve("h2-cell"), false, null)
+        // Start a SiteEngineServer backed directly by the migrated H2 PostgreSQL-mode IAM DB
+        SiteConfig h2ServerCfg = new SiteConfig("cell-h2-iam", "127.0.0.1", 0, tempDir.resolve("h2-cell"), false, null)
                 .withAuth(true, "shared-secret-key-at-least-32-bytes-long", null, null, null, null)
                 .withIamStorage(IamStorageConfig.defaults().withJdbc(targetH2Url, "sa", "", "org.h2.Driver", 4));
-        try (CellEngineServer server = new CellEngineServer(h2ServerCfg)) {
+        try (SiteEngineServer server = new SiteEngineServer(h2ServerCfg)) {
             server.start();
             IamRepository migratedRepo = server.getIamService().getRepository();
             assertEquals("H2", migratedRepo.getDialect().name());
@@ -229,10 +229,10 @@ class IamStorageAndMigrationTest {
         String sharedH2 = "jdbc:h2:mem:iam_coh_" + UUID.randomUUID().toString().replace("-", "")
                 + ";MODE=PostgreSQL;DB_CLOSE_DELAY=-1";
         IamStorageConfig storage = IamStorageConfig.defaults().withJdbc(sharedH2, "sa", "", "org.h2.Driver", 4);
-        CellConfig cfgA = new CellConfig("node-a", "127.0.0.1", 0, tempDir.resolve("node-a"), false, null)
+        SiteConfig cfgA = new SiteConfig("node-a", "127.0.0.1", 0, tempDir.resolve("node-a"), false, null)
                 .withAuth(true, "node-shared-secret-key-at-least-32-bytes", null, null, null, null)
                 .withIamStorage(storage);
-        CellConfig cfgB = new CellConfig("node-b", "127.0.0.1", 0, tempDir.resolve("node-b"), false, null)
+        SiteConfig cfgB = new SiteConfig("node-b", "127.0.0.1", 0, tempDir.resolve("node-b"), false, null)
                 .withAuth(true, "node-shared-secret-key-at-least-32-bytes", null, null, null, null)
                 .withIamStorage(storage);
 
@@ -256,5 +256,39 @@ class IamStorageAndMigrationTest {
             assertFalse(svcB.hasDatasourcePermission(analyst, "inventory", IamAction.READ),
                     "Instance B should observe revocation after policy_version bump");
         }
+    }
+
+    @Test
+    void liquibaseIam003RenamesLegacyCellAdminRoleWithoutChecksumError(@TempDir Path tempDir) throws Exception {
+        Path dbDir = tempDir.resolve("legacy-iam");
+        // Seed initial schema (runs iam-001, iam-002, iam-003)
+        try (IamRepository initial = new IamRepository(dbDir, IamStorageConfig.defaults())) {
+            assertEquals("site-admin", initial.findRoleByName("site-admin").orElseThrow().name());
+            assertEquals("role_cell_admin", initial.findRoleByName("cell-admin").orElseThrow().id());
+        }
+
+        // Roll DATABASECHANGELOG back to pre-iam-003 state with legacy 'cell-admin' role name
+        Path sqliteFile = dbDir.resolve("iam.db");
+        try (java.sql.Connection conn = java.sql.DriverManager.getConnection("jdbc:sqlite:" + sqliteFile);
+             java.sql.Statement st = conn.createStatement()) {
+            st.executeUpdate("UPDATE iam_roles SET name = 'cell-admin' WHERE id = 'role_cell_admin'");
+            st.executeUpdate("DELETE FROM DATABASECHANGELOG WHERE ID = 'iam-003-rename-admin-role-to-site-admin'");
+        }
+
+        // Reopen repository — Liquibase must apply iam-003 cleanly with no checksum failure
+        try (IamRepository upgraded = new IamRepository(dbDir, IamStorageConfig.defaults())) {
+            assertEquals("site-admin", upgraded.findRoleByName("site-admin").orElseThrow().name());
+            assertEquals("role_cell_admin", upgraded.findRoleByName("cell-admin").orElseThrow().id());
+        }
+
+        // Verify legacy 'cell-admin' role claim is recognized as admin by JwtVerifier
+        String secret = "legacy-role-secret-at-least-32-bytes-long";
+        String jwt = org.reldb.datasheet.iam.JwtVerifier.signHs256(secret, Map.of(
+                "sub", "legacy-admin",
+                "roles", List.of("cell-admin"),
+                "exp", (System.currentTimeMillis() / 1000L) + 300));
+        IamPrincipal verified = new org.reldb.datasheet.iam.JwtVerifier(secret, null, null, null, null).verify(jwt);
+        assertTrue(verified.admin());
+        assertTrue(verified.hasRole("cell-admin"));
     }
 }

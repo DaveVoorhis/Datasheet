@@ -8,7 +8,7 @@ import org.reldb.datasheet.catalog.AddColumnRequest;
 import org.reldb.datasheet.catalog.CreateTableRequest;
 import org.reldb.datasheet.catalog.JdbcDataService;
 import org.reldb.datasheet.catalog.SchemaIntrospector;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.type.DatasheetTypeService;
 import org.reldb.datasheet.sdk.DatasheetType;
 import org.reldb.datasheet.sdk.TableMetadata;
@@ -25,7 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 /**
  * End-to-end integration tests for:
@@ -43,22 +43,22 @@ class SchemaFkMigrationLookupTest {
             package org.reldb.datasheet.dynamic;
 
             import org.reldb.datasheet.sdk.ActionResponse;
-            import org.reldb.datasheet.sdk.CellContext;
-            import org.reldb.datasheet.sdk.CellPlugin;
+            import org.reldb.datasheet.sdk.SiteContext;
+            import org.reldb.datasheet.sdk.SitePlugin;
             import org.reldb.datasheet.sdk.LookupOption;
             import org.reldb.datasheet.sdk.TriggerEvent;
 
             import java.util.List;
             import java.util.Map;
 
-            public class RegionTierLookupPlugin implements CellPlugin {
+            public class RegionTierLookupPlugin implements SitePlugin {
                 @Override
                 public String getName() {
                     return "RegionTierLookupPlugin";
                 }
 
                 @Override
-                public void onAttach(CellContext context) {
+                public void onAttach(SiteContext context) {
                 }
 
                 @Override
@@ -84,8 +84,8 @@ class SchemaFkMigrationLookupTest {
 
     @Test
     void foreignKeysCascadeCompositeAndIntrospectionOnSqliteAndH2(@TempDir Path tempDir) throws Exception {
-        CellConfig config = new CellConfig("fk-cell", "127.0.0.1", 0, tempDir, true, null);
-        try (CellEngineServer server = new CellEngineServer(config);
+        SiteConfig config = new SiteConfig("fk-cell", "127.0.0.1", 0, tempDir, true, null);
+        try (SiteEngineServer server = new SiteEngineServer(config);
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -248,8 +248,8 @@ class SchemaFkMigrationLookupTest {
 
     @Test
     void implicitLiquibaseMigrationsArchiveRevertAuditPruneExportAndDeploySafely(@TempDir Path tempDir) throws Exception {
-        CellConfig config = new CellConfig("mig-cell", "127.0.0.1", 0, tempDir, true, null);
-        try (CellEngineServer server = new CellEngineServer(config);
+        SiteConfig config = new SiteConfig("mig-cell", "127.0.0.1", 0, tempDir, true, null);
+        try (SiteEngineServer server = new SiteEngineServer(config);
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -375,8 +375,8 @@ class SchemaFkMigrationLookupTest {
 
     @Test
     void automaticCompositeFkAndManualStaticTableCodeLookupsPersistInDatasheetManifest(@TempDir Path tempDir) throws Exception {
-        CellConfig config = new CellConfig("lkp-cell", "127.0.0.1", 0, tempDir, true, null);
-        try (CellEngineServer server = new CellEngineServer(config);
+        SiteConfig config = new SiteConfig("lkp-cell", "127.0.0.1", 0, tempDir, true, null);
+        try (SiteEngineServer server = new SiteEngineServer(config);
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -532,8 +532,8 @@ class SchemaFkMigrationLookupTest {
 
     @Test
     void mcpToolsSupportForeignKeysMigrationsAuditAndLookups(@TempDir Path tempDir) throws Exception {
-        CellConfig config = new CellConfig("mcp-fk-cell", "127.0.0.1", 0, tempDir, true, null);
-        try (CellEngineServer server = new CellEngineServer(config);
+        SiteConfig config = new SiteConfig("mcp-fk-cell", "127.0.0.1", 0, tempDir, true, null);
+        try (SiteEngineServer server = new SiteEngineServer(config);
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -629,8 +629,8 @@ class SchemaFkMigrationLookupTest {
         assertEquals("BYTEA", DatasheetTypeService.mapBaseSqlType(DatasheetType.BINARY, false, true, false));
         assertEquals("BLOB", DatasheetTypeService.mapBaseSqlType(DatasheetType.BINARY, true, false, false));
 
-        CellConfig config = new CellConfig("h2-bin-cell", "127.0.0.1", 0, tempDir, true, null);
-        try (CellEngineServer server = new CellEngineServer(config);
+        SiteConfig config = new SiteConfig("h2-bin-cell", "127.0.0.1", 0, tempDir, true, null);
+        try (SiteEngineServer server = new SiteEngineServer(config);
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();

@@ -18,7 +18,7 @@ The Datasheet -- Distributed, database-agnostic, editable grid and polyglot logi
    - On Linux: extract the archive and run ./Datasheet
    - On Windows: extract the archive and run Datasheet.exe
 
-   Starting Datasheet launches the Cell Engine HTTP server and opens the
+   Starting Datasheet launches the Site Engine HTTP server and opens the
    Grid UI in your default web browser (http://localhost:8080 by default).
    User workspaces are persisted under ~/.datasheet-data unless overridden
    with --data-dir or DATASHEET_DATA_DIR.
@@ -34,7 +34,7 @@ The Datasheet -- Distributed, database-agnostic, editable grid and polyglot logi
    --deploy-app <path>               Deploy a .dsapp.zip bundle on startup
    --host <addr>                     HTTP bind address (default: 127.0.0.1; use 0.0.0.0 for remote access)
    --port <port>                     HTTP listen port (default: 8080)
-   --cell-id <id>                    Cell identifier (default: local-cell)
+   --site-id <id>                    Site identifier (default: local-site; alias: --cell-id)
    --cors-origins <list>             Comma-separated allowed CORS and MCP HTTP origins
    --bootstrap / --no-bootstrap      Enable or disable seeding the demo workspace when empty
    --noopen / --open                 Disable or force opening the default web browser
@@ -49,7 +49,7 @@ The Datasheet -- Distributed, database-agnostic, editable grid and polyglot logi
    --iam-db-user <user>              IAM database username
    --iam-db-password <pass>          IAM database password
    --iam-db-driver <class>           IAM database JDBC driver class
-   --bootstrap-admin <id>            Bootstrap cell-admin email or provider:sub
+   --bootstrap-admin <id>            Bootstrap site-admin email or provider:sub
    --public-base-url <url>           External base URL for OAuth/OIDC callbacks
    --migrate-iam-db                  Migrate current IAM DB into --iam-target-url and exit
    --iam-target-url <url>            Target JDBC URL for --migrate-iam-db
@@ -88,10 +88,10 @@ the StandAloneServer archive:
    DatasheetMcp.sh / DatasheetMcp.cmd       MCP stdio server (--mcp-stdio)
    scripts/datasheet-backup.{sh,ps1}        Online/offline backup & retention scripts
    scripts/datasheet-restore.{sh,ps1}       Checksum inspection & restore scripts
-   scripts/datasheet-migrate.{sh,ps1}       Cell-to-Cell copy & migration scripts
+   scripts/datasheet-migrate.{sh,ps1}       Site-to-Site copy & migration scripts
 
 Drop additional JDBC driver JARs into the lib/ directory to make them
-available on the Cell Engine classpath automatically.
+available on the Site Engine classpath automatically.
 
 *** LICENSING NOTES ***
 

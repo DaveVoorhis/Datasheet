@@ -8,7 +8,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.api.JsonSupport;
 import org.reldb.datasheet.app.ApplicationPackageService;
 import org.reldb.datasheet.code.LocalIdeLauncher;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.iam.JwtVerifier;
 import org.reldb.datasheet.sdk.SdkVersion;
 
@@ -37,7 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 class CodeWorkspaceIntegrationTest {
 
@@ -98,8 +98,8 @@ class CodeWorkspaceIntegrationTest {
     @Test
     void materializesDefaultLayoutAndBuildsExternallyWithMaven() throws Exception {
         Path dataDir = tempDir.resolve("layout-cell");
-        CellConfig cfg = new CellConfig("code-layout-cell", "127.0.0.1", 0, dataDir, true, null);
-        try (CellEngineServer server = new CellEngineServer(cfg)) {
+        SiteConfig cfg = new SiteConfig("code-layout-cell", "127.0.0.1", 0, dataDir, true, null);
+        try (SiteEngineServer server = new SiteEngineServer(cfg)) {
             server.start();
             Path codeDir = dataDir.resolve("datasheets").resolve("default").resolve("code");
             String sdkVer = SdkVersion.versionString();
@@ -139,7 +139,7 @@ class CodeWorkspaceIntegrationTest {
     @Test
     void unifiesAllDemoPluginsInCodeWorkspacePersistsAcrossRestartAndLeavesBlankDatasheetClean() throws Exception {
         Path dataDir = tempDir.resolve("isolation-cell");
-        CellConfig cfg = new CellConfig("code-isolation-cell", "127.0.0.1", 0, dataDir, true, null);
+        SiteConfig cfg = new SiteConfig("code-isolation-cell", "127.0.0.1", 0, dataDir, true, null);
         HttpClient http = HttpClient.newHttpClient();
 
         Set<String> expectedDemoComponents = Set.of(
@@ -154,7 +154,7 @@ class CodeWorkspaceIntegrationTest {
                 "SkuBadgeRule",
                 "WorkNotesDatasourcePlugin");
 
-        try (CellEngineServer server = new CellEngineServer(cfg)) {
+        try (SiteEngineServer server = new SiteEngineServer(cfg)) {
             server.start();
             String base = "http://127.0.0.1:" + server.getActualPort();
 
@@ -177,21 +177,21 @@ class CodeWorkspaceIntegrationTest {
                     package org.reldb.datasheet.workspace.hooks;
 
                     import org.reldb.datasheet.sdk.ActionResponse;
-                    import org.reldb.datasheet.sdk.CellContext;
-                    import org.reldb.datasheet.sdk.CellPlugin;
+                    import org.reldb.datasheet.sdk.SiteContext;
+                    import org.reldb.datasheet.sdk.SitePlugin;
                     import org.reldb.datasheet.sdk.TriggerEvent;
 
                     /**
                      * Example helper class MentionedInJavadoc that should not confuse source mapping.
                      */
-                    public class DocCommentHook implements CellPlugin {
+                    public class DocCommentHook implements SitePlugin {
                         @Override
                         public String getName() {
                             return "DocCommentHook";
                         }
 
                         @Override
-                        public void onAttach(CellContext context) {
+                        public void onAttach(SiteContext context) {
                         }
 
                         @Override
@@ -229,7 +229,7 @@ class CodeWorkspaceIntegrationTest {
         }
 
         // Restart against same dataDir (reusing .built/java-workspace.jar) and confirm components remain populated
-        try (CellEngineServer restarted = new CellEngineServer(cfg)) {
+        try (SiteEngineServer restarted = new SiteEngineServer(cfg)) {
             restarted.start();
             String base = "http://127.0.0.1:" + restarted.getActualPort();
             JsonNode ws = JsonSupport.MAPPER.readTree(get(http, base + "/datasheets/default/api/v1/code/workspace", null).body());
@@ -241,8 +241,8 @@ class CodeWorkspaceIntegrationTest {
 
         // Verify a blank datasheet (bootstrapDemo=false) has zero hidden classpath plugins
         Path blankDir = tempDir.resolve("blank-cell");
-        CellConfig blankCfg = new CellConfig("code-blank-cell", "127.0.0.1", 0, blankDir, false, null);
-        try (CellEngineServer blank = new CellEngineServer(blankCfg)) {
+        SiteConfig blankCfg = new SiteConfig("code-blank-cell", "127.0.0.1", 0, blankDir, false, null);
+        try (SiteEngineServer blank = new SiteEngineServer(blankCfg)) {
             blank.start();
             String base = "http://127.0.0.1:" + blank.getActualPort();
             JsonNode blankWs = JsonSupport.MAPPER.readTree(get(http, base + "/datasheets/default/api/v1/code/workspace", null).body());
@@ -280,9 +280,9 @@ class CodeWorkspaceIntegrationTest {
     @Test
     void scaffoldsExecutesLiveHotReloadsAndRetainsLastKnownGood() throws Exception {
         Path dataDir = tempDir.resolve("hot-reload-cell");
-        CellConfig cfg = new CellConfig("code-hot-cell", "127.0.0.1", 0, dataDir, true, null);
+        SiteConfig cfg = new SiteConfig("code-hot-cell", "127.0.0.1", 0, dataDir, true, null);
         HttpClient http = HttpClient.newHttpClient();
-        try (CellEngineServer server = new CellEngineServer(cfg)) {
+        try (SiteEngineServer server = new SiteEngineServer(cfg)) {
             server.start();
             String base = "http://127.0.0.1:" + server.getActualPort();
 
@@ -306,19 +306,19 @@ class CodeWorkspaceIntegrationTest {
                     package org.reldb.datasheet.workspace.hooks;
 
                     import org.reldb.datasheet.sdk.ActionResponse;
-                    import org.reldb.datasheet.sdk.CellContext;
-                    import org.reldb.datasheet.sdk.CellPlugin;
+                    import org.reldb.datasheet.sdk.SiteContext;
+                    import org.reldb.datasheet.sdk.SitePlugin;
                     import org.reldb.datasheet.sdk.TriggerEvent;
                     import java.util.Map;
 
-                    public class LiveEchoHook implements CellPlugin {
+                    public class LiveEchoHook implements SitePlugin {
                         @Override
                         public String getName() {
                             return "LiveEchoHook";
                         }
 
                         @Override
-                        public void onAttach(CellContext context) {
+                        public void onAttach(SiteContext context) {
                         }
 
                         @Override
@@ -454,10 +454,10 @@ class CodeWorkspaceIntegrationTest {
 
     @Test
     void executesSeededPolyglotPluginsViaAutoStartedLocalWorkers() throws Exception {
-        Path dataDir = tempDir.resolve("polyglot-local-cell");
-        CellConfig cfg = new CellConfig("polyglot-local", "127.0.0.1", 0, dataDir, true, null);
+        Path dataDir = tempDir.resolve("polyglot-local-site");
+        SiteConfig cfg = new SiteConfig("polyglot-local", "127.0.0.1", 0, dataDir, true, null);
         HttpClient http = HttpClient.newHttpClient();
-        try (CellEngineServer server = new CellEngineServer(cfg)) {
+        try (SiteEngineServer server = new SiteEngineServer(cfg)) {
             server.start();
             String base = "http://127.0.0.1:" + server.getActualPort();
 
@@ -491,7 +491,7 @@ class CodeWorkspaceIntegrationTest {
         Path customDir1 = tempDir.resolve("external-code-1");
         Path customDir2 = tempDir.resolve("external-code-2");
         String secret = "code-ws-iam-secret-at-least-32-bytes-long";
-        CellConfig cfg = new CellConfig("custom-code-cell", "127.0.0.1", 0, dataDir, true, null)
+        SiteConfig cfg = new SiteConfig("custom-code-cell", "127.0.0.1", 0, dataDir, true, null)
                 .withAuth(true, secret, null, null, "https://idp.code.local", "datasheet-code");
         String adminToken = JwtVerifier.signHs256(secret, Map.of(
                 "sub", "admin-user",
@@ -507,7 +507,7 @@ class CodeWorkspaceIntegrationTest {
                 "roles", List.of("viewer")));
 
         HttpClient http = HttpClient.newHttpClient();
-        try (CellEngineServer server = new CellEngineServer(cfg)) {
+        try (SiteEngineServer server = new SiteEngineServer(cfg)) {
             server.start();
             String base = "http://127.0.0.1:" + server.getActualPort();
 
@@ -675,10 +675,10 @@ class CodeWorkspaceIntegrationTest {
     void packagesPortableCodeExcludesCachesAndBlocksCodeApiInStandaloneMode() throws Exception {
         Path dataDir = tempDir.resolve("pkg-cell");
         Path extCodeDir = tempDir.resolve("pkg-external-code");
-        CellConfig cfg = new CellConfig("pkg-cell", "127.0.0.1", 0, dataDir, true, null);
+        SiteConfig cfg = new SiteConfig("pkg-cell", "127.0.0.1", 0, dataDir, true, null);
         HttpClient http = HttpClient.newHttpClient();
 
-        try (CellEngineServer server = new CellEngineServer(cfg)) {
+        try (SiteEngineServer server = new SiteEngineServer(cfg)) {
             server.start();
             String base = "http://127.0.0.1:" + server.getActualPort();
 
@@ -730,8 +730,8 @@ class CodeWorkspaceIntegrationTest {
 
             // Standalone mode blocks /api/v1/code/* with 403
             Path standaloneDir = tempDir.resolve("standalone-cell");
-            try (CellEngineServer sa = new CellEngineServer(
-                    new CellConfig("sa-code-cell", "127.0.0.1", 0, standaloneDir, true, null)
+            try (SiteEngineServer sa = new SiteEngineServer(
+                    new SiteConfig("sa-code-cell", "127.0.0.1", 0, standaloneDir, true, null)
                             .withStandaloneApp(appId))) {
                 sa.start();
                 HttpResponse<String> blocked = get(http,
@@ -744,9 +744,9 @@ class CodeWorkspaceIntegrationTest {
     @Test
     void searchesWorkspaceFilesAcrossLanguagesWithRegexAndExcludesInternals() throws Exception {
         Path dataDir = tempDir.resolve("search-cell");
-        CellConfig cfg = new CellConfig("code-search-cell", "127.0.0.1", 0, dataDir, true, null);
+        SiteConfig cfg = new SiteConfig("code-search-cell", "127.0.0.1", 0, dataDir, true, null);
         HttpClient http = HttpClient.newHttpClient();
-        try (CellEngineServer server = new CellEngineServer(cfg)) {
+        try (SiteEngineServer server = new SiteEngineServer(cfg)) {
             server.start();
             String base = "http://127.0.0.1:" + server.getActualPort();
 

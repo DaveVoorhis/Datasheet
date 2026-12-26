@@ -13,10 +13,10 @@ import java.util.Map;
 import java.util.Properties;
 
 /**
- * Runtime configuration for a Datasheet Cell instance.
+ * Runtime configuration for a Datasheet Site instance.
  */
-public record CellConfig(
-        String cellId,
+public record SiteConfig(
+        String siteId,
         String host,
         int port,
         Path dataDir,
@@ -36,7 +36,7 @@ public record CellConfig(
         IamStorageConfig iamStorage,
         String standaloneDatasheetId) {
 
-    public CellConfig {
+    public SiteConfig {
         if (iamStorage == null) {
             iamStorage = IamStorageConfig.defaults();
         }
@@ -46,8 +46,8 @@ public record CellConfig(
     /**
      * Backward-compatible 18-argument constructor prior to standalone datasheet scoping.
      */
-    public CellConfig(
-            String cellId,
+    public SiteConfig(
+            String siteId,
             String host,
             int port,
             Path dataDir,
@@ -65,7 +65,7 @@ public record CellConfig(
             String corsOrigins,
             String workerSecret,
             IamStorageConfig iamStorage) {
-        this(cellId, host, port, dataDir, bootstrapDemo, workerBaseUrl,
+        this(siteId, host, port, dataDir, bootstrapDemo, workerBaseUrl,
                 pythonWorkerBaseUrl, jsWorkerBaseUrl, authEnabled, jwtSecret,
                 jwtPublicKeyPem, jwksJson, jwtIssuer, jwtAudience,
                 standaloneAppId, corsOrigins, workerSecret, iamStorage, null);
@@ -74,8 +74,8 @@ public record CellConfig(
     /**
      * Backward-compatible 17-argument constructor prior to portable IAM storage config.
      */
-    public CellConfig(
-            String cellId,
+    public SiteConfig(
+            String siteId,
             String host,
             int port,
             Path dataDir,
@@ -92,7 +92,7 @@ public record CellConfig(
             String standaloneAppId,
             String corsOrigins,
             String workerSecret) {
-        this(cellId, host, port, dataDir, bootstrapDemo, workerBaseUrl,
+        this(siteId, host, port, dataDir, bootstrapDemo, workerBaseUrl,
                 pythonWorkerBaseUrl, jsWorkerBaseUrl, authEnabled, jwtSecret,
                 jwtPublicKeyPem, jwksJson, jwtIssuer, jwtAudience,
                 standaloneAppId, corsOrigins, workerSecret, IamStorageConfig.defaults());
@@ -101,22 +101,22 @@ public record CellConfig(
     /**
      * Backward-compatible 6-argument constructor for local/test setup.
      */
-    public CellConfig(
-            String cellId,
+    public SiteConfig(
+            String siteId,
             String host,
             int port,
             Path dataDir,
             boolean bootstrapDemo,
             String workerBaseUrl) {
-        this(cellId, host, port, dataDir, bootstrapDemo, workerBaseUrl,
+        this(siteId, host, port, dataDir, bootstrapDemo, workerBaseUrl,
                 null, null, false, null, null, null, null, null, null, null, null);
     }
 
     /**
      * Backward-compatible 14-argument constructor prior to standalone application mode.
      */
-    public CellConfig(
-            String cellId,
+    public SiteConfig(
+            String siteId,
             String host,
             int port,
             Path dataDir,
@@ -130,7 +130,7 @@ public record CellConfig(
             String jwksJson,
             String jwtIssuer,
             String jwtAudience) {
-        this(cellId, host, port, dataDir, bootstrapDemo, workerBaseUrl,
+        this(siteId, host, port, dataDir, bootstrapDemo, workerBaseUrl,
                 pythonWorkerBaseUrl, jsWorkerBaseUrl, authEnabled, jwtSecret,
                 jwtPublicKeyPem, jwksJson, jwtIssuer, jwtAudience, null, null, null);
     }
@@ -138,8 +138,8 @@ public record CellConfig(
     /**
      * Backward-compatible 15-argument constructor prior to CORS/worker-secret config.
      */
-    public CellConfig(
-            String cellId,
+    public SiteConfig(
+            String siteId,
             String host,
             int port,
             Path dataDir,
@@ -154,62 +154,66 @@ public record CellConfig(
             String jwtIssuer,
             String jwtAudience,
             String standaloneAppId) {
-        this(cellId, host, port, dataDir, bootstrapDemo, workerBaseUrl,
+        this(siteId, host, port, dataDir, bootstrapDemo, workerBaseUrl,
                 pythonWorkerBaseUrl, jsWorkerBaseUrl, authEnabled, jwtSecret,
                 jwtPublicKeyPem, jwksJson, jwtIssuer, jwtAudience, standaloneAppId, null, null);
     }
 
-    public CellConfig withAuth(
+    public SiteConfig withAuth(
             boolean authEnabled,
             String jwtSecret,
             String jwtPublicKeyPem,
             String jwksJson,
             String jwtIssuer,
             String jwtAudience) {
-        return new CellConfig(
-                cellId, host, port, dataDir, bootstrapDemo, workerBaseUrl,
+        return new SiteConfig(
+                siteId, host, port, dataDir, bootstrapDemo, workerBaseUrl,
                 pythonWorkerBaseUrl, jsWorkerBaseUrl, authEnabled, jwtSecret,
                 jwtPublicKeyPem, jwksJson, jwtIssuer, jwtAudience, standaloneAppId, corsOrigins, workerSecret,
                 iamStorage, standaloneDatasheetId);
     }
 
-    public CellConfig withIamStorage(IamStorageConfig newIamStorage) {
-        return new CellConfig(
-                cellId, host, port, dataDir, bootstrapDemo, workerBaseUrl,
+    public SiteConfig withIamStorage(IamStorageConfig newIamStorage) {
+        return new SiteConfig(
+                siteId, host, port, dataDir, bootstrapDemo, workerBaseUrl,
                 pythonWorkerBaseUrl, jsWorkerBaseUrl, authEnabled, jwtSecret,
                 jwtPublicKeyPem, jwksJson, jwtIssuer, jwtAudience, standaloneAppId, corsOrigins, workerSecret,
                 newIamStorage == null ? IamStorageConfig.defaults() : newIamStorage, standaloneDatasheetId);
     }
 
-    public CellConfig withHostPort(String newHost, int newPort) {
-        return new CellConfig(
-                cellId, newHost, newPort, dataDir, bootstrapDemo, workerBaseUrl,
+    public SiteConfig withHostPort(String newHost, int newPort) {
+        return new SiteConfig(
+                siteId, newHost, newPort, dataDir, bootstrapDemo, workerBaseUrl,
                 pythonWorkerBaseUrl, jsWorkerBaseUrl, authEnabled, jwtSecret,
                 jwtPublicKeyPem, jwksJson, jwtIssuer, jwtAudience, standaloneAppId, corsOrigins, workerSecret,
                 iamStorage, standaloneDatasheetId);
     }
 
-    public CellConfig withStandaloneApp(String newStandaloneAppId) {
+    public SiteConfig withStandaloneApp(String newStandaloneAppId) {
         return withStandaloneApp(newStandaloneAppId, standaloneDatasheetId);
     }
 
-    public CellConfig withStandaloneApp(String newStandaloneAppId, String newStandaloneDatasheetId) {
+    public SiteConfig withStandaloneApp(String newStandaloneAppId, String newStandaloneDatasheetId) {
         String normalized = blankToNull(newStandaloneAppId);
-        return new CellConfig(
-                cellId, host, port, dataDir, bootstrapDemo, workerBaseUrl,
+        return new SiteConfig(
+                siteId, host, port, dataDir, bootstrapDemo, workerBaseUrl,
                 pythonWorkerBaseUrl, jsWorkerBaseUrl, authEnabled, jwtSecret,
                 jwtPublicKeyPem, jwksJson, jwtIssuer, jwtAudience,
                 normalized == null ? null : ApplicationDefinition.normalizeId(normalized),
                 corsOrigins, workerSecret, iamStorage, blankToNull(newStandaloneDatasheetId));
     }
 
-    public static CellConfig fromEnvironment() {
+    public static SiteConfig fromEnvironment() {
         return from(new String[0], System.getenv(), System.getProperties());
     }
 
-    public static CellConfig from(String[] args, Map<String, String> env, Properties sysProps) {
+    public static SiteConfig from(String[] args, Map<String, String> env, Properties sysProps) {
         Map<String, String> cli = parseCliOptions(args);
-        String cellId = resolve(cli.get("cell-id"), env, sysProps, "DATASHEET_CELL_ID", "datasheet.cell.id", "local-cell");
+        String cliSiteId = cli.get("site-id") != null ? cli.get("site-id") : cli.get("cell-id");
+        String siteId = resolve(cliSiteId, env, sysProps, "DATASHEET_SITE_ID", "datasheet.site.id", null);
+        if (siteId == null) {
+            siteId = resolve(null, env, sysProps, "DATASHEET_CELL_ID", "datasheet.cell.id", "local-site");
+        }
         String host = resolve(cli.get("host"), env, sysProps, "DATASHEET_HOST", "datasheet.host", "127.0.0.1");
         String rawPort = resolve(cli.get("port"), env, sysProps, "DATASHEET_PORT", "datasheet.port", "8080");
         int port;
@@ -284,8 +288,8 @@ public record CellConfig(
                 bootstrapAdmin, publicBaseUrl, sessionSecret,
                 sessionTtl, sessionIdleTtl, allowPrivateIdp);
 
-        return new CellConfig(
-                cellId,
+        return new SiteConfig(
+                siteId,
                 host,
                 port,
                 dataDir,
@@ -563,7 +567,7 @@ public record CellConfig(
                 continue;
             }
             String key = body.toLowerCase(Locale.ROOT);
-            if ("cell-id".equals(key) || "host".equals(key) || "port".equals(key)
+            if ("site-id".equals(key) || "cell-id".equals(key) || "host".equals(key) || "port".equals(key)
                     || "data-dir".equals(key) || "seed-dir".equals(key) || "bootstrap".equals(key)
                     || "app".equals(key) || "standalone-app".equals(key) || "deploy-app".equals(key)
                     || "datasheet".equals(key) || "standalone-datasheet".equals(key)

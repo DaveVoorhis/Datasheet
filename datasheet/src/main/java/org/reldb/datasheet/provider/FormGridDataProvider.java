@@ -12,7 +12,7 @@ import java.util.Optional;
 /**
  * {@link GridDataProvider} exposing predefined form definitions as datasources
  * ({@code forms} for the form catalog and {@code form:<id>} for individual forms),
- * enabling programmatic generation and manipulation through the uniform Cell grid contract.
+ * enabling programmatic generation and manipulation through the uniform Site grid contract.
  */
 @RequiredArgsConstructor
 public class FormGridDataProvider implements GridDataProvider {

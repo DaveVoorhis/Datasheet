@@ -8,15 +8,15 @@ import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.api.HttpEtagSupport;
 import org.reldb.datasheet.api.JsonSupport;
 import org.reldb.datasheet.api.PreconditionFailedException;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.endpoint.EndpointDefinition;
 import org.reldb.datasheet.rest.OpenApiImporter;
 import org.reldb.datasheet.rest.RestDatasourceConfig;
 import org.reldb.datasheet.rest.RestResourceMapping;
-import org.reldb.datasheet.sdk.CellResponse;
+import org.reldb.datasheet.sdk.SiteResponse;
 import org.reldb.datasheet.sdk.QueryResult;
 import org.reldb.datasheet.sdk.TableMetadata;
-import org.reldb.datasheet.sdk.http.RestCellContext;
+import org.reldb.datasheet.sdk.http.RestSiteContext;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
@@ -43,7 +43,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 class EtagIntegrationTest {
 
@@ -61,8 +61,8 @@ class EtagIntegrationTest {
 
     @Test
     void serverEndpointsImplementEtagsConditionalRequestsAndCors(@TempDir Path tempDir) throws Exception {
-        CellConfig config = new CellConfig("etag-cell", "127.0.0.1", 0, tempDir, true, null);
-        try (CellEngineServer server = new CellEngineServer(config);
+        SiteConfig config = new SiteConfig("etag-cell", "127.0.0.1", 0, tempDir, true, null);
+        try (SiteEngineServer server = new SiteEngineServer(config);
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String base = "http://127.0.0.1:" + server.getActualPort();
@@ -102,7 +102,7 @@ class EtagIntegrationTest {
             for (String path : List.of(
                     "/styles.css", "/logo.svg", "/vendor/plotly.min.js",
                     "/manifest.webmanifest", "/datasheets/default/apps/operations-portal/manifest.webmanifest",
-                    "/api/v1/cell/info", "/datasheets/default/api/v1/endpoints/openapi.json",
+                    "/api/v1/site/info", "/datasheets/default/api/v1/endpoints/openapi.json",
                     "/datasheets/default/api/v1/datasources/inventory/erd",
                     "/datasheets/default/api/v1/datasources/inventory/tables/Inventory/schema")) {
                 HttpResponse<byte[]> first = http.send(
@@ -207,7 +207,7 @@ class EtagIntegrationTest {
                     import org.reldb.datasheet.sdk.*;
                     import java.util.Map;
                     public class EtagEchoEndpointPlugin implements RestEndpointPlugin {
-                        @Override public void onAttach(CellContext ctx) {}
+                        @Override public void onAttach(SiteContext ctx) {}
                         @Override public ActionResponse handleTrigger(TriggerEvent ev) { return ActionResponse.approve(); }
                         @Override public EndpointResponse handleRequest(EndpointRequest req) {
                             return EndpointResponse.ok(Map.of("msg", "hello-etag"))
@@ -450,16 +450,16 @@ class EtagIntegrationTest {
             assertEquals(200, trPatch.statusCode(), trPatch.body());
             assertNotEquals(trEtag, trPatch.headers().firstValue("ETag").orElse(""));
 
-            // 8. RestCellContext caches schema using ETag/304 & forwards conditional headers to /api/v1/peers/request
-            RestCellContext restCtx = new RestCellContext("etag-cell", base + "/datasheets/default", "inventory");
+            // 8. RestSiteContext caches schema using ETag/304 & forwards conditional headers to /api/v1/peers/request
+            RestSiteContext restCtx = new RestSiteContext("etag-cell", base + "/datasheets/default", "inventory");
             TableMetadata tm1 = restCtx.getTableMetadata("Inventory");
             TableMetadata tm2 = restCtx.getTableMetadata("Inventory");
             assertEquals(tm1.tableName(), tm2.tableName());
 
-            CellResponse peerGet = restCtx.callEndpoint("GET", "ds://etag-cell/datasheets/default/endpoints/etag-plugin", Map.of(), null);
+            SiteResponse peerGet = restCtx.callEndpoint("GET", "ds://etag-cell/datasheets/default/endpoints/etag-plugin", Map.of(), null);
             assertEquals(200, peerGet.statusCode());
             assertEquals("\"plugin-v1\"", peerGet.etag());
-            CellResponse peer304 = restCtx.callEndpoint(
+            SiteResponse peer304 = restCtx.callEndpoint(
                     "GET", "ds://etag-cell/datasheets/default/endpoints/etag-plugin", Map.of(), Map.of("If-None-Match", "\"plugin-v1\""), null);
             assertEquals(304, peer304.statusCode());
             assertTrue(peer304.success());
@@ -563,8 +563,8 @@ class EtagIntegrationTest {
         upstream.start();
 
         String upstreamUrl = "http://127.0.0.1:" + upstream.getAddress().getPort();
-        CellConfig config = new CellConfig("client-cell", "127.0.0.1", 0, tempDir, true, null);
-        try (CellEngineServer server = new CellEngineServer(config);
+        SiteConfig config = new SiteConfig("client-cell", "127.0.0.1", 0, tempDir, true, null);
+        try (SiteEngineServer server = new SiteEngineServer(config);
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String base = "http://127.0.0.1:" + server.getActualPort();

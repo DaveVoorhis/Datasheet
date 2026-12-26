@@ -13,11 +13,11 @@ import org.reldb.datasheet.execution.HookRegistry;
 import org.reldb.datasheet.execution.PluginHook;
 import org.reldb.datasheet.git.GitGridSchemas;
 import org.reldb.datasheet.iam.IamContext;
-import org.reldb.datasheet.peer.CellRegistry;
+import org.reldb.datasheet.peer.SiteRegistry;
 import org.reldb.datasheet.tx.TransactionCoordinator;
 import org.reldb.datasheet.util.HttpEtagCache;
 import org.reldb.datasheet.util.UrlPathSupport;
-import org.reldb.datasheet.sdk.CellUri;
+import org.reldb.datasheet.sdk.SiteUri;
 import org.reldb.datasheet.sdk.ColumnMetadata;
 import org.reldb.datasheet.sdk.PluginMetadata;
 import org.reldb.datasheet.sdk.QueryResult;
@@ -42,14 +42,14 @@ import static org.reldb.datasheet.resource.RemoteTargetKind.encode;
 
 /**
  * HTTP client and projection service that discovers, previews, and brings external {@code ds://}
- * URI resources into this Datasheet Cell as first-class {@code ds:<id>} virtual datasources.
+ * URI resources into this Datasheet Site as first-class {@code ds:<id>} virtual datasources.
  */
 @RequiredArgsConstructor
 public class ExternalDsDataService implements AutoCloseable {
 
     public record PreviewResult(
             String resourceUri,
-            String cellId,
+            String siteId,
             String remoteDatasheetId,
             String peerBaseUrl,
             String suggestedId,
@@ -65,14 +65,14 @@ public class ExternalDsDataService implements AutoCloseable {
     }
 
     public record PeerDiscoveryResult(
-            String cellId,
+            String siteId,
             String baseUrl,
             String runtimeMode,
             List<Map<String, Object>> exposedResources) {
     }
 
     private final ExternalDsCatalog catalog;
-    private final CellRegistry cellRegistry;
+    private final SiteRegistry siteRegistry;
     private final HookRegistry hookRegistry;
     private final HttpEtagCache etagCache = new HttpEtagCache(512, 2 * 1024 * 1024);
     private final HttpClient httpClient = HttpClient.newBuilder()
@@ -87,12 +87,12 @@ public class ExternalDsDataService implements AutoCloseable {
     }
 
     /**
-     * Discovers a peer Datasheet Cell's identity and exposed {@code ds://} resources.
-     * Accepts a peer HTTP(S) base URL, a registered {@code cellId}, or a {@code ds://<cellId>[/...]} URI.
+     * Discovers a peer Datasheet Site's identity and exposed {@code ds://} resources.
+     * Accepts a peer HTTP(S) base URL, a registered {@code siteId}, or a {@code ds://<siteId>[/...]} URI.
      */
     public PeerDiscoveryResult discoverPeer(String peerOrUrl) {
         if (peerOrUrl == null || peerOrUrl.isBlank()) {
-            throw new IllegalArgumentException("Provide a peer Cell base URL, registered cellId, or ds:// URI");
+            throw new IllegalArgumentException("Provide a peer Site base URL, registered siteId, or ds:// URI");
         }
         String trimmed = peerOrUrl.trim();
         String baseUrl = resolveDiscoveryBaseUrl(trimmed);
@@ -100,11 +100,11 @@ public class ExternalDsDataService implements AutoCloseable {
 
         JsonNode info = dsHint != null
                 ? getJson(RemoteTargetKind.datasheetBaseUrl(baseUrl, dsHint) + "/api/v1/info")
-                : getJson(baseUrl + "/api/v1/cell/info");
-        String cellId = textOrNull(info, "cellId");
+                : getJson(baseUrl + "/api/v1/site/info");
+        String siteId = textOrNull(info, "siteId");
         String runtimeMode = textOrNull(info, "runtimeMode");
-        if (cellId != null && !cellId.isBlank() && cellRegistry.resolveBaseUrl(cellId).isEmpty()) {
-            cellRegistry.register(cellId, baseUrl);
+        if (siteId != null && !siteId.isBlank() && siteRegistry.resolveBaseUrl(siteId).isEmpty()) {
+            siteRegistry.register(siteId, baseUrl);
         }
 
         List<Map<String, Object>> exposed = new ArrayList<>();
@@ -116,16 +116,16 @@ public class ExternalDsDataService implements AutoCloseable {
                 }
             }
         }
-        return new PeerDiscoveryResult(cellId, baseUrl, runtimeMode, exposed);
+        return new PeerDiscoveryResult(siteId, baseUrl, runtimeMode, exposed);
     }
 
     public PreviewResult preview(String rawUri, String peerBaseUrl) {
-        CellUri uri = CellUri.parse(rawUri);
+        SiteUri uri = SiteUri.parse(rawUri);
         if (!uri.hasDatasheetScope()) {
             throw new IllegalArgumentException(
-                    "ds:// resource URI must include datasheet scope (ds://<cellId>/datasheets/<dsId>/...): " + rawUri);
+                    "ds:// resource URI must include datasheet scope (ds://<siteId>/datasheets/<dsId>/...): " + rawUri);
         }
-        String resolvedBaseUrl = resolveBaseUrlForPreview(uri.getCellId(), peerBaseUrl);
+        String resolvedBaseUrl = resolveBaseUrlForPreview(uri.getSiteId(), peerBaseUrl);
         Map<String, String> defaultQuery = uri.getQueryParams();
 
         if (uri.isResourceUri()) {
@@ -141,9 +141,9 @@ public class ExternalDsDataService implements AutoCloseable {
             return previewDirectTable(uri, resolvedBaseUrl, defaultQuery);
         }
         throw new IllegalArgumentException(
-                "Unsupported ds:// resource URI. Expected ds://<cell>/datasheets/<dsId>/resources/<name>[/<table>], "
-                        + "ds://<cell>/datasheets/<dsId>/views[/<viewName>], ds://<cell>/datasheets/<dsId>/rest:<id>[/<resource>], "
-                        + "or ds://<cell>/datasheets/<dsId>/<ds>/<table>: "
+                "Unsupported ds:// resource URI. Expected ds://<site>/datasheets/<dsId>/resources/<name>[/<table>], "
+                        + "ds://<site>/datasheets/<dsId>/views[/<viewName>], ds://<site>/datasheets/<dsId>/rest:<id>[/<resource>], "
+                        + "or ds://<site>/datasheets/<dsId>/<ds>/<table>: "
                         + rawUri);
     }
 
@@ -155,7 +155,7 @@ public class ExternalDsDataService implements AutoCloseable {
             String description) {
         PreviewResult preview = preview(rawUri, peerBaseUrl);
         if (peerBaseUrl != null && !peerBaseUrl.isBlank()) {
-            cellRegistry.register(preview.cellId(), preview.peerBaseUrl());
+            siteRegistry.register(preview.siteId(), preview.peerBaseUrl());
         }
         String effectiveId = ExternalDsCatalog.normalizeId(
                 (requestedId == null || requestedId.isBlank()) ? preview.suggestedId() : requestedId);
@@ -169,7 +169,7 @@ public class ExternalDsDataService implements AutoCloseable {
         ExternalDsConfig cfg = new ExternalDsConfig(
                 effectiveId,
                 preview.resourceUri(),
-                preview.cellId(),
+                preview.siteId(),
                 preview.remoteDatasheetId(),
                 preview.peerBaseUrl(),
                 preview.targetKind(),
@@ -190,7 +190,7 @@ public class ExternalDsDataService implements AutoCloseable {
         ExternalDsConfig updated = new ExternalDsConfig(
                 existing.id(),
                 existing.resourceUri(),
-                existing.cellId(),
+                existing.siteId(),
                 refreshed.remoteDatasheetId(),
                 refreshed.peerBaseUrl(),
                 refreshed.targetKind(),
@@ -218,7 +218,7 @@ public class ExternalDsDataService implements AutoCloseable {
                 ? stripTrailingSlash(peerBaseUrl.trim())
                 : existing.peerBaseUrl();
         if (nextPeerUrl != null && !nextPeerUrl.isBlank()) {
-            cellRegistry.register(existing.cellId(), nextPeerUrl);
+            siteRegistry.register(existing.siteId(), nextPeerUrl);
         }
         boolean nextReadOnly = readOnly != null ? readOnly : existing.readOnly();
         String nextDescription = description != null
@@ -230,7 +230,7 @@ public class ExternalDsDataService implements AutoCloseable {
         ExternalDsConfig updated = new ExternalDsConfig(
                 existing.id(),
                 existing.resourceUri(),
-                existing.cellId(),
+                existing.siteId(),
                 existing.remoteDatasheetId(),
                 nextPeerUrl,
                 existing.targetKind(),
@@ -472,9 +472,9 @@ public class ExternalDsDataService implements AutoCloseable {
     private void maybeEnlistPeerTx(ExternalDsConfig cfg, String txId) {
         if (txId != null && !txId.isBlank() && transactionCoordinator != null) {
             String baseUrl = resolveBaseUrl(cfg);
-            if (cfg.cellId() != null && !cfg.cellId().isBlank()) {
-                cellRegistry.register(cfg.cellId(), baseUrl);
-                transactionCoordinator.enlistIfManaged(txId, cfg.cellId());
+            if (cfg.siteId() != null && !cfg.siteId().isBlank()) {
+                siteRegistry.register(cfg.siteId(), baseUrl);
+                transactionCoordinator.enlistIfManaged(txId, cfg.siteId());
             } else {
                 transactionCoordinator.enlistIfManaged(txId, baseUrl);
             }
@@ -486,7 +486,7 @@ public class ExternalDsDataService implements AutoCloseable {
         RemoteTargetKind kind = RemoteTargetKind.fromConfig(cfg);
         if (kind != RemoteTargetKind.RESOURCE && kind != RemoteTargetKind.VIEW) {
             throw new UnsupportedOperationException(
-                    "SQL query forwarding requires an exposed ds://<cell>/resources/<name> or ds://<cell>/views resource");
+                    "SQL query forwarding requires an exposed ds://<site>/resources/<name> or ds://<site>/views resource");
         }
         if (!cfg.allowQuery()) {
             throw new SecurityException("SQL queries are disabled on external ds:// datasource 'ds:" + cfg.id() + "'");
@@ -507,7 +507,7 @@ public class ExternalDsDataService implements AutoCloseable {
 
     // ==================== Preview Helpers ====================
 
-    private PreviewResult previewView(CellUri uri, String resolvedBaseUrl, Map<String, String> defaultQuery) {
+    private PreviewResult previewView(SiteUri uri, String resolvedBaseUrl, Map<String, String> defaultQuery) {
         String remoteDsId = uri.getDatasheetId();
         String dsBase = RemoteTargetKind.datasheetBaseUrl(resolvedBaseUrl, remoteDsId);
         String scopedView = uri.getViewName();
@@ -517,7 +517,7 @@ public class ExternalDsDataService implements AutoCloseable {
             boolean remoteReadOnly = schema.columns().stream().noneMatch(ColumnMetadata::editable);
             String suggested = sanitizeId("view-" + viewName);
             return new PreviewResult(
-                    uri.toString(), uri.getCellId(), remoteDsId, resolvedBaseUrl, suggested,
+                    uri.toString(), uri.getSiteId(), remoteDsId, resolvedBaseUrl, suggested,
                     RemoteTargetKind.VIEW.wireName(), "views", viewName, List.of(viewName),
                     defaultQuery, remoteReadOnly, true, "External ds:// view " + uri, schema.columns());
         }
@@ -533,12 +533,12 @@ public class ExternalDsDataService implements AutoCloseable {
             }
         }
         return new PreviewResult(
-                uri.toString(), uri.getCellId(), remoteDsId, resolvedBaseUrl, "views",
+                uri.toString(), uri.getSiteId(), remoteDsId, resolvedBaseUrl, "views",
                 RemoteTargetKind.VIEW.wireName(), "views", null, tables,
                 defaultQuery, false, true, "External ds:// views " + uri, List.of());
     }
 
-    private PreviewResult previewExposedResource(CellUri uri, String resolvedBaseUrl, Map<String, String> defaultQuery) {
+    private PreviewResult previewExposedResource(SiteUri uri, String resolvedBaseUrl, Map<String, String> defaultQuery) {
         String remoteDsId = uri.getDatasheetId();
         String dsBase = RemoteTargetKind.datasheetBaseUrl(resolvedBaseUrl, remoteDsId);
         String resourceName = uri.getResourceName();
@@ -568,12 +568,12 @@ public class ExternalDsDataService implements AutoCloseable {
 
         String suggested = sanitizeId(scopedTable != null ? resourceName + "-" + scopedTable : resourceName);
         return new PreviewResult(
-                uri.toString(), uri.getCellId(), remoteDsId, resolvedBaseUrl, suggested,
+                uri.toString(), uri.getSiteId(), remoteDsId, resolvedBaseUrl, suggested,
                 RemoteTargetKind.RESOURCE.wireName(), resourceName, scopedTable, tables,
                 defaultQuery, remoteReadOnly, allowQuery, desc, columns);
     }
 
-    private PreviewResult previewRestResource(CellUri uri, String resolvedBaseUrl, Map<String, String> defaultQuery) {
+    private PreviewResult previewRestResource(SiteUri uri, String resolvedBaseUrl, Map<String, String> defaultQuery) {
         String remoteDsId = uri.getDatasheetId();
         String dsBase = RemoteTargetKind.datasheetBaseUrl(resolvedBaseUrl, remoteDsId);
         String restId = uri.getRestDatasourceId();
@@ -599,12 +599,12 @@ public class ExternalDsDataService implements AutoCloseable {
 
         String suggested = sanitizeId(scopedTable != null ? "rest-" + restId + "-" + scopedTable : "rest-" + restId);
         return new PreviewResult(
-                uri.toString(), uri.getCellId(), remoteDsId, resolvedBaseUrl, suggested,
+                uri.toString(), uri.getSiteId(), remoteDsId, resolvedBaseUrl, suggested,
                 RemoteTargetKind.REST.wireName(), restId, scopedTable, tables,
                 defaultQuery, remoteReadOnly, false, "External ds:// REST resource " + uri, columns);
     }
 
-    private PreviewResult previewDirectTable(CellUri uri, String resolvedBaseUrl, Map<String, String> defaultQuery) {
+    private PreviewResult previewDirectTable(SiteUri uri, String resolvedBaseUrl, Map<String, String> defaultQuery) {
         String remoteDsId = uri.getDatasheetId();
         String dsBase = RemoteTargetKind.datasheetBaseUrl(resolvedBaseUrl, remoteDsId);
         String dsId = Objects.requireNonNull(uri.getDatasourceId(), "ds:// URI missing datasourceId");
@@ -626,7 +626,7 @@ public class ExternalDsDataService implements AutoCloseable {
 
         String suggested = sanitizeId(dsId.replace(':', '-') + "-" + schema.tableName());
         return new PreviewResult(
-                uri.toString(), uri.getCellId(), remoteDsId, resolvedBaseUrl, suggested,
+                uri.toString(), uri.getSiteId(), remoteDsId, resolvedBaseUrl, suggested,
                 target.wireName(), dsId, schema.tableName(), List.of(schema.tableName()),
                 defaultQuery, remoteReadOnly, false, "External ds:// table " + uri, schema.columns());
     }
@@ -641,7 +641,7 @@ public class ExternalDsDataService implements AutoCloseable {
         }
         String trimmed = peerOrUrl.trim();
         if (trimmed.toLowerCase().startsWith("ds://")) {
-            CellUri parsed = CellUri.parse(trimmed);
+            SiteUri parsed = SiteUri.parse(trimmed);
             return parsed.hasDatasheetScope() ? parsed.getDatasheetId() : null;
         }
         try {
@@ -668,15 +668,15 @@ public class ExternalDsDataService implements AutoCloseable {
             String origin = parsed.getScheme() + "://" + parsed.getAuthority();
             return stripTrailingSlash(origin);
         }
-        String cellId = peerOrUrl;
+        String siteId = peerOrUrl;
         if (peerOrUrl.toLowerCase().startsWith("ds://")) {
-            cellId = CellUri.parse(peerOrUrl).getCellId();
+            siteId = SiteUri.parse(peerOrUrl).getSiteId();
         }
-        String lookupId = cellId;
-        return cellRegistry.resolveBaseUrl(lookupId)
+        String lookupId = siteId;
+        return siteRegistry.resolveBaseUrl(lookupId)
                 .map(ExternalDsDataService::stripTrailingSlash)
                 .orElseThrow(() -> new IllegalArgumentException(
-                        "Unknown peer Cell '" + lookupId + "'. Enter a Cell base URL (e.g. http://127.0.0.1:8080) or register the peer."));
+                        "Unknown peer Site '" + lookupId + "'. Enter a Site base URL (e.g. http://127.0.0.1:8080) or register the peer."));
     }
 
     private static void requireGitSourceFilesWritable(String canonicalTable) {
@@ -711,23 +711,23 @@ public class ExternalDsDataService implements AutoCloseable {
         return tableName;
     }
 
-    private String resolveBaseUrlForPreview(String cellId, String peerBaseUrl) {
+    private String resolveBaseUrlForPreview(String siteId, String peerBaseUrl) {
         if (peerBaseUrl != null && !peerBaseUrl.isBlank()) {
             return stripTrailingSlash(peerBaseUrl.trim());
         }
-        return cellRegistry.resolveBaseUrl(cellId)
+        return siteRegistry.resolveBaseUrl(siteId)
                 .map(ExternalDsDataService::stripTrailingSlash)
                 .orElseThrow(() -> new IllegalArgumentException(
-                        "Unknown peer Cell '" + cellId + "'. Provide peerBaseUrl or register the peer via /api/v1/peers."));
+                        "Unknown peer Site '" + siteId + "'. Provide peerBaseUrl or register the peer via /api/v1/peers."));
     }
 
     private String resolveBaseUrl(ExternalDsConfig cfg) {
-        return cellRegistry.resolveBaseUrl(cfg.cellId())
+        return siteRegistry.resolveBaseUrl(cfg.siteId())
                 .map(ExternalDsDataService::stripTrailingSlash)
                 .or(() -> Optional.ofNullable(cfg.peerBaseUrl())
                         .filter(s -> !s.isBlank())
                         .map(ExternalDsDataService::stripTrailingSlash))
-                .orElseThrow(() -> new IllegalStateException("No baseUrl available for peer Cell: " + cfg.cellId()));
+                .orElseThrow(() -> new IllegalStateException("No baseUrl available for peer Site: " + cfg.siteId()));
     }
 
     // ==================== HTTP & JSON Helpers ====================
@@ -787,7 +787,7 @@ public class ExternalDsDataService implements AutoCloseable {
                 }
                 HttpResponse<String> retry = sendSingleHttp(method, safeUri, sendBearer ? bearer : null, body, txId, null);
                 if (retry.statusCode() == 304) {
-                    throw new IllegalStateException("Remote Cell returned 304 Not Modified with no cached representation: " + url);
+                    throw new IllegalStateException("Remote Site returned 304 Not Modified with no cached representation: " + url);
                 }
                 if (retry.statusCode() >= 200 && retry.statusCode() < 300) {
                     etagCache.putIfNotNoStore(cacheKey, retry.headers(), retry.body());
@@ -804,7 +804,7 @@ public class ExternalDsDataService implements AutoCloseable {
             if (e instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
             }
-            throw new IllegalStateException("Remote Cell ds:// call failed (" + url + "): " + e.getMessage(), e);
+            throw new IllegalStateException("Remote Site ds:// call failed (" + url + "): " + e.getMessage(), e);
         }
     }
 
@@ -865,7 +865,7 @@ public class ExternalDsDataService implements AutoCloseable {
 
     private boolean isRegisteredPeerOrigin(URI target) {
         String targetOrigin = target.getScheme() + "://" + target.getAuthority();
-        for (CellRegistry.PeerCell peer : cellRegistry.listPeers()) {
+        for (SiteRegistry.PeerSite peer : siteRegistry.listPeers()) {
             try {
                 URI peerUri = URI.create(peer.baseUrl());
                 if (targetOrigin.equalsIgnoreCase(peerUri.getScheme() + "://" + peerUri.getAuthority())) {
@@ -880,7 +880,7 @@ public class ExternalDsDataService implements AutoCloseable {
     private void throwIfError(HttpResponse<String> response) {
         int status = response.statusCode();
         if (status == 304) {
-            throw new IllegalStateException("Remote Cell returned unexpected 304 Not Modified without cached representation");
+            throw new IllegalStateException("Remote Site returned unexpected 304 Not Modified without cached representation");
         }
         if (status < 400) {
             return;
@@ -911,14 +911,14 @@ public class ExternalDsDataService implements AutoCloseable {
         if (status == 403) throw new SecurityException(message);
         if (status == 409) throw new IllegalStateException(message);
         if (status == 400 || status == 404) throw new IllegalArgumentException(message);
-        throw new IllegalStateException("Remote Cell request failed (" + status + "): " + message);
+        throw new IllegalStateException("Remote Site request failed (" + status + "): " + message);
     }
 
     private <T> T readValue(String body, Class<T> type) {
         try {
             return JsonSupport.MAPPER.readValue(body, type);
         } catch (IOException e) {
-            throw new IllegalStateException("Failed to deserialize remote Cell payload: " + e.getMessage(), e);
+            throw new IllegalStateException("Failed to deserialize remote Site payload: " + e.getMessage(), e);
         }
     }
 
@@ -965,7 +965,7 @@ public class ExternalDsDataService implements AutoCloseable {
                 }
             }
         }
-        return "Remote Cell error";
+        return "Remote Site error";
     }
 
     private static String sanitizeId(String raw) {

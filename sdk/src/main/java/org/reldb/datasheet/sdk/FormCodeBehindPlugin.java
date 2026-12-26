@@ -10,7 +10,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Capability interface for a {@link CellPlugin} providing VBA/VB-style polyglot code-behind
+ * Capability interface for a {@link SitePlugin} providing VBA/VB-style polyglot code-behind
  * logic for grid-based Datasheet forms.
  *
  * <p>Implementations may override the strongly-typed lifecycle methods ({@link #onOpen},
@@ -19,7 +19,7 @@ import java.util.Set;
  * {@link FormEventResponse} (for example {@code price_Change}, {@code btnApplyDiscount_Click},
  * {@code form_Current}, {@code form_BeforeUpdate}, or {@code form_BeforeInsert}).</p>
  */
-public interface FormCodeBehindPlugin extends CellPlugin {
+public interface FormCodeBehindPlugin extends SitePlugin {
 
     /**
      * Human-readable description shown when inspecting this code-behind plugin in the Form Designer.

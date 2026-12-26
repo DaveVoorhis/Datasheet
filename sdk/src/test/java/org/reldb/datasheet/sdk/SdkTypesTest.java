@@ -84,15 +84,15 @@ class SdkTypesTest {
         assertEquals(412, precond.getStatusCode());
         assertFalse(precond.isSuccess());
 
-        CellResponse crPlain = CellResponse.ok(Map.of("v", 1));
+        SiteResponse crPlain = SiteResponse.ok(Map.of("v", 1));
         assertNull(crPlain.headers());
         assertNull(crPlain.etag());
 
-        CellResponse crHeaders = crPlain.withHeaders(Map.of("ETag", "\"tag-1\"", "X-Custom", "yes"));
+        SiteResponse crHeaders = crPlain.withHeaders(Map.of("ETag", "\"tag-1\"", "X-Custom", "yes"));
         assertEquals("\"tag-1\"", crHeaders.etag());
         assertEquals("yes", crHeaders.header("x-custom"));
 
-        CellResponse crNotMod = CellResponse.notModified("\"tag-1\"");
+        SiteResponse crNotMod = SiteResponse.notModified("\"tag-1\"");
         assertEquals(304, crNotMod.statusCode());
         assertTrue(crNotMod.success());
         assertNull(crNotMod.body());
@@ -100,31 +100,31 @@ class SdkTypesTest {
     }
 
     @Test
-    void cellResponseJacksonRoundTripAndBackwardCompat() throws Exception {
+    void siteResponseJacksonRoundTripAndBackwardCompat() throws Exception {
         com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
-        CellResponse legacy = new CellResponse(200, true, Map.of("k", "v"), null);
+        SiteResponse legacy = new SiteResponse(200, true, Map.of("k", "v"), null);
         String legacyJson = mapper.writeValueAsString(legacy);
         assertFalse(legacyJson.contains("headers"));
-        CellResponse decodedLegacy = mapper.readValue(legacyJson, CellResponse.class);
+        SiteResponse decodedLegacy = mapper.readValue(legacyJson, SiteResponse.class);
         assertEquals(200, decodedLegacy.statusCode());
         assertNull(decodedLegacy.headers());
 
-        CellResponse withHeaders = new CellResponse(304, true, null, null, Map.of("ETag", "\"xyz\""));
+        SiteResponse withHeaders = new SiteResponse(304, true, null, null, Map.of("ETag", "\"xyz\""));
         String headersJson = mapper.writeValueAsString(withHeaders);
         assertTrue(headersJson.contains("\"headers\""));
-        CellResponse decodedHeaders = mapper.readValue(headersJson, CellResponse.class);
+        SiteResponse decodedHeaders = mapper.readValue(headersJson, SiteResponse.class);
         assertEquals(304, decodedHeaders.statusCode());
         assertEquals("\"xyz\"", decodedHeaders.etag());
     }
 
     @Test
-    void cellContextAndPluginLifecycleDefaults() {
-        CellContext stubContext = new CellContext() {
+    void siteContextAndPluginLifecycleDefaults() {
+        SiteContext stubContext = new SiteContext() {
             private String txId;
 
             @Override
-            public String getCellId() {
-                return "test-cell";
+            public String getSiteId() {
+                return "test-site";
             }
 
             @Override
@@ -149,13 +149,13 @@ class SdkTypesTest {
             }
 
             @Override
-            public CellResponse callRemoteCell(String cellUri, String function, Object payload) {
-                return CellResponse.ok(Map.of("uri", cellUri, "fn", function));
+            public SiteResponse callRemoteSite(String siteUri, String function, Object payload) {
+                return SiteResponse.ok(Map.of("uri", siteUri, "fn", function));
             }
 
             @Override
-            public CellResponse callEndpoint(String method, String cellUri, Map<String, String> queryParams, Object payload) {
-                return CellResponse.ok(Map.of("method", method, "uri", cellUri, "query", queryParams));
+            public SiteResponse callEndpoint(String method, String siteUri, Map<String, String> queryParams, Object payload) {
+                return SiteResponse.ok(Map.of("method", method, "uri", siteUri, "query", queryParams));
             }
 
             @Override
@@ -174,15 +174,15 @@ class SdkTypesTest {
         stubContext.joinTransaction("tx-1");
         assertEquals(Optional.of("tx-1"), stubContext.getActiveTransactionId());
 
-        CellResponse postResp = stubContext.callEndpoint("POST", "ds://test-cell/endpoints/items", Map.of("x", 1));
+        SiteResponse postResp = stubContext.callEndpoint("POST", "ds://test-site/endpoints/items", Map.of("x", 1));
         assertTrue(postResp.success());
-        CellResponse getResp = stubContext.getEndpoint("ds://test-cell/endpoints/items", Map.of("q", "a"));
+        SiteResponse getResp = stubContext.getEndpoint("ds://test-site/endpoints/items", Map.of("q", "a"));
         assertTrue(getResp.success());
 
-        CellPlugin plugin = new CellPlugin() {
+        SitePlugin plugin = new SitePlugin() {
             @Override
-            public void onAttach(CellContext context) {
-                assertEquals("test-cell", context.getCellId());
+            public void onAttach(SiteContext context) {
+                assertEquals("test-site", context.getSiteId());
             }
 
             @Override
@@ -230,7 +230,7 @@ class SdkTypesTest {
 
         DatasourcePlugin plugin = new DatasourcePlugin() {
             @Override
-            public void onAttach(CellContext context) {
+            public void onAttach(SiteContext context) {
             }
 
             @Override

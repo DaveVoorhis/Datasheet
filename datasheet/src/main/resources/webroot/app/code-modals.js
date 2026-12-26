@@ -9,7 +9,7 @@ import { getProcessedRows, isEditableView, updateGridStats } from "./grid-model.
 import { applyStringValueToCellInput, closeLookupDropdown } from "./grid-lookups.js";
 import { syncTrailingBlankRowDom, updateCommitButton } from "./grid-mutations.js";
 import { openEndpointsGrid, openGitTable } from "./views-loader.js";
-import { loadCellInfo } from "./sidebar.js";
+import { loadSiteInfo } from "./sidebar.js";
 import { openCodeBufferInWorkbench, openGitFileInWorkbench } from "./code-workbench.js";
 
 export function openGitEditor(filePath, content) {
@@ -269,7 +269,7 @@ export async function openOpenApiModal() {
 }
 
 export function openNewEndpointModal() {
-    const activeDs = getActiveDatasourceId() || state.cellInfo?.datasources?.[0]?.id || "datasource-id";
+    const activeDs = getActiveDatasourceId() || state.siteInfo?.datasources?.[0]?.id || "datasource-id";
     const activeTable = (state.activeView?.kind === "sql" && state.activeView?.table)
         ? state.activeView.table
         : "TableName";
@@ -307,7 +307,7 @@ export function openNewEndpointModal() {
                 }
                 return false;
             }
-            await loadCellInfo();
+            await loadSiteInfo();
             await openEndpointsGrid();
             showBanner("ok", `Registered hosted endpoint ${res.data.method} ${res.data.pathTemplate}`);
             return true;

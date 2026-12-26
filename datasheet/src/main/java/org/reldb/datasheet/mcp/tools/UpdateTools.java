@@ -41,7 +41,7 @@ public class UpdateTools implements McpToolModule {
         registrar.accept(new ToolSpec(
                 "list_updates",
                 "List Updates",
-                "List all Updates ('updates/<id>', URI 'ds://<cellId>/updates/<id>') in the active Datasheet.",
+                "List all Updates ('updates/<id>', URI 'ds://<siteId>/updates/<id>') in the active Datasheet.",
                 schema(Map.of(), List.of()),
                 readOnlyHints(),
                 this::handleListUpdates));
@@ -51,7 +51,7 @@ public class UpdateTools implements McpToolModule {
                 "Create Update",
                 "Create or dry-run preview a declarative Update that reads rows from any source datasource (SQL, REST, linked ds://, Programmatic, File, Git, View, or System) and performs INSERT, MERGE, or DELETE against a writeable target datasource. Use a View to filter, transform, join, or parameterize input rows.",
                 schema(Map.ofEntries(
-                        Map.entry("id", prop("string", "Update name / ID (URI 'ds://<cellId>/updates/<id>')")),
+                        Map.entry("id", prop("string", "Update name / ID (URI 'ds://<siteId>/updates/<id>')")),
                         Map.entry("operation", enumProp("Mutation operation", List.of("INSERT", "MERGE", "DELETE"))),
                         Map.entry("sourceDatasourceId", prop("string", "Source datasource ID (e.g. 'views', 'inventory', 'file:staging', 'prog:work-notes')")),
                         Map.entry("sourceTableName", prop("string", "Source table or View name")),

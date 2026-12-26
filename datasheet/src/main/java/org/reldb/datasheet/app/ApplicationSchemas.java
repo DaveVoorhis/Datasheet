@@ -2,7 +2,7 @@ package org.reldb.datasheet.app;
 
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
-import org.reldb.datasheet.sdk.CellUri;
+import org.reldb.datasheet.sdk.SiteUri;
 import org.reldb.datasheet.sdk.ColumnMetadata;
 import org.reldb.datasheet.sdk.DatasheetType;
 import org.reldb.datasheet.sdk.ForeignKeyMetadata;
@@ -17,8 +17,8 @@ import java.util.List;
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 public final class ApplicationSchemas {
 
-    public static final String APPLICATIONS_DATASOURCE_ID = CellUri.APPLICATIONS_SEGMENT;
-    public static final String APP_PREFIX = CellUri.APP_PREFIX;
+    public static final String APPLICATIONS_DATASOURCE_ID = SiteUri.APPLICATIONS_SEGMENT;
+    public static final String APP_PREFIX = SiteUri.APP_PREFIX;
 
     // Catalog-level ("applications") table names
     public static final String TABLE_APPLICATIONS = "Applications";

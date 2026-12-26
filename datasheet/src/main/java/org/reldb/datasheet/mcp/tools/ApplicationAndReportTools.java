@@ -22,7 +22,7 @@ import org.reldb.datasheet.report.EvaluatedReport;
 import org.reldb.datasheet.report.ReportDefinition;
 import org.reldb.datasheet.report.ReportExportService;
 import org.reldb.datasheet.report.ReportOutputFormat;
-import org.reldb.datasheet.sdk.CellUri;
+import org.reldb.datasheet.sdk.SiteUri;
 import org.reldb.datasheet.sdk.ReportEventRequest;
 import org.reldb.datasheet.sdk.ReportEventResponse;
 
@@ -63,7 +63,7 @@ public class ApplicationAndReportTools implements McpToolModule {
         registrar.accept(new ToolSpec(
                 "manage_application",
                 "Manage Applications",
-                "List, get, create, update, duplicate, rename, delete, release (with smart SemVer auto-increment & release history), manage application icons (upload or auto-generate), package (.dsapp.zip or standalone ZIP with bundled Cell Engine), or deploy standalone/form-and-report applications.",
+                "List, get, create, update, duplicate, rename, delete, release (with smart SemVer auto-increment & release history), manage application icons (upload or auto-generate), package (.dsapp.zip or standalone ZIP with bundled Site Engine), or deploy standalone/form-and-report applications.",
                 schema(Map.ofEntries(
                         Map.entry("action", enumProp("Application operation to perform", List.of(
                                 "list", "get", "create", "update", "rename", "duplicate", "delete",
@@ -119,9 +119,9 @@ public class ApplicationAndReportTools implements McpToolModule {
                         Map.entry("appId", prop("string", "Optional target application ID override when deploying")),
                         Map.entry("targetDatasheetId", prop("string", "Target Datasheet ID when deploying in DATASHEET mode")),
                         Map.entry("activate", prop("boolean", "Activate newly created Datasheet when deploying in DATASHEET mode")),
-                        Map.entry("targetCellUrl", prop("string", "Target peer Cell HTTP base URL for deploy_remote")),
-                        Map.entry("peerCellId", prop("string", "Registered peer Cell ID for deploy_remote")),
-                        Map.entry("bearerToken", prop("string", "Optional IAM Bearer token for remote Cell authentication"))
+                        Map.entry("targetSiteUrl", prop("string", "Target peer Site HTTP base URL for deploy_remote (alias: targetCellUrl)")),
+                        Map.entry("peerSiteId", prop("string", "Registered peer Site ID for deploy_remote (alias: peerCellId)")),
+                        Map.entry("bearerToken", prop("string", "Optional IAM Bearer token for remote Site authentication"))
                 ), List.of("action")),
                 writeHints(true),
                 this::handleManageApplication));
@@ -472,16 +472,19 @@ public class ApplicationAndReportTools implements McpToolModule {
                 }
                 ctx.requireAdmin();
                 String id = requireText(args, "id");
-                String targetCellUrl = optText(args, "targetCellUrl");
-                if (targetCellUrl == null) {
-                    String peerCellId = optText(args, "peerCellId");
-                    if (peerCellId != null) {
-                        targetCellUrl = ctx.getCellRegistry().resolveBaseUrl(peerCellId)
-                                .orElseThrow(() -> new IllegalArgumentException("Unknown peer Cell: " + peerCellId));
+                String targetSiteUrl = optText(args, "targetSiteUrl");
+                if (targetSiteUrl == null) targetSiteUrl = optText(args, "targetCellUrl");
+                if (targetSiteUrl == null) {
+                    String peerSiteId = optText(args, "peerSiteId");
+                    if (peerSiteId == null) peerSiteId = optText(args, "peerCellId");
+                    if (peerSiteId != null) {
+                        String lookupPeerId = peerSiteId;
+                        targetSiteUrl = ctx.getSiteRegistry().resolveBaseUrl(lookupPeerId)
+                                .orElseThrow(() -> new IllegalArgumentException("Unknown peer Site: " + lookupPeerId));
                     }
                 }
-                if (targetCellUrl == null) {
-                    throw new IllegalArgumentException("Provide 'targetCellUrl' or 'peerCellId'");
+                if (targetSiteUrl == null) {
+                    throw new IllegalArgumentException("Provide 'targetSiteUrl' or 'peerSiteId'");
                 }
                 boolean redactSecrets = !args.has("redactSecrets") || args.path("redactSecrets").asBoolean(true);
                 String bump = optText(args, "bump");
@@ -493,8 +496,8 @@ public class ApplicationAndReportTools implements McpToolModule {
                         optText(args, "targetDatasheetId"),
                         args.path("overwrite").asBoolean(false),
                         !args.has("activate") || args.path("activate").asBoolean(true));
-                yield applicationPackageService.deployToRemoteCell(
-                        id, targetCellUrl, optText(args, "bearerToken"), options, redactSecrets, bump, notes, forceBump);
+                yield applicationPackageService.deployToRemoteSite(
+                        id, targetSiteUrl, optText(args, "bearerToken"), options, redactSecrets, bump, notes, forceBump);
             }
             default -> throw new IllegalArgumentException("Unknown manage_application action: " + action);
         };
@@ -516,7 +519,7 @@ public class ApplicationAndReportTools implements McpToolModule {
                 ReportDefinition report = reportService.getReport(id);
                 Map<String, Object> out = new LinkedHashMap<>();
                 out.put("report", report);
-                out.put("uri", CellUri.forReport(ctx.getConfig().cellId(), ctx.getCurrentDatasheetId(), report.id()).toString());
+                out.put("uri", SiteUri.forReport(ctx.getConfig().siteId(), ctx.getCurrentDatasheetId(), report.id()).toString());
                 out.put("reportDatasourceId", report.fullDatasourceId());
                 yield out;
             }

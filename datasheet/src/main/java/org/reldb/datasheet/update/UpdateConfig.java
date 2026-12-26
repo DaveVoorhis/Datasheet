@@ -12,7 +12,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Declarative definition of an Update ({@code updates/<id>}, URI {@code ds://<cellId>/updates/<id>})
+ * Declarative definition of an Update ({@code updates/<id>}, URI {@code ds://<siteId>/updates/<id>})
  * that reads rows from any source datasource (SQL, REST, linked {@code ds://}, Programmatic,
  * File, Git, View, or System) and performs an {@link UpdateOperation#INSERT},
  * {@link UpdateOperation#MERGE}, or {@link UpdateOperation#DELETE} against a specified

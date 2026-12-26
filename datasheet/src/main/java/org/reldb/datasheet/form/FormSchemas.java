@@ -2,7 +2,7 @@ package org.reldb.datasheet.form;
 
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
-import org.reldb.datasheet.sdk.CellUri;
+import org.reldb.datasheet.sdk.SiteUri;
 import org.reldb.datasheet.sdk.ColumnMetadata;
 import org.reldb.datasheet.sdk.DatasheetType;
 import org.reldb.datasheet.sdk.ForeignKeyMetadata;
@@ -19,7 +19,7 @@ import java.util.List;
 public final class FormSchemas {
 
     public static final String FORMS_DATASOURCE_ID = "forms";
-    public static final String FORM_PREFIX = CellUri.FORM_PREFIX;
+    public static final String FORM_PREFIX = SiteUri.FORM_PREFIX;
 
     // Catalog-level ("forms") table names
     public static final String TABLE_FORMS = "Forms";

@@ -4,14 +4,14 @@ import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import org.reldb.datasheet.server.EngineVersion;
 import org.reldb.datasheet.catalog.JdbcDataService;
-import org.reldb.datasheet.peer.PeerCellClient;
+import org.reldb.datasheet.peer.PeerSiteClient;
 import org.reldb.datasheet.provider.DataProviderRegistry;
 import org.reldb.datasheet.resource.ExternalDsDataService;
 import org.reldb.datasheet.sdk.ActionResponse;
-import org.reldb.datasheet.sdk.CellContext;
-import org.reldb.datasheet.sdk.CellResponse;
 import org.reldb.datasheet.sdk.QueryResult;
 import org.reldb.datasheet.sdk.SemanticVersion;
+import org.reldb.datasheet.sdk.SiteContext;
+import org.reldb.datasheet.sdk.SiteResponse;
 import org.reldb.datasheet.sdk.TableMetadata;
 
 import java.sql.SQLException;
@@ -19,19 +19,19 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * In-process {@link CellContext} implementation backed directly by the host Cell's services.
+ * In-process {@link SiteContext} implementation backed directly by the host Site's services.
  */
 @RequiredArgsConstructor
-public class LocalCellContext implements CellContext {
+public class LocalSiteContext implements SiteContext {
 
     @Getter
-    private final String cellId;
+    private final String siteId;
     private final String defaultDatasourceId;
     private final JdbcDataService dataService;
     private final ExternalDsDataService externalDsDataService;
     private final DataProviderRegistry providerRegistry;
     private final GuardedMutationService mutationService;
-    private final PeerCellClient peerClient;
+    private final PeerSiteClient peerClient;
     private volatile String activeTransactionId;
 
     @Override
@@ -127,23 +127,23 @@ public class LocalCellContext implements CellContext {
     }
 
     @Override
-    public CellResponse callRemoteCell(String cellUri, String function, Object payload) {
-        return peerClient.invokeFunction(cellUri, function, payload);
+    public SiteResponse callRemoteSite(String siteUri, String function, Object payload) {
+        return peerClient.invokeFunction(siteUri, function, payload);
     }
 
     @Override
-    public CellResponse callEndpoint(String method, String cellUri, Map<String, String> queryParams, Object payload) {
-        return peerClient.callEndpoint(method, cellUri, queryParams, null, payload, activeTransactionId);
+    public SiteResponse callEndpoint(String method, String siteUri, Map<String, String> queryParams, Object payload) {
+        return peerClient.callEndpoint(method, siteUri, queryParams, null, payload, activeTransactionId);
     }
 
     @Override
-    public CellResponse callEndpoint(
+    public SiteResponse callEndpoint(
             String method,
-            String cellUri,
+            String siteUri,
             Map<String, String> queryParams,
             Map<String, String> headers,
             Object payload) {
-        return peerClient.callEndpoint(method, cellUri, queryParams, headers, payload, activeTransactionId);
+        return peerClient.callEndpoint(method, siteUri, queryParams, headers, payload, activeTransactionId);
     }
 
     @Override

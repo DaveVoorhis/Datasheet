@@ -28,7 +28,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.erd.ErdCanvasRenderer;
 import org.reldb.datasheet.erd.ErdLayoutEngine;
 import org.reldb.datasheet.erd.ErdMode;
@@ -70,7 +70,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 class ErdIntegrationAndPlaywrightTest {
 
@@ -185,7 +185,7 @@ class ErdIntegrationAndPlaywrightTest {
             assertNotNull(st);
         }
 
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("erd-cell", "127.0.0.1", 0, cellDir, true, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("erd-cell", "127.0.0.1", 0, cellDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -356,7 +356,7 @@ class ErdIntegrationAndPlaywrightTest {
     @Test
     void erdExportsHtmlPdfDocxDocInDetailedAndOverviewModesAndWithCustomPositions(@TempDir Path tempDir) throws Exception {
         Path cellDir = tempDir.resolve("cell-exports");
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("erd-exp-cell", "127.0.0.1", 0, cellDir, true, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("erd-exp-cell", "127.0.0.1", 0, cellDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -457,7 +457,7 @@ class ErdIntegrationAndPlaywrightTest {
 
     @Test
     void erdEnforcesIamRbacFilteringAndDeniesUnpermittedDatabase(@TempDir Path tempDir) throws Exception {
-        CellConfig cfg = new CellConfig("erd-iam-cell", "127.0.0.1", 0, tempDir.resolve("cell-iam"), true, null)
+        SiteConfig cfg = new SiteConfig("erd-iam-cell", "127.0.0.1", 0, tempDir.resolve("cell-iam"), true, null)
                 .withAuth(true, SHARED_SECRET, null, null, ISSUER, AUDIENCE);
         long now = Instant.now().getEpochSecond();
         String adminToken = JwtVerifier.signHs256(SHARED_SECRET, Map.of(
@@ -479,7 +479,7 @@ class ErdIntegrationAndPlaywrightTest {
                 "exp", now + 600,
                 "roles", List.of("no-access")));
 
-        try (CellEngineServer server = new CellEngineServer(cfg);
+        try (SiteEngineServer server = new SiteEngineServer(cfg);
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -517,7 +517,7 @@ class ErdIntegrationAndPlaywrightTest {
     @Test
     void erdViewerPlaywrightEndToEnd(@TempDir Path tempDir) throws Exception {
         Path cellDir = tempDir.resolve("cell-pw");
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("erd-pw-cell", "127.0.0.1", 0, cellDir, true, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("erd-pw-cell", "127.0.0.1", 0, cellDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -925,7 +925,7 @@ class ErdIntegrationAndPlaywrightTest {
         Path cellDir = tempDir.resolve("cell-self-fk");
         Path sqliteDb = tempDir.resolve("self-fk.db");
         Path h2Db = tempDir.resolve("self-fk-h2");
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("erd-self-fk-cell", "127.0.0.1", 0, cellDir, true, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("erd-self-fk-cell", "127.0.0.1", 0, cellDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -997,7 +997,7 @@ class ErdIntegrationAndPlaywrightTest {
             st.execute("CREATE TABLE ReadOnlyItems (id INTEGER PRIMARY KEY, name TEXT)");
         }
 
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("erd-edit-cell", "127.0.0.1", 0, cellDir, true, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("erd-edit-cell", "127.0.0.1", 0, cellDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();

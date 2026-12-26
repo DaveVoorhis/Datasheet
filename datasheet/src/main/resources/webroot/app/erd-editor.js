@@ -526,7 +526,7 @@ export async function submitErdFkModal() {
                 return;
             }
             closeErdFkModal();
-            await appActions.loadCellInfo?.({ autoOpenDefault: false, refreshErd: false });
+            await appActions.loadSiteInfo?.({ autoOpenDefault: false, refreshErd: false });
             await appActions.refreshActiveErdView?.({
                 preserveView: true,
                 selectRelMatch: { fromTable: sourceTable, toTable: refTable, fromColumns: [colName] }
@@ -562,7 +562,7 @@ export async function submitErdFkModal() {
             return;
         }
         closeErdFkModal();
-        await appActions.loadCellInfo?.({ autoOpenDefault: false, refreshErd: false });
+        await appActions.loadSiteInfo?.({ autoOpenDefault: false, refreshErd: false });
         await appActions.refreshActiveErdView?.({
             preserveView: true,
             selectRelMatch: {
@@ -597,7 +597,7 @@ export async function dropErdForeignKey(datasourceId, rel) {
             return;
         }
         ok = true;
-        await appActions.loadCellInfo?.({ autoOpenDefault: false, refreshErd: false });
+        await appActions.loadSiteInfo?.({ autoOpenDefault: false, refreshErd: false });
         await appActions.refreshActiveErdView?.({ preserveView: true });
         showBanner("ok", `Dropped foreign key '${rel.constraintName}' from ${rel.fromTable}.`);
     });

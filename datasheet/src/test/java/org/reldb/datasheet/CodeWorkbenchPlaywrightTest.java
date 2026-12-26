@@ -12,7 +12,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -25,7 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 class CodeWorkbenchPlaywrightTest {
 
@@ -36,7 +36,7 @@ class CodeWorkbenchPlaywrightTest {
     @TempDir
     Path tempDir;
 
-    private CellEngineServer server;
+    private SiteEngineServer server;
     private BrowserContext context;
     private Page page;
     private List<String> pageErrors;
@@ -66,8 +66,8 @@ class CodeWorkbenchPlaywrightTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        CellConfig config = new CellConfig("code-ui-test-cell", "127.0.0.1", 0, tempDir, true, null);
-        server = new CellEngineServer(config);
+        SiteConfig config = new SiteConfig("code-ui-test-site", "127.0.0.1", 0, tempDir, true, null);
+        server = new SiteEngineServer(config);
         server.start();
         String baseUrl = "http://127.0.0.1:" + server.getActualPort();
 
@@ -204,7 +204,7 @@ class CodeWorkbenchPlaywrightTest {
         String validRestore = """
                 package org.reldb.datasheet.workspace.forms.inventory.catalog;
 
-                import org.reldb.datasheet.sdk.CellContext;
+                import org.reldb.datasheet.sdk.SiteContext;
                 import org.reldb.datasheet.sdk.FormCodeBehindPlugin;
                 import org.reldb.datasheet.sdk.FormEventRequest;
                 import org.reldb.datasheet.sdk.FormEventResponse;
@@ -216,7 +216,7 @@ class CodeWorkbenchPlaywrightTest {
                     }
 
                     @Override
-                    public void onAttach(CellContext context) {
+                    public void onAttach(SiteContext context) {
                     }
 
                     @Override
@@ -552,7 +552,7 @@ class CodeWorkbenchPlaywrightTest {
                     page.locator("#exposed-resources-nav .nav-item").first().click();
                     assertThat(page.locator("#exposed-resource-view")).isVisible();
                 },
-                () -> page.locator("#endpoints-nav .nav-item[data-nav-key=\"endpoints:cell:system:Endpoints\"]").click(),
+                () -> page.locator("#endpoints-nav .nav-item[data-nav-key=\"endpoints:site:system:Endpoints\"]").click(),
                 () -> {
                     page.locator("#hooks-list .nav-item[data-hook-id=\"hook-price-guard\"]").click();
                     assertThat(page.locator("#hook-detail-view")).isVisible();

@@ -1,5 +1,5 @@
 """
-Sample Python Cell Logic plugins for ds-runtime-python.
+Sample Python Datasheet Logic plugins for ds-runtime-python.
 """
 
 import math
@@ -60,7 +60,7 @@ class PythonInventorySummaryPlugin:
             "headers": {"X-Datasheet-Runtime": "python"},
             "body": {
                 "runtime": "python",
-                "cellId": self.ctx.get_cell_id(),
+                "siteId": self.ctx.get_site_id(),
                 "summary": summary,
             },
         }

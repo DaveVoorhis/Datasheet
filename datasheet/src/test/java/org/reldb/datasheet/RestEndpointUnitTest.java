@@ -107,7 +107,7 @@ class RestEndpointUnitTest {
                         null, null, false, false)
         );
 
-        Map<String, Object> specMap = OpenApiGenerator.generate("cell-alpha", "default", "http://localhost:8080", defs);
+        Map<String, Object> specMap = OpenApiGenerator.generate("site-alpha", "default", "http://localhost:8080", defs);
         assertEquals("3.1.0", specMap.get("openapi"));
 
         JsonNode specNode = JsonSupport.MAPPER.valueToTree(specMap);

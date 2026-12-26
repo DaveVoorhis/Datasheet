@@ -14,8 +14,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.reldb.datasheet.config.CellConfig;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.config.SiteConfig;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -40,7 +40,7 @@ class RecordViewPlaywrightTest {
     @TempDir
     Path tempDir;
 
-    private CellEngineServer server;
+    private SiteEngineServer server;
     private BrowserContext context;
     private Page page;
     private List<String> pageErrors;
@@ -64,8 +64,8 @@ class RecordViewPlaywrightTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        CellConfig config = new CellConfig("record-view-cell", "127.0.0.1", 0, tempDir, true, null);
-        server = new CellEngineServer(config);
+        SiteConfig config = new SiteConfig("record-view-cell", "127.0.0.1", 0, tempDir, true, null);
+        server = new SiteEngineServer(config);
         server.start();
         baseUrl = "http://127.0.0.1:" + server.getActualPort();
 
@@ -496,7 +496,7 @@ class RecordViewPlaywrightTest {
 
         // Hosted Endpoints: editable method input + Try button
         page.locator("#endpoints-nav .nav-item").click();
-        assertThat(page.locator("#grid-title")).hasText("cell:system / Endpoints");
+        assertThat(page.locator("#grid-title")).hasText("site:system / Endpoints");
         assertThat(page.locator("#record-view td.rv-value-td input[data-col-name=\"method\"]")).isVisible();
         page.locator("#rv-jump-input").fill("1");
         page.locator("#rv-jump-input").press("Enter");

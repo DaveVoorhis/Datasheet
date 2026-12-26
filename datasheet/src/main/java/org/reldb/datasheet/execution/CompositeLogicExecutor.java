@@ -7,7 +7,7 @@ import org.reldb.datasheet.code.LocalWorkerManager;
 import org.reldb.datasheet.endpoint.EndpointDefinition;
 import org.reldb.datasheet.programmatic.ProgrammaticDatasourceConfig;
 import org.reldb.datasheet.sdk.ActionResponse;
-import org.reldb.datasheet.sdk.CellContext;
+import org.reldb.datasheet.sdk.SiteContext;
 import org.reldb.datasheet.sdk.DatasheetTypeDefinition;
 import org.reldb.datasheet.sdk.DatasheetTypeRequest;
 import org.reldb.datasheet.sdk.DatasheetTypeResponse;
@@ -87,8 +87,8 @@ public class CompositeLogicExecutor implements LogicExecutor, Closeable {
         this.containerExecutor.setWorkerSecret(workerSecret);
     }
 
-    public void setCellApiBaseUrl(String cellApiBaseUrl) {
-        this.containerExecutor.setCellApiBaseUrl(cellApiBaseUrl);
+    public void setSiteApiBaseUrl(String siteApiBaseUrl) {
+        this.containerExecutor.setSiteApiBaseUrl(siteApiBaseUrl);
     }
 
     public void setCodeWorkspaceManager(CodeWorkspaceManager codeWorkspaceManager) {
@@ -146,12 +146,12 @@ public class CompositeLogicExecutor implements LogicExecutor, Closeable {
     }
 
     @Override
-    public ActionResponse execute(String pluginName, TriggerEvent event, CellContext context) {
+    public ActionResponse execute(String pluginName, TriggerEvent event, SiteContext context) {
         return executeWithRuntime(null, null, null, pluginName, event, context);
     }
 
     @Override
-    public ActionResponse executeHook(PluginHook hook, TriggerEvent event, CellContext context) {
+    public ActionResponse executeHook(PluginHook hook, TriggerEvent event, SiteContext context) {
         recordPayload(hook.pluginName(), event);
         String runtime = normalizeHookOrBindingRuntime(hook.runtime(), hook.pluginName(), hook.gitRepo(), hook.gitCommitHash());
         if (shouldRouteToJavaDebugWorker(runtime, hook.pluginName(), hook.gitRepo(), hook.gitCommitHash())) {
@@ -164,7 +164,7 @@ public class CompositeLogicExecutor implements LogicExecutor, Closeable {
     }
 
     @Override
-    public EndpointResponse executeEndpoint(String pluginName, EndpointRequest request, CellContext context) {
+    public EndpointResponse executeEndpoint(String pluginName, EndpointRequest request, SiteContext context) {
         if ("jvm-container".equals(defaultJvmRuntime) && workerPool.hasWorkers("jvm-container")) {
             return containerExecutor.executeEndpoint(pluginName, request, context);
         }
@@ -197,7 +197,7 @@ public class CompositeLogicExecutor implements LogicExecutor, Closeable {
     public EndpointResponse executeEndpoint(
             EndpointDefinition definition,
             EndpointRequest request,
-            CellContext context) {
+            SiteContext context) {
         recordPayload(definition.pluginName(), request);
         String runtime = normalizeHookOrBindingRuntime(
                 definition.runtime(), definition.pluginName(), definition.gitRepo(), definition.gitCommitHash());
@@ -214,7 +214,7 @@ public class CompositeLogicExecutor implements LogicExecutor, Closeable {
     public DatasourceResponse executeDatasource(
             String pluginName,
             DatasourceRequest request,
-            CellContext context) {
+            SiteContext context) {
         if ("jvm-container".equals(defaultJvmRuntime) && workerPool.hasWorkers("jvm-container")) {
             return containerExecutor.executeDatasource(pluginName, request, context);
         }
@@ -241,7 +241,7 @@ public class CompositeLogicExecutor implements LogicExecutor, Closeable {
     public DatasourceResponse executeDatasource(
             ProgrammaticDatasourceConfig config,
             DatasourceRequest request,
-            CellContext context) {
+            SiteContext context) {
         String runtime = normalizeHookOrBindingRuntime(
                 config.runtime(), config.pluginName(), config.gitRepo(), config.gitCommitHash());
         if (shouldRouteToJavaDebugWorker(runtime, config.pluginName(), config.gitRepo(), config.gitCommitHash())) {
@@ -279,7 +279,7 @@ public class CompositeLogicExecutor implements LogicExecutor, Closeable {
             String tableName,
             String columnName,
             Map<String, Object> params,
-            CellContext context) {
+            SiteContext context) {
         String norm = normalizeHookOrBindingRuntime(runtime, pluginName, gitRepo, gitCommitHash);
         if (shouldRouteToJavaDebugWorker(norm, pluginName, gitRepo, gitCommitHash)) {
             return containerExecutor.executeLookup(
@@ -313,7 +313,7 @@ public class CompositeLogicExecutor implements LogicExecutor, Closeable {
             String gitCommitHash,
             String pluginName,
             TriggerEvent event,
-            CellContext context) {
+            SiteContext context) {
         String runtime = normalizeHookOrBindingRuntime(requestedRuntime, pluginName, gitRepo, gitCommitHash);
         if (shouldRouteToJavaDebugWorker(runtime, pluginName, gitRepo, gitCommitHash)) {
             return containerExecutor.executeHook(
@@ -328,7 +328,7 @@ public class CompositeLogicExecutor implements LogicExecutor, Closeable {
                     createSyntheticHook(event, pluginName, gitRepo, gitCommitHash, runtime), event, context);
         }
         ActionResponse res = inProcessExecutor.execute(pluginName, event, context);
-        if (res.isRejected() && res.getReason() != null && res.getReason().startsWith("CellPlugin not found:")) {
+        if (res.isRejected() && res.getReason() != null && res.getReason().startsWith("SitePlugin not found:")) {
             for (String rt : List.of("python", "js", "jvm-container")) {
                 if (workerPool.hasWorkers(rt) && containerExecutor.listPluginsForRuntime(rt).contains(pluginName)) {
                     return containerExecutor.executeHook(
@@ -440,7 +440,7 @@ public class CompositeLogicExecutor implements LogicExecutor, Closeable {
             String gitRepo,
             String gitCommitHash,
             DatasheetTypeRequest request,
-            CellContext context) {
+            SiteContext context) {
         String norm = normalizeHookOrBindingRuntime(runtime, pluginName, gitRepo, gitCommitHash);
         if (request.getOperation() != DatasheetTypeRequest.Operation.DESCRIBE
                 && shouldRouteToJavaDebugWorker(norm, pluginName, gitRepo, gitCommitHash)) {
@@ -471,7 +471,7 @@ public class CompositeLogicExecutor implements LogicExecutor, Closeable {
             String gitRepo,
             String gitCommitHash,
             FormEventRequest request,
-            CellContext context) {
+            SiteContext context) {
         if (request.getEventType() != FormEventRequest.EventType.DESCRIBE) {
             recordPayload(pluginName, request);
         }
@@ -523,7 +523,7 @@ public class CompositeLogicExecutor implements LogicExecutor, Closeable {
             String gitRepo,
             String gitCommitHash,
             ReportEventRequest request,
-            CellContext context) {
+            SiteContext context) {
         if (request.getEventType() != ReportEventRequest.EventType.DESCRIBE) {
             recordPayload(pluginName, request);
         }

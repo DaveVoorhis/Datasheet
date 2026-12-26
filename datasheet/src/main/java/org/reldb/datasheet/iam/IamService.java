@@ -3,7 +3,7 @@ package org.reldb.datasheet.iam;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.endpoint.EndpointDefinition;
 import org.reldb.datasheet.store.DatasheetContext;
 
@@ -59,7 +59,7 @@ public class IamService implements AutoCloseable {
     @Getter
     private final boolean authEnabled;
     @Getter
-    private final CellConfig config;
+    private final SiteConfig config;
     @Getter
     private final IamStorageConfig storageConfig;
     @Getter
@@ -76,7 +76,7 @@ public class IamService implements AutoCloseable {
     private volatile Supplier<String> activeDatasheetIdSupplier = () -> "default";
     private volatile PolicySnapshot snapshot;
 
-    public IamService(CellConfig config) {
+    public IamService(SiteConfig config) {
         this.config = config;
         this.authEnabled = config.authEnabled();
         this.storageConfig = config.iamStorage() == null ? IamStorageConfig.defaults() : config.iamStorage();
@@ -101,7 +101,7 @@ public class IamService implements AutoCloseable {
         this.repository = new IamRepository(config.dataDir(), storageConfig);
         this.discoveryCache = new OidcDiscoveryCache(config.dataDir(), storageConfig.allowPrivateIdpUrls());
         this.multiIssuerVerifier = new MultiIssuerJwtVerifier(
-                config.cellId(),
+                config.siteId(),
                 storageConfig.sessionSecret(),
                 config.jwtSecret(),
                 legacyVerifier,
@@ -237,11 +237,11 @@ public class IamService implements AutoCloseable {
             }
             boolean isBootstrap = oauthFlowService.matchesBootstrapAdmin(provider.id(), externalSub, email);
             if (!isBootstrap && provider.provisioningMode() != IdentityProviderConfig.ProvisioningMode.JIT_ACTIVE) {
-                throw new UnauthorizedException("User is not yet provisioned or approved on this Cell");
+                throw new UnauthorizedException("User is not yet provisioned or approved on this Site");
             }
             Set<String> effectiveRoles = new LinkedHashSet<>(mappedRoles);
             effectiveRoles.addAll(provider.defaultRoles());
-            if (isBootstrap) effectiveRoles.add(IamRepository.CELL_ADMIN_ROLE_NAME);
+            if (isBootstrap) effectiveRoles.add(IamRepository.SITE_ADMIN_ROLE_NAME);
             boolean isAdmin = isAdminRoleSet(effectiveRoles);
             return new IamPrincipal(
                     externalSub, effectiveRoles, Set.of(), Set.of(), claims,
@@ -662,7 +662,8 @@ public class IamService implements AutoCloseable {
             return false;
         }
         String lower = datasourceId.trim().toLowerCase(Locale.ROOT);
-        return "cell:system".equals(lower)
+        return "site:system".equals(lower)
+                || "cell:system".equals(lower)
                 || "forms".equals(lower)
                 || lower.startsWith("form:")
                 || "applications".equals(lower)
@@ -1135,7 +1136,9 @@ public class IamService implements AutoCloseable {
             return false;
         }
         return roles.stream().anyMatch(r ->
-                IamRepository.CELL_ADMIN_ROLE_NAME.equalsIgnoreCase(r) || "admin".equalsIgnoreCase(r));
+                IamRepository.SITE_ADMIN_ROLE_NAME.equalsIgnoreCase(r)
+                        || IamRepository.LEGACY_ADMIN_ROLE_NAME.equalsIgnoreCase(r)
+                        || "admin".equalsIgnoreCase(r));
     }
 
     private String safeActiveDatasheetId() {

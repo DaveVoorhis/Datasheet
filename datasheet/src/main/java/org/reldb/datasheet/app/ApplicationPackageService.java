@@ -4,10 +4,10 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 import org.reldb.datasheet.api.JsonSupport;
 import org.reldb.datasheet.code.CodeWorkspaceManager;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.store.DatasheetManager;
 import org.reldb.datasheet.store.DatasheetManifest;
 import org.reldb.datasheet.store.DatasheetRuntime;
@@ -17,7 +17,7 @@ import org.reldb.datasheet.report.ReportDefinition;
 import org.reldb.datasheet.report.ReportService;
 import org.reldb.datasheet.util.FileTreeSupport;
 import org.reldb.datasheet.util.UrlPathSupport;
-import org.reldb.datasheet.sdk.CellUri;
+import org.reldb.datasheet.sdk.SiteUri;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -46,8 +46,8 @@ import java.util.zip.ZipOutputStream;
 
 /**
  * Packages Datasheet applications into portable {@code .dsapp.zip} deployment bundles
- * and self-contained standalone runnable archives (with bundled Cell Engine JAR), and
- * deploys bundles locally or pushes them into remote Cell Engines.
+ * and self-contained standalone runnable archives (with bundled Site Engine JAR), and
+ * deploys bundles locally or pushes them into remote Site Engines.
  */
 @Slf4j
 @RequiredArgsConstructor
@@ -90,7 +90,7 @@ public class ApplicationPackageService {
         }
     }
 
-    private final CellConfig config;
+    private final SiteConfig config;
     private final DatasheetManager datasheetManager;
     private final DatasheetRuntime runtime;
     private final ApplicationCatalog applicationCatalog;
@@ -159,7 +159,7 @@ public class ApplicationPackageService {
         ApplicationBundleManifest bundleManifest = new ApplicationBundleManifest(
                 ApplicationBundleManifest.CURRENT_FORMAT_VERSION,
                 Instant.now().toString(),
-                config.cellId(),
+                config.siteId(),
                 activeManifest.id(),
                 activeManifest.name(),
                 redactSecrets,
@@ -382,7 +382,7 @@ public class ApplicationPackageService {
                 out.put("activated", options.activate());
                 out.put("application", app);
                 out.put("launchPath", buildAppLaunchPath(installed.id(), app.id()));
-                out.put("uri", CellUri.forApp(config.cellId(), installed.id(), app.id()).toString());
+                out.put("uri", SiteUri.forApp(config.siteId(), installed.id(), app.id()).toString());
                 return out;
             } catch (IOException e) {
                 throw new IllegalStateException("Failed staging inline application datasheet: " + e.getMessage(), e);
@@ -421,26 +421,26 @@ public class ApplicationPackageService {
         out.put("datasheetId", active.id());
         out.put("application", saved);
         out.put("launchPath", buildAppLaunchPath(active.id(), saved.id()));
-        out.put("uri", CellUri.forApp(config.cellId(), active.id(), saved.id()).toString());
+        out.put("uri", SiteUri.forApp(config.siteId(), active.id(), saved.id()).toString());
         return out;
     }
 
-    public Map<String, Object> deployToRemoteCell(
+    public Map<String, Object> deployToRemoteSite(
             String appId,
-            String targetCellUrl,
+            String targetSiteUrl,
             String bearerToken,
             DeployOptions rawOptions,
             boolean redactSecrets,
             String requestedBump,
             String releaseNotes,
             boolean forceBump) throws IOException, InterruptedException {
-        if (targetCellUrl == null || targetCellUrl.isBlank()) {
-            throw new IllegalArgumentException("targetCellUrl must not be blank");
+        if (targetSiteUrl == null || targetSiteUrl.isBlank()) {
+            throw new IllegalArgumentException("targetSiteUrl must not be blank");
         }
         DeployOptions options = rawOptions != null
                 ? rawOptions
                 : new DeployOptions(MODE_MERGE_ACTIVE, null, null, false, true);
-        String normalizedTarget = targetCellUrl.trim();
+        String normalizedTarget = targetSiteUrl.trim();
         String base = normalizedTarget.replaceAll("/+$", "");
         URI targetUri = UrlPathSupport.assertSafeOutboundUrl(base);
         ApplicationDefinition previewApp = applicationService.getApplication(appId);
@@ -493,7 +493,7 @@ public class ApplicationPackageService {
             HttpResponse<String> resp = http.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
                 throw new IllegalStateException(
-                        "Remote Cell deployment failed with HTTP " + resp.statusCode() + ": " + resp.body());
+                        "Remote Site deployment failed with HTTP " + resp.statusCode() + ": " + resp.body());
             }
             Optional<ApplicationService.ReleaseResult> relOpt = applicationService.maybeAutoReleaseForArtifact(
                     appId, requestedBump, releaseNotes, "deploy_remote", base, forceBump);
@@ -502,7 +502,7 @@ public class ApplicationPackageService {
             }
             Map<String, Object> parsed = JsonSupport.MAPPER.readValue(resp.body(), new TypeReference<>() {});
             Map<String, Object> out = new LinkedHashMap<>(parsed);
-            out.put("targetCellUrl", base);
+            out.put("targetSiteUrl", base);
             out.put("bundleFileName", bundle.fileName());
             out.put("version", app.version());
             out.put("versionBumped", relOpt.map(ApplicationService.ReleaseResult::versionBumped).orElse(false));
@@ -549,7 +549,7 @@ public class ApplicationPackageService {
             out.put("activated", options.activate());
             out.put("application", app);
             out.put("launchPath", buildAppLaunchPath(installed.id(), app.id()));
-            out.put("uri", CellUri.forApp(config.cellId(), installed.id(), app.id()).toString());
+            out.put("uri", SiteUri.forApp(config.siteId(), installed.id(), app.id()).toString());
             return out;
         }
 
@@ -570,7 +570,7 @@ public class ApplicationPackageService {
         out.put("datasheetId", merged.id());
         out.put("application", saved);
         out.put("launchPath", buildAppLaunchPath(merged.id(), saved.id()));
-        out.put("uri", CellUri.forApp(config.cellId(), merged.id(), saved.id()).toString());
+        out.put("uri", SiteUri.forApp(config.siteId(), merged.id(), saved.id()).toString());
         return out;
     }
 
@@ -584,7 +584,7 @@ public class ApplicationPackageService {
     }
 
     /**
-     * Resolves the shaded Cell Engine JAR for bundling inside standalone application packages.
+     * Resolves the shaded Site Engine JAR for bundling inside standalone application packages.
      */
     public Path resolveEngineJar() {
         String explicit = System.getProperty("datasheet.engine.jar");
@@ -614,13 +614,13 @@ public class ApplicationPackageService {
         }
 
         throw new IllegalStateException(
-                "Shaded Cell Engine JAR (datasheet-*-all.jar) not found. "
+                "Shaded Site Engine JAR (datasheet-*-all.jar) not found. "
                         + "Build it with 'mvn clean install -DskipTests' or set DATASHEET_ENGINE_JAR.");
     }
 
     private static Path resolveCodeSourcePath() {
         try {
-            var cs = CellEngineServer.class.getProtectionDomain().getCodeSource();
+            var cs = SiteEngineServer.class.getProtectionDomain().getCodeSource();
             if (cs != null && cs.getLocation() != null) {
                 return Path.of(cs.getLocation().toURI()).toAbsolutePath().normalize();
             }
@@ -887,7 +887,7 @@ public class ApplicationPackageService {
                 Bundled Forms:  %s
                 Bundled Reports:%s
 
-                This package contains a self-contained Datasheet Cell Engine and seeded
+                This package contains a self-contained Datasheet Site Engine and seeded
                 application data running in standalone application mode (forms and
                 summary reports with zero workbench/design edit functionality).
 

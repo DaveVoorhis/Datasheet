@@ -9,7 +9,7 @@ import org.reldb.datasheet.execution.GuardedMutationService;
 import org.reldb.datasheet.execution.LogicExecutor;
 import org.reldb.datasheet.git.GitRepositoryManager;
 import org.reldb.datasheet.iam.IamService;
-import org.reldb.datasheet.sdk.CellContext;
+import org.reldb.datasheet.sdk.SiteContext;
 import org.reldb.datasheet.sdk.FormEventRequest;
 import org.reldb.datasheet.sdk.FormEventResponse;
 import org.reldb.datasheet.util.GroupPathSupport;
@@ -91,7 +91,7 @@ public class FormCodeBehindService {
                 .transactionId(rawRequest != null ? rawRequest.getTransactionId() : null)
                 .build();
 
-        CellContext ctx = mutationService.createContext(normalized.getDatasourceId(), normalized.getTransactionId());
+        SiteContext ctx = mutationService.createContext(normalized.getDatasourceId(), normalized.getTransactionId());
         FormEventResponse response = logicExecutor.executeFormEvent(
                 cb.pluginName(), cb.runtime(), cb.gitRepo(), cb.gitCommitHash(), normalized, ctx);
         return response == null ? FormEventResponse.ok() : response;
@@ -111,7 +111,7 @@ public class FormCodeBehindService {
         FormEventRequest req = FormEventRequest.builder()
                 .eventType(FormEventRequest.EventType.DESCRIBE)
                 .build();
-        CellContext ctx = mutationService.createContext(null, null);
+        SiteContext ctx = mutationService.createContext(null, null);
         FormEventResponse response = logicExecutor.executeFormEvent(
                 pluginName.trim(), runtime, gitRepo, gitCommitHash, req, ctx);
         return response == null ? FormEventResponse.ok() : response;
@@ -372,14 +372,14 @@ public class FormCodeBehindService {
         List<String> buttons = collectButtonHandlers(form);
         StringBuilder sb = new StringBuilder();
         sb.append("package ").append(javaPkg).append(";\n\n");
-        sb.append("import org.reldb.datasheet.sdk.CellContext;\n");
+        sb.append("import org.reldb.datasheet.sdk.SiteContext;\n");
         sb.append("import org.reldb.datasheet.sdk.FormCodeBehindPlugin;\n");
         sb.append("import org.reldb.datasheet.sdk.FormEventRequest;\n");
         sb.append("import org.reldb.datasheet.sdk.FormEventResponse;\n\n");
         sb.append("import java.util.LinkedHashMap;\n");
         sb.append("import java.util.Map;\n\n");
         sb.append("public class ").append(pluginName).append(" implements FormCodeBehindPlugin {\n\n");
-        sb.append("    private CellContext ctx;\n\n");
+        sb.append("    private SiteContext ctx;\n\n");
         sb.append("    @Override\n");
         sb.append("    public String getName() {\n");
         sb.append("        return \"").append(pluginName).append("\";\n");
@@ -390,7 +390,7 @@ public class FormCodeBehindService {
         sb.append("        return \"Code-behind logic for form '").append(safeFormId).append("'.\";\n");
         sb.append("    }\n\n");
         sb.append("    @Override\n");
-        sb.append("    public void onAttach(CellContext context) {\n");
+        sb.append("    public void onAttach(SiteContext context) {\n");
         sb.append("        this.ctx = context;\n");
         sb.append("    }\n\n");
         sb.append("    @Override\n");
@@ -415,7 +415,7 @@ public class FormCodeBehindService {
         }
         for (String btnHandler : buttons) {
             sb.append("\n    public FormEventResponse ").append(btnHandler).append("(FormEventRequest req) {\n");
-            sb.append("        // Use ctx.executeQuery(...) / ctx.updateRow(...) to read or mutate Cell datasources.\n");
+            sb.append("        // Use ctx.executeQuery(...) / ctx.updateRow(...) to read or mutate Site datasources.\n");
             sb.append("        return FormEventResponse.message(\"Executed ").append(btnHandler).append("\", \"ok\");\n");
             sb.append("    }\n");
         }

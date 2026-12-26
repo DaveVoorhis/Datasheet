@@ -7,13 +7,13 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.sdk.ActionResponse;
-import org.reldb.datasheet.sdk.CellResponse;
+import org.reldb.datasheet.sdk.SiteResponse;
 import org.reldb.datasheet.sdk.DatasheetType;
 import org.reldb.datasheet.sdk.QueryResult;
 import org.reldb.datasheet.sdk.TableMetadata;
-import org.reldb.datasheet.sdk.http.RestCellContext;
+import org.reldb.datasheet.sdk.http.RestSiteContext;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -34,13 +34,13 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 /**
  * End-to-end integration tests covering all four REST phases:
  * <ol>
  *     <li>Phase 1: Hosted PLUGIN REST endpoints &amp; Endpoints virtual grid.</li>
- *     <li>Phase 2: Declarative SQL endpoints, hook-guarded TABLE_RESOURCE CRUD, and RestCellContext verb-aware calls.</li>
+ *     <li>Phase 2: Declarative SQL endpoints, hook-guarded TABLE_RESOURCE CRUD, and RestSiteContext verb-aware calls.</li>
  *     <li>Phase 3: External REST-as-a-Datasheet mounting, JSON columns, query params, actions, hooks, proxy, &amp; OpenAPI import.</li>
  *     <li>Phase 4: Git-backed {@code endpoints.json} hot-reload &amp; OpenAPI 3.1.0 export.</li>
  * </ol>
@@ -48,9 +48,9 @@ import org.reldb.datasheet.server.CellEngineServer;
 class RestIntegrationTest {
 
     @Test
-    void phase1And2HostedPluginSqlTableResourceAndRestCellContext(@TempDir Path tempDir) throws Exception {
-        CellConfig config = new CellConfig("test-cell", "127.0.0.1", 0, tempDir, true, null);
-        try (CellEngineServer server = new CellEngineServer(config);
+    void phase1And2HostedPluginSqlTableResourceAndRestSiteContext(@TempDir Path tempDir) throws Exception {
+        SiteConfig config = new SiteConfig("test-site", "127.0.0.1", 0, tempDir, true, null);
+        try (SiteEngineServer server = new SiteEngineServer(config);
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -61,14 +61,14 @@ class RestIntegrationTest {
                             .GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, quoteRes.statusCode(), quoteRes.body());
-            assertEquals("test-cell", quoteRes.headers().firstValue("X-Datasheet-Cell").orElse(""));
+            assertEquals("test-site", quoteRes.headers().firstValue("X-Datasheet-Site").orElse(""));
             JsonNode quoteBody = JsonSupport.MAPPER.readTree(quoteRes.body());
             assertEquals("SKU-1001", quoteBody.get("sku").asText());
             assertEquals(4, quoteBody.get("quantity").asInt());
             assertEquals(45.0, quoteBody.get("unitPrice").asDouble(), 0.001);
             assertEquals(162.0, quoteBody.get("total").asDouble(), 0.001);
 
-            // --- Phase 1: Hosted PLUGIN endpoint enforces PriceGuardPlugin via CellContext.updateRow ---
+            // --- Phase 1: Hosted PLUGIN endpoint enforces PriceGuardPlugin via SiteContext.updateRow ---
             HttpResponse<String> badPrice = http.send(
                     HttpRequest.newBuilder(URI.create(baseUrl + "/datasheets/default/endpoints/quotes/SKU-1001/price"))
                             .header("Content-Type", "application/json")
@@ -177,10 +177,10 @@ class RestIntegrationTest {
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, delRes.statusCode(), delRes.body());
 
-            // --- Phase 2: RestCellContext verb-aware callEndpoint & guarded CRUD ---
-            RestCellContext restCtx = new RestCellContext("test-cell", baseUrl + "/datasheets/default", "inventory");
-            CellResponse epCall = restCtx.callEndpoint(
-                    "GET", "ds://test-cell/datasheets/default/endpoints/quotes/SKU-1001", Map.of("qty", "2"), null);
+            // --- Phase 2: RestSiteContext verb-aware callEndpoint & guarded CRUD ---
+            RestSiteContext restCtx = new RestSiteContext("test-site", baseUrl + "/datasheets/default", "inventory");
+            SiteResponse epCall = restCtx.callEndpoint(
+                    "GET", "ds://test-site/datasheets/default/endpoints/quotes/SKU-1001", Map.of("qty", "2"), null);
             assertTrue(epCall.success(), String.valueOf(epCall.error()));
             JsonNode epCallBody = JsonSupport.MAPPER.valueToTree(epCall.body());
             assertEquals(100.0, epCallBody.get("total").asDouble(), 0.001);
@@ -198,8 +198,8 @@ class RestIntegrationTest {
         MockUpstreamApi upstream = new MockUpstreamApi("secret-api-key");
         upstream.start();
 
-        CellConfig config = new CellConfig("test-cell", "127.0.0.1", 0, tempDir, true, null);
-        try (CellEngineServer server = new CellEngineServer(config);
+        SiteConfig config = new SiteConfig("test-site", "127.0.0.1", 0, tempDir, true, null);
+        try (SiteEngineServer server = new SiteEngineServer(config);
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -348,10 +348,10 @@ class RestIntegrationTest {
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(200, deleteRestRes.statusCode());
 
-            // 8. RestCellContext proxies ds://test-cell/rest:ext-api/... with Cell-managed API key
-            RestCellContext restCtx = new RestCellContext("test-cell", baseUrl + "/datasheets/default", "inventory");
-            CellResponse proxyCall = restCtx.callEndpoint(
-                    "GET", "ds://test-cell/datasheets/default/rest:ext-api/products", Map.of("category", "Hardware"), null);
+            // 8. RestSiteContext proxies ds://test-site/rest:ext-api/... with Cell-managed API key
+            RestSiteContext restCtx = new RestSiteContext("test-site", baseUrl + "/datasheets/default", "inventory");
+            SiteResponse proxyCall = restCtx.callEndpoint(
+                    "GET", "ds://test-site/datasheets/default/rest:ext-api/products", Map.of("category", "Hardware"), null);
             assertTrue(proxyCall.success());
             JsonNode proxyData = JsonSupport.MAPPER.valueToTree(proxyCall.body()).path("data");
             assertEquals(1, proxyData.size());
@@ -383,8 +383,8 @@ class RestIntegrationTest {
 
     @Test
     void phase4OpenApiExportAndGitManifestHotReload(@TempDir Path tempDir) throws Exception {
-        CellConfig config = new CellConfig("test-cell", "127.0.0.1", 0, tempDir, true, null);
-        try (CellEngineServer server = new CellEngineServer(config);
+        SiteConfig config = new SiteConfig("test-site", "127.0.0.1", 0, tempDir, true, null);
+        try (SiteEngineServer server = new SiteEngineServer(config);
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();

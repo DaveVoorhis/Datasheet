@@ -3,7 +3,7 @@ import { state } from "./state.js";
 import { formatApiErrorMessage, migrateDatasourceViewStateKeys, showBanner } from "./utils.js";
 import { apiJson } from "./api.js";
 import { openGitTable } from "./views-loader.js";
-import { loadCellInfo } from "./sidebar.js";
+import { loadSiteInfo } from "./sidebar.js";
 import { runWithRenameLiveGuard } from "./iam-stream-logic.js";
 
 export function setEditGitError(msg = "") {
@@ -59,7 +59,7 @@ export async function renameGitRepository() {
     const finalId = res.data.bareNewId || newId;
     migrateDatasourceViewStateKeys(["git"], repoName, finalId);
     closeWorkspacePanel(els.editGitModal);
-    await loadCellInfo({ autoOpenDefault: !wasActive });
+    await loadSiteInfo({ autoOpenDefault: !wasActive });
     if (wasActive) {
         await openGitTable(finalId, prevTable);
     }

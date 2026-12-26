@@ -1737,9 +1737,9 @@ export function setErdMode(nextMode) {
     }
 }
 
-export function syncErdDbSelectFromCellInfo() {
+export function syncErdDbSelectFromSiteInfo() {
     if (!els.erdDbSelect) return;
-    const dbs = state.cellInfo?.datasources || [];
+    const dbs = state.siteInfo?.datasources || [];
     els.erdDbSelect.innerHTML = "";
     for (const ds of dbs) {
         const opt = document.createElement("option");
@@ -1831,7 +1831,7 @@ export async function openErdView(datasourceId, options = {}) {
     saveCurrentViewState();
     clearBanner();
 
-    const dsSummary = (state.cellInfo?.datasources || []).find(
+    const dsSummary = (state.siteInfo?.datasources || []).find(
         d => String(d.id || "").toLowerCase() === String(datasourceId).toLowerCase()
     ) || { id: datasourceId, databaseProduct: "SQL" };
     const canonicalId = dsSummary.id || datasourceId;
@@ -1867,7 +1867,7 @@ export async function openErdView(datasourceId, options = {}) {
     if (els.gridTitle) {
         els.gridTitle.textContent = `ERD: ${canonicalId}`;
     }
-    syncErdDbSelectFromCellInfo();
+    syncErdDbSelectFromSiteInfo();
     updateModeButtons();
     updateErdEditToolbarState();
     renderErdContextBar();

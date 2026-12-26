@@ -3,7 +3,7 @@
 /**
  * Datasheet JavaScript/Node.js Worker (ds-runtime-js).
  *
- * Implements the Uniform Cell Worker HTTP contract:
+ * Implements the Uniform Site Worker HTTP contract:
  *   - GET  /health
  *   - POST /artifacts/load
  *   - POST /invoke/{plugin}
@@ -20,7 +20,7 @@ const fs = require("node:fs");
 const http = require("node:http");
 const Module = require("node:module");
 const path = require("node:path");
-const { RestCellContext } = require("./cell-context");
+const { RestSiteContext } = require("./site-context");
 
 const SDK_JS_DIR = (process.env.DATASHEET_SDK_JS_DIR || "").trim();
 if (SDK_JS_DIR) {
@@ -31,7 +31,10 @@ if (SDK_JS_DIR) {
             if (fs.existsSync(candidate)) {
                 return origResolveFilename.call(this, candidate, parent, isMain, options);
             }
-            return origResolveFilename.call(this, path.join(__dirname, "cell-context.js"), parent, isMain, options);
+            return origResolveFilename.call(this, path.join(__dirname, "site-context.js"), parent, isMain, options);
+        }
+        if (request === "./cell-context" || request === "./cell-context.js") {
+            return origResolveFilename.call(this, path.join(__dirname, "site-context.js"), parent, isMain, options);
         }
         return origResolveFilename.call(this, request, parent, isMain, options);
     };
@@ -116,7 +119,7 @@ function attachScopedContext(entry, ctx, fn) {
                 get(_target, prop) {
                     const active = store.getStore();
                     if (!active) {
-                        throw new Error("No active CellContext bound to this async execution");
+                        throw new Error("No active SiteContext bound to this async execution");
                     }
                     const val = active[prop];
                     return typeof val === "function" ? val.bind(active) : val;
@@ -124,7 +127,7 @@ function attachScopedContext(entry, ctx, fn) {
                 set(_target, prop, value) {
                     const active = store.getStore();
                     if (!active) {
-                        throw new Error("No active CellContext bound to this async execution");
+                        throw new Error("No active SiteContext bound to this async execution");
                     }
                     active[prop] = value;
                     return true;
@@ -673,9 +676,9 @@ function decodePluginSegment(pathname, prefix) {
 function startWorker() {
     const host = process.env.DATASHEET_WORKER_HOST || "127.0.0.1";
     const port = Number(process.env.DATASHEET_WORKER_PORT || "9092");
-    const cellId = process.env.DATASHEET_CELL_ID || "local-cell";
-    const cellApiUrl = process.env.DATASHEET_CELL_API_URL || "http://host.docker.internal:8080";
-    const configuredOrigin = originOf(cellApiUrl);
+    const siteId = process.env.DATASHEET_SITE_ID || process.env.DATASHEET_CELL_ID || "local-site";
+    const siteApiUrl = process.env.DATASHEET_SITE_API_URL || process.env.DATASHEET_CELL_API_URL || "http://host.docker.internal:8080";
+    const configuredOrigin = originOf(siteApiUrl);
     const workerSecret = (process.env.DATASHEET_WORKER_SECRET || "").trim() || null;
     const pluginDir = path.resolve(process.env.DATASHEET_PLUGIN_DIR || path.join(__dirname, "plugins"));
     const builtinDir = process.env.DATASHEET_BUILTIN_PLUGIN_DIR
@@ -702,15 +705,15 @@ function startWorker() {
     }
 
     function buildContext(req, datasourceId, txId) {
-        let auth = req.headers["x-cell-auth"] || req.headers.authorization || null;
+        let auth = req.headers["x-site-auth"] || req.headers["x-cell-auth"] || req.headers.authorization || null;
         if (auth && /^bearer /i.test(auth)) {
             auth = auth.slice(7).trim();
         }
-        const apiUrl = req.headers["x-cell-api-url"] || cellApiUrl;
+        const apiUrl = req.headers["x-site-api-url"] || req.headers["x-cell-api-url"] || siteApiUrl;
         if (!auth && configuredOrigin && originOf(apiUrl) === configuredOrigin) {
             auth = process.env.DATASHEET_AUTH_TOKEN || null;
         }
-        const ctx = new RestCellContext(cellId, apiUrl, datasourceId, auth || null);
+        const ctx = new RestSiteContext(siteId, apiUrl, datasourceId, auth || null);
         if (txId) {
             ctx.joinTransaction(txId);
         }
@@ -749,7 +752,7 @@ function startWorker() {
                 status: "UP",
                 runtime: "js",
                 workerProtocol: WORKER_PROTOCOL_VERSION,
-                cellId,
+                siteId,
                 plugins: [...allPlugins].sort(),
                 restEndpoints: [...restEndpoints].sort(),
                 datasources: [...datasources].sort(),
@@ -1122,7 +1125,7 @@ function startWorker() {
     server.listen(port, host, () => {
         const addr = server.address();
         console.log(
-            `Datasheet JS Worker listening on ${host}:${addr.port} (cellId=${cellId}, plugins=${JSON.stringify([...defaultPlugins.keys()])})`
+            `Datasheet JS Worker listening on ${host}:${addr.port} (siteId=${siteId}, plugins=${JSON.stringify([...defaultPlugins.keys()])})`
         );
     });
 }

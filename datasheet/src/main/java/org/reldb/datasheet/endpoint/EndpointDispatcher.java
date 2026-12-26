@@ -12,7 +12,7 @@ import org.reldb.datasheet.execution.RowPrecondition;
 import org.reldb.datasheet.iam.IamService;
 import org.reldb.datasheet.provider.DataProviderRegistry;
 import org.reldb.datasheet.provider.GridDataProvider;
-import org.reldb.datasheet.sdk.CellContext;
+import org.reldb.datasheet.sdk.SiteContext;
 import org.reldb.datasheet.sdk.EndpointRequest;
 import org.reldb.datasheet.sdk.EndpointResponse;
 import org.reldb.datasheet.sdk.QueryResult;
@@ -104,7 +104,7 @@ public class EndpointDispatcher {
         if (def.pluginName() == null || def.pluginName().isBlank()) {
             return EndpointResponse.error(500, "PLUGIN endpoint missing pluginName: " + def.endpointId());
         }
-        CellContext context = mutationService.createContext(def.datasourceId(), request.getTransactionId());
+        SiteContext context = mutationService.createContext(def.datasourceId(), request.getTransactionId());
         return logicExecutor.executeEndpoint(def, request, context);
     }
 

@@ -5,7 +5,7 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.sdk.QueryResult;
 
 import java.net.ServerSocket;
@@ -21,11 +21,11 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 /**
  * Integration tests for Milestone 2: Polyglot Workers ({@code ds-runtime-python}
- * and {@code ds-runtime-js}) with dynamic {@code X-Cell-Api-Url} callbacks and
+ * and {@code ds-runtime-js}) with dynamic {@code X-Site-Api-Url} callbacks and
  * Git-commit artifact loading ({@code .py} / {@code .js}).
  */
 class PolyglotWorkersIntegrationTest {
@@ -64,7 +64,7 @@ class PolyglotWorkersIntegrationTest {
                         statusCode: 200,
                         body: {
                             plugin: "JsBadgePlugin",
-                            cellId: this.ctx.getCellId(),
+                            cellId: this.ctx.getSiteId(),
                             matches: qr.rows || []
                         }
                     };
@@ -93,9 +93,9 @@ class PolyglotWorkersIntegrationTest {
 
         Process pyProc = null;
         Process jsProc = null;
-        CellConfig config = new CellConfig("polyglot-cell", "127.0.0.1", 0, tempDir.resolve("cell"), true, null);
+        SiteConfig config = new SiteConfig("polyglot-cell", "127.0.0.1", 0, tempDir.resolve("cell"), true, null);
 
-        try (CellEngineServer server = new CellEngineServer(config);
+        try (SiteEngineServer server = new SiteEngineServer(config);
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -104,8 +104,8 @@ class PolyglotWorkersIntegrationTest {
                     pyWorkerScript.getParent(),
                     Map.of(
                             "DATASHEET_WORKER_PORT", String.valueOf(pyPort),
-                            "DATASHEET_CELL_ID", "polyglot-cell",
-                            "DATASHEET_CELL_API_URL", baseUrl,
+                            "DATASHEET_SITE_ID", "polyglot-cell",
+                            "DATASHEET_SITE_API_URL", baseUrl,
                             "DATASHEET_PLUGIN_DIR", pyDir.toString()),
                     tempDir.resolve("py-worker.log"),
                     "python3", pyWorkerScript.getFileName().toString());
@@ -113,8 +113,8 @@ class PolyglotWorkersIntegrationTest {
                     jsWorkerScript.getParent(),
                     Map.of(
                             "DATASHEET_WORKER_PORT", String.valueOf(jsPort),
-                            "DATASHEET_CELL_ID", "polyglot-cell",
-                            "DATASHEET_CELL_API_URL", baseUrl,
+                            "DATASHEET_SITE_ID", "polyglot-cell",
+                            "DATASHEET_SITE_API_URL", baseUrl,
                             "DATASHEET_PLUGIN_DIR", jsDir.toString()),
                     tempDir.resolve("js-worker.log"),
                     "node", jsWorkerScript.getFileName().toString());
@@ -168,7 +168,7 @@ class PolyglotWorkersIntegrationTest {
                     Map.of("sku", "SKU-500", "name", "Switch", "category", "Hardware", "price", 30, "stock", 5, "status", "Active"));
             assertEquals(201, validRow.statusCode(), validRow.body());
 
-            // 2. Built-in hosted endpoints using RestCellContext callbacks over X-Cell-Api-Url
+            // 2. Built-in hosted endpoints using RestSiteContext callbacks over X-Site-Api-Url
             assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/endpoints", Map.of(
                     "endpointId", "py-summary",
                     "method", "GET",
@@ -405,7 +405,7 @@ class PolyglotWorkersIntegrationTest {
                     "eventType", "FORM_OPEN"));
             assertEquals(200, gitOpenRes.statusCode(), gitOpenRes.body());
 
-            // 12c. Python worker code-behind (PythonInventoryFormCodeBehindPlugin + RestCellContext DB mutation)
+            // 12c. Python worker code-behind (PythonInventoryFormCodeBehindPlugin + RestSiteContext DB mutation)
             assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/forms", Map.of(
                     "id", "cb-py-form",
                     "title", "Python Code-Behind Form",
@@ -448,7 +448,7 @@ class PolyglotWorkersIntegrationTest {
             assertEquals(422, pyRejectedSave.statusCode(), pyRejectedSave.body());
             assertTrue(JsonSupport.MAPPER.readTree(pyRejectedSave.body()).path("cancel").asBoolean());
 
-            // 12d. Node.js worker code-behind (JsInventoryFormCodeBehindPlugin + RestCellContext DB mutation)
+            // 12d. Node.js worker code-behind (JsInventoryFormCodeBehindPlugin + RestSiteContext DB mutation)
             assertEquals(201, postJson(http, baseUrl + "/datasheets/default/api/v1/forms", Map.of(
                     "id", "cb-js-form",
                     "title", "JS Code-Behind Form",
@@ -585,5 +585,76 @@ class PolyglotWorkersIntegrationTest {
         return http.send(
                 HttpRequest.newBuilder(URI.create(url)).DELETE().build(),
                 HttpResponse.BodyHandlers.ofString());
+    }
+
+    @Test
+    void pythonAndJsWorkersAcceptLegacyCellHeaders(@TempDir Path tempDir) throws Exception {
+        Assumptions.assumeTrue(isCommandAvailable("python3", "--version"), "python3 required");
+        Assumptions.assumeTrue(isCommandAvailable("node", "--version"), "node required");
+
+        Path pyWorkerScript = resolveSiblingWorker("worker-python", "worker.py");
+        Path jsWorkerScript = resolveSiblingWorker("worker-js", "worker.js");
+        int pyPort = findFreePort();
+        int jsPort = findFreePort();
+        Path pyDir = tempDir.resolve("py-legacy");
+        Path jsDir = tempDir.resolve("js-legacy");
+        Files.createDirectories(pyDir);
+        Files.createDirectories(jsDir);
+
+        Process pyProc = null;
+        Process jsProc = null;
+        SiteConfig config = new SiteConfig("legacy-hdr-site", "127.0.0.1", 0, tempDir.resolve("site"), true, null);
+        try (SiteEngineServer server = new SiteEngineServer(config);
+             HttpClient http = HttpClient.newHttpClient()) {
+            server.start();
+            String baseUrl = "http://127.0.0.1:" + server.getActualPort() + "/datasheets/default";
+
+            pyProc = startProcess(
+                    pyWorkerScript.getParent(),
+                    Map.of(
+                            "DATASHEET_WORKER_PORT", String.valueOf(pyPort),
+                            "DATASHEET_CELL_ID", "legacy-hdr-site",
+                            "DATASHEET_PLUGIN_DIR", pyDir.toString()),
+                    tempDir.resolve("py-legacy.log"),
+                    "python3", pyWorkerScript.getFileName().toString());
+            jsProc = startProcess(
+                    jsWorkerScript.getParent(),
+                    Map.of(
+                            "DATASHEET_WORKER_PORT", String.valueOf(jsPort),
+                            "DATASHEET_CELL_ID", "legacy-hdr-site",
+                            "DATASHEET_PLUGIN_DIR", jsDir.toString()),
+                    tempDir.resolve("js-legacy.log"),
+                    "node", jsWorkerScript.getFileName().toString());
+
+            waitForHealth(http, "http://127.0.0.1:" + pyPort + "/health");
+            waitForHealth(http, "http://127.0.0.1:" + jsPort + "/health");
+
+            String pyBody = "{\"method\":\"GET\",\"path\":\"/py/summary\",\"datasourceId\":\"inventory\",\"queryParams\":{}}";
+            HttpResponse<String> pyRes = http.send(
+                    HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + pyPort + "/endpoint/PythonInventorySummaryPlugin"))
+                            .header("Content-Type", "application/json")
+                            .header("X-Cell-Api-Url", baseUrl)
+                            .header("X-Cell-Auth", "Bearer unused-in-noauth")
+                            .POST(HttpRequest.BodyPublishers.ofString(pyBody))
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, pyRes.statusCode(), pyRes.body());
+            assertTrue(pyRes.body().contains("item_count"), pyRes.body());
+
+            String jsBody = "{\"method\":\"GET\",\"path\":\"/js/stats\",\"datasourceId\":\"inventory\",\"queryParams\":{}}";
+            HttpResponse<String> jsRes = http.send(
+                    HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + jsPort + "/endpoint/JsCatalogStatsPlugin"))
+                            .header("Content-Type", "application/json")
+                            .header("X-Cell-Api-Url", baseUrl)
+                            .header("X-Cell-Auth", "Bearer unused-in-noauth")
+                            .POST(HttpRequest.BodyPublishers.ofString(jsBody))
+                            .build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, jsRes.statusCode(), jsRes.body());
+            assertTrue(jsRes.body().contains("row_count"), jsRes.body());
+        } finally {
+            if (pyProc != null) pyProc.destroyForcibly();
+            if (jsProc != null) jsProc.destroyForcibly();
+        }
     }
 }

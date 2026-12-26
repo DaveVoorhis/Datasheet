@@ -1,7 +1,7 @@
 package org.reldb.datasheet;
 
 import org.reldb.datasheet.app.SplashSupport;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.mcp.McpStdioTransport;
 import org.reldb.datasheet.sdk.SdkVersion;
 import org.slf4j.Logger;
@@ -20,7 +20,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.reldb.datasheet.server.BrowserLauncher;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 import org.reldb.datasheet.server.DesktopSplashController;
 import org.reldb.datasheet.server.EarlyStartupHttpHost;
 import org.reldb.datasheet.server.EngineVersion;
@@ -29,7 +29,7 @@ import org.reldb.datasheet.server.StartupProgress;
 import org.reldb.datasheet.server.VertxRuntimeDefaults;
 
 /**
- * Main entry point for starting a standalone Datasheet Cell Engine,
+ * Main entry point for starting a standalone Datasheet Site Engine,
  * or running as a local MCP stdio server ({@code --mcp-stdio}).
  *
  * <p>Automatically launches the default web browser once the HTTP server is
@@ -78,8 +78,8 @@ public final class Datasheet {
         }
 
         Logger log = LoggerFactory.getLogger(Datasheet.class);
-        CellConfig config = CellConfig.from(args, env, sysProps);
-        CellConfig.IamMigrationCliOptions iamMigrate = CellConfig.resolveIamMigrationOptions(args, env, sysProps);
+        SiteConfig config = SiteConfig.from(args, env, sysProps);
+        SiteConfig.IamMigrationCliOptions iamMigrate = SiteConfig.resolveIamMigrationOptions(args, env, sysProps);
         if (iamMigrate.enabled()) {
             if (iamMigrate.targetUrl() == null || iamMigrate.targetUrl().isBlank()) {
                 throw new IllegalArgumentException("--migrate-iam-db requires --iam-target-url (or DATASHEET_IAM_TARGET_URL)");
@@ -101,28 +101,28 @@ public final class Datasheet {
             }
             return false;
         }
-        CellConfig.BackupCliOptions backupCli = CellConfig.resolveBackupCliOptions(args);
+        SiteConfig.BackupCliOptions backupCli = SiteConfig.resolveBackupCliOptions(args);
         if (backupCli.enabled()) {
             runBackupCli(config, backupCli);
             return false;
         }
-        if (stdioMode && !CellConfig.hasExplicitPort(args, env, sysProps)) {
+        if (stdioMode && !SiteConfig.hasExplicitPort(args, env, sysProps)) {
             config = config.withHostPort("127.0.0.1", 0);
         }
 
-        Path seedDir = CellConfig.resolveSeedDir(args, env, sysProps);
-        Path deployAppPath = CellConfig.resolveDeployAppPath(args, env, sysProps);
+        Path seedDir = SiteConfig.resolveSeedDir(args, env, sysProps);
+        Path deployAppPath = SiteConfig.resolveDeployAppPath(args, env, sysProps);
 
         if (stdioMode) {
             PrintStream originalOut = System.out;
             CountDownLatch stdioShutdown = new CountDownLatch(1);
-            Thread shutdownHook = new Thread(stdioShutdown::countDown, "cell-stdio-shutdown");
+            Thread shutdownHook = new Thread(stdioShutdown::countDown, "site-stdio-shutdown");
             try {
                 if (seedDir != null) {
                     SeedDataInitializer.seedIfNeeded(config.dataDir(), seedDir);
                 }
                 Runtime.getRuntime().addShutdownHook(shutdownHook);
-                try (CellEngineServer server = new CellEngineServer(config)) {
+                try (SiteEngineServer server = new SiteEngineServer(config)) {
                     server.setStartupDeployAppPath(deployAppPath);
                     server.start();
                     new McpStdioTransport(server.getMcpService(), protocolIn, protocolOut).run();
@@ -145,7 +145,7 @@ public final class Datasheet {
         return runWithSplash(config, seedDir, deployAppPath, daemonMode, openBrowser, sysProps, log);
     }
 
-    private static void runBackupCli(CellConfig config, CellConfig.BackupCliOptions opts) throws Exception {
+    private static void runBackupCli(SiteConfig config, SiteConfig.BackupCliOptions opts) throws Exception {
         if (opts.inspectPath() != null) {
             var report = org.reldb.datasheet.backup.DatasheetBackupService.inspectOffline(
                     Path.of(opts.inspectPath()), config.dataDir(), opts.verifyChecksums());
@@ -172,7 +172,7 @@ public final class Datasheet {
                     true,
                     opts.verifyChecksums());
             var result = org.reldb.datasheet.backup.DatasheetBackupService.restoreOffline(
-                    config.dataDir(), config.cellId(), Path.of(opts.restorePath()), restoreOpts);
+                    config.dataDir(), config.siteId(), Path.of(opts.restorePath()), restoreOpts);
             System.out.println("Restored datasheet '" + result.datasheetId() + "' (" + result.datasheetName()
                     + ") -> " + result.dataDir()
                     + " (overwritten=" + result.overwritten()
@@ -196,7 +196,7 @@ public final class Datasheet {
         if (opts.backupAll()) {
             Path outDir = outputPath != null ? Path.of(outputPath) : Path.of(".");
             var results = org.reldb.datasheet.backup.DatasheetBackupService.backupAllOffline(
-                    config.dataDir(), config.cellId(), outDir, opts.timestamped(), backupOpts);
+                    config.dataDir(), config.siteId(), outDir, opts.timestamped(), backupOpts);
             System.out.println("Backed up " + results.size() + " datasheet(s) to " + outDir.toAbsolutePath().normalize());
             for (var r : results) {
                 System.out.println("  " + r.manifest().datasheetId() + " -> " + r.outputFile()
@@ -212,7 +212,7 @@ public final class Datasheet {
             outFile = outFile.resolve(fileName);
         }
         var result = org.reldb.datasheet.backup.DatasheetBackupService.backupOffline(
-                config.dataDir(), config.cellId(), dsId, outFile, backupOpts);
+                config.dataDir(), config.siteId(), dsId, outFile, backupOpts);
         System.out.println("Backed up datasheet '" + result.manifest().datasheetId() + "' -> " + result.outputFile()
                 + " (" + result.sizeBytes() + " bytes, sha256=" + result.sha256()
                 + ", secretsRedacted=" + result.manifest().secretsRedacted() + ")");
@@ -220,7 +220,7 @@ public final class Datasheet {
     }
 
     private static boolean runDirect(
-            CellConfig config,
+            SiteConfig config,
             Path deployAppPath,
             boolean daemonMode,
             boolean openBrowser,
@@ -228,14 +228,14 @@ public final class Datasheet {
         CountDownLatch shutdownLatch = new CountDownLatch(1);
         CountDownLatch closedLatch = new CountDownLatch(1);
         AtomicBoolean shutdownInitiatedByHook = new AtomicBoolean(false);
-        try (CellEngineServer server = new CellEngineServer(config)) {
+        try (SiteEngineServer server = new SiteEngineServer(config)) {
             server.setStartupDeployAppPath(deployAppPath);
             Thread shutdownHook = createShutdownHook(config, shutdownLatch, closedLatch, shutdownInitiatedByHook, log);
             Runtime.getRuntime().addShutdownHook(shutdownHook);
 
             if (!daemonMode) {
                 server.setOnAllFrontendsClosed(() -> {
-                    log.info("Frontend closed; shutting down Datasheet Cell Engine '{}'...", config.cellId());
+                    log.info("Frontend closed; shutting down Datasheet Site Engine '{}'...", config.siteId());
                     shutdownLatch.countDown();
                 });
             }
@@ -257,7 +257,7 @@ public final class Datasheet {
     }
 
     private static boolean runWithSplash(
-            CellConfig config,
+            SiteConfig config,
             Path seedDir,
             Path deployAppPath,
             boolean daemonMode,
@@ -274,7 +274,7 @@ public final class Datasheet {
         Thread shutdownHook = createShutdownHook(config, shutdownLatch, closedLatch, shutdownInitiatedByHook, log);
         Runtime.getRuntime().addShutdownHook(shutdownHook);
 
-        CellEngineServer server = null;
+        SiteEngineServer server = null;
         try (DesktopSplashController desktopSplash = DesktopSplashController.attach(
                 branding, progress, openBrowser && branding.enabled());
              EarlyStartupHttpHost earlyHost = new EarlyStartupHttpHost(
@@ -304,11 +304,11 @@ public final class Datasheet {
                     SeedDataInitializer.seedIfNeeded(config.dataDir(), seedDir);
                 }
 
-                server = new CellEngineServer(config, earlyHost, progress);
+                server = new SiteEngineServer(config, earlyHost, progress);
                 server.setStartupDeployAppPath(deployAppPath);
                 if (!daemonMode) {
                     server.setOnAllFrontendsClosed(() -> {
-                        log.info("Frontend closed; shutting down Datasheet Cell Engine '{}'...", config.cellId());
+                        log.info("Frontend closed; shutting down Datasheet Site Engine '{}'...", config.siteId());
                         shutdownLatch.countDown();
                     });
                 }
@@ -334,7 +334,7 @@ public final class Datasheet {
                 try {
                     server.close();
                 } catch (Throwable e) {
-                    log.warn("Error closing Datasheet Cell Engine '{}'", config.cellId(), e);
+                    log.warn("Error closing Datasheet Site Engine '{}'", config.siteId(), e);
                 }
             }
             removeShutdownHookQuietly(shutdownHook);
@@ -344,23 +344,23 @@ public final class Datasheet {
     }
 
     private static Thread createShutdownHook(
-            CellConfig config,
+            SiteConfig config,
             CountDownLatch shutdownLatch,
             CountDownLatch closedLatch,
             AtomicBoolean shutdownInitiatedByHook,
             Logger log) {
         return new Thread(() -> {
             shutdownInitiatedByHook.set(true);
-            log.info("Shutting down Datasheet Cell Engine '{}'...", config.cellId());
+            log.info("Shutting down Datasheet Site Engine '{}'...", config.siteId());
             shutdownLatch.countDown();
             try {
                 if (!closedLatch.await(15, TimeUnit.SECONDS)) {
-                    log.warn("Timed out waiting for Datasheet Cell Engine '{}' to finish shutting down", config.cellId());
+                    log.warn("Timed out waiting for Datasheet Site Engine '{}' to finish shutting down", config.siteId());
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
-        }, "cell-engine-shutdown");
+        }, "site-engine-shutdown");
     }
 
     private static void removeShutdownHookQuietly(Thread shutdownHook) {
@@ -425,7 +425,7 @@ public final class Datasheet {
         return open;
     }
 
-    private static void registerDesktopLifecycleHandlers(CellEngineServer server, CountDownLatch shutdownLatch) {
+    private static void registerDesktopLifecycleHandlers(SiteEngineServer server, CountDownLatch shutdownLatch) {
         if (!"false".equalsIgnoreCase(System.getProperty("apple.awt.UIElement"))) {
             return;
         }
@@ -452,7 +452,7 @@ public final class Datasheet {
     }
 
     static String formatVersionBanner() {
-        return "Datasheet Cell Engine " + EngineVersion.versionString()
+        return "Datasheet Site Engine " + EngineVersion.versionString()
                 + " (SDK " + SdkVersion.versionString() + ")";
     }
 
@@ -468,7 +468,7 @@ public final class Datasheet {
                   --deploy-app <path>       Deploy a .dsapp.zip bundle on startup (env: DATASHEET_DEPLOY_APP)
                   --host <addr>             HTTP bind address (default: 127.0.0.1, env: DATASHEET_HOST)
                   --port <port>             HTTP listen port (default: 8080, env: DATASHEET_PORT)
-                  --cell-id <id>            Cell identifier (default: local-cell, env: DATASHEET_CELL_ID)
+                  --site-id <id>            Site identifier (default: local-site, env: DATASHEET_SITE_ID; alias: --cell-id)
                   --cors-origins <list>     Comma-separated allowed CORS origins (env: DATASHEET_CORS_ORIGINS)
                   --bootstrap               Seed demo Inventory datasheet when empty (default: true)
                   --no-bootstrap            Do not seed demo Inventory datasheet when empty
@@ -482,7 +482,7 @@ public final class Datasheet {
                   --iam-db-user <user>      IAM database username (env: DATASHEET_IAM_DB_USER)
                   --iam-db-password <pass>  IAM database password (env: DATASHEET_IAM_DB_PASSWORD)
                   --iam-db-driver <class>   IAM database JDBC driver class (env: DATASHEET_IAM_DB_DRIVER)
-                  --bootstrap-admin <id>    Bootstrap cell-admin email or provider:sub (env: DATASHEET_BOOTSTRAP_ADMIN)
+                  --bootstrap-admin <id>    Bootstrap site-admin email or provider:sub (env: DATASHEET_BOOTSTRAP_ADMIN)
                   --public-base-url <url>   External base URL for OAuth/OIDC callbacks (env: DATASHEET_PUBLIC_BASE_URL)
                   --migrate-iam-db          Migrate current IAM DB into --iam-target-url and exit
                   --iam-target-url <url>    Target JDBC URL for --migrate-iam-db (env: DATASHEET_IAM_TARGET_URL)

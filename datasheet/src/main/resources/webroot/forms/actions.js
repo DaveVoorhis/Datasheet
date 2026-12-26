@@ -125,7 +125,7 @@ export class FormActions {
         const errors = {};
         let firstField = null;
         const exprCtx = { values: values || {}, subforms: subforms || {}, isNewRecord };
-        const customTypes = this.ctrl.deps.getCellInfo()?.datasheetTypes || this.ctrl.deps.getCellInfo()?.types || [];
+        const customTypes = this.ctrl.deps.getSiteInfo()?.datasheetTypes || this.ctrl.deps.getSiteInfo()?.types || [];
 
         const recordErr = (field, msg) => {
             if (!errors[field]) {
@@ -596,7 +596,7 @@ export class FormActions {
                 this.setRuntimeStatus("error", "Button OPEN_FORM requires properties.targetFormId");
                 return;
             }
-            const target = (this.ctrl.deps.getCellInfo()?.forms || [])
+            const target = (this.ctrl.deps.getSiteInfo()?.forms || [])
                 .find(f => String(f.id).toLowerCase() === targetId.toLowerCase());
             if (!target) {
                 this.setRuntimeStatus("error", `Target form '${targetId}' not found.`);
@@ -1015,7 +1015,7 @@ export class FormActions {
             resolvedParams = pRes.params || {};
         }
 
-        const updateMeta = (this.ctrl.deps.getCellInfo()?.updates || [])
+        const updateMeta = (this.ctrl.deps.getSiteInfo()?.updates || [])
             .find(u => normalizeUpdateId(u?.id).toLowerCase() === updateId.toLowerCase()) || null;
 
         const lookupParamCI = (obj, name) => {
@@ -1168,7 +1168,7 @@ export class FormActions {
             if (!effectiveDryRun && wProps.refreshForm !== false && !d.rolledBack) {
                 await this.ctrl.runtime.refreshRuntimeDataPreservingState();
                 if (!this.ctrl.isAppMode?.()) {
-                    void this.ctrl.deps.loadCellInfo?.({ autoOpenDefault: false });
+                    void this.ctrl.deps.loadSiteInfo?.({ autoOpenDefault: false });
                 }
             } else {
                 this.ctrl.runtime.renderActionResultDrawer();

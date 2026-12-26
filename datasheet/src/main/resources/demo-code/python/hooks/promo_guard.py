@@ -1,4 +1,4 @@
-"""Sample Python cell-logic hook inside the live code/ workspace."""
+"""Sample Python datasheet-logic hook inside the live code/ workspace."""
 
 import math
 from typing import Any, Dict

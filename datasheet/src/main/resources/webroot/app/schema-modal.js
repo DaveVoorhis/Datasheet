@@ -10,7 +10,7 @@ import {
 } from "./grid-model.js";
 import { fetchLookupOptions } from "./grid-lookups.js";
 import { openSqlTable, reloadActiveViewRows } from "./views-loader.js";
-import { clearWorkspaceGrid, loadCellInfo } from "./sidebar.js";
+import { clearWorkspaceGrid, loadSiteInfo } from "./sidebar.js";
 import { runWithRenameLiveGuard } from "./iam-stream-logic.js";
 import { createForeignKeyEditorRow, readForeignKeyEditorRow } from "./sql-modals.js";
 import { actions as appActions } from "./actions.js";
@@ -78,7 +78,7 @@ async function refreshSchemaTargetAfterMutation({ refreshSidebar = false, select
             }
         }
         if (refreshSidebar) {
-            await loadCellInfo({ autoOpenDefault: false, refreshErd: false });
+            await loadSiteInfo({ autoOpenDefault: false, refreshErd: false });
         }
         await appActions.refreshActiveErdView?.({
             preserveView: true,
@@ -87,7 +87,7 @@ async function refreshSchemaTargetAfterMutation({ refreshSidebar = false, select
         return;
     }
     if (refreshSidebar) {
-        await loadCellInfo();
+        await loadSiteInfo();
     }
     await reloadActiveViewRows();
 }
@@ -452,7 +452,7 @@ export async function submitDropSchemaForeignKey(fkName) {
 }
 
 export function getAllDatasourcesForLookupConfig() {
-    return collectAllDatasources(state.cellInfo, {
+    return collectAllDatasources(state.siteInfo, {
         includeGit: false,
         includeSystemChildren: true
     }).map(d => ({
@@ -870,7 +870,7 @@ export function renderMigrationDataIntoTab(data) {
         const currentId = ctx.id;
         const prevTarget = els.schemaMigDeployTarget.value;
         els.schemaMigDeployTarget.innerHTML = "";
-        const targets = (state.cellInfo?.datasources || []).filter(ds => !ds.readOnly && ds.id !== currentId);
+        const targets = (state.siteInfo?.datasources || []).filter(ds => !ds.readOnly && ds.id !== currentId);
         if (!targets.length) {
             const opt = document.createElement("option");
             opt.value = "";
@@ -1015,7 +1015,7 @@ export async function deploySchemaMigrations() {
         setSchemaError(res.data?.error || `Deploy blocked/failed (${res.status})`);
         return;
     }
-    await loadCellInfo({ autoOpenDefault: false, refreshErd: false });
+    await loadSiteInfo({ autoOpenDefault: false, refreshErd: false });
     await loadSchemaMigrationsTab();
     setSchemaOk(`Deployed ${res.data?.deployedChangeSetCount ?? res.data?.deployedChangeSets ?? 0} changeSet(s) cleanly to '${targetDatasourceId}'.`);
     showBanner("ok", `Deployed Liquibase migrations from '${id}' to '${targetDatasourceId}'.`);
@@ -1124,7 +1124,7 @@ export async function submitRenameTable() {
         const finalName = res.data.tableName || newTableName;
         migrateGridPreferencesForTableRename(id, table, finalName);
         if (oldViewKey && state.viewStates[oldViewKey]) {
-            const wsId = state.currentDatasheetId || state.cellInfo?.datasheet?.id || state.cellInfo?.datasheetId || "default";
+            const wsId = state.currentDatasheetId || state.siteInfo?.datasheet?.id || state.siteInfo?.datasheetId || "default";
             const newViewKey = `${wsId}::sql:${id}:${finalName}`;
             state.viewStates[newViewKey] = state.viewStates[oldViewKey];
             delete state.viewStates[oldViewKey];
@@ -1133,10 +1133,10 @@ export async function submitRenameTable() {
         applySchemaModalTabVisibility(null);
         closeWorkspacePanel(els.schemaModal);
         if (fromErd) {
-            await loadCellInfo({ autoOpenDefault: false, refreshErd: false });
+            await loadSiteInfo({ autoOpenDefault: false, refreshErd: false });
             await appActions.refreshActiveErdView?.({ preserveView: true, selectEntity: finalName });
         } else {
-            await loadCellInfo();
+            await loadSiteInfo();
             await openSqlTable(id, finalName);
         }
         showBanner("ok", `Renamed table '${table}' to '${finalName}'.`);
@@ -1243,11 +1243,11 @@ export async function submitDropTable() {
         applySchemaModalTabVisibility(null);
         closeWorkspacePanel(els.schemaModal);
         if (fromErd) {
-            await loadCellInfo({ autoOpenDefault: false, refreshErd: false });
+            await loadSiteInfo({ autoOpenDefault: false, refreshErd: false });
             await appActions.refreshActiveErdView?.({ preserveView: true });
         } else {
             clearWorkspaceGrid({ clearLastDisplayed: true });
-            await loadCellInfo({ autoOpenDefault: false });
+            await loadSiteInfo({ autoOpenDefault: false });
         }
         showBanner("ok", `Dropped table '${table}' from '${id}'.`);
     });

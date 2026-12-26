@@ -14,7 +14,7 @@ import org.reldb.datasheet.catalog.SqlObjectService;
 import org.reldb.datasheet.catalog.SqlSessionManager;
 import org.reldb.datasheet.code.CodeWorkspaceManager;
 import org.reldb.datasheet.code.LocalWorkerManager;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.debug.CodeDebugService;
 import org.reldb.datasheet.derived.DerivedDataService;
 import org.reldb.datasheet.derived.DerivedDatasourceCatalog;
@@ -50,8 +50,8 @@ import org.reldb.datasheet.lookup.LookupRegistry;
 import org.reldb.datasheet.lookup.LookupService;
 import org.reldb.datasheet.migration.LiquibaseMigrationService;
 import org.reldb.datasheet.migrator.DatabaseMigratorService;
-import org.reldb.datasheet.peer.CellRegistry;
-import org.reldb.datasheet.peer.PeerCellClient;
+import org.reldb.datasheet.peer.SiteRegistry;
+import org.reldb.datasheet.peer.PeerSiteClient;
 import org.reldb.datasheet.programmatic.ProgrammaticDataService;
 import org.reldb.datasheet.programmatic.ProgrammaticDatasourceCatalog;
 import org.reldb.datasheet.programmatic.ProgrammaticDatasourceConfig;
@@ -81,7 +81,7 @@ import org.reldb.datasheet.resource.ExternalDsDataService;
 import org.reldb.datasheet.rest.RestDataService;
 import org.reldb.datasheet.rest.RestDatasourceCatalog;
 import org.reldb.datasheet.rest.RestDatasourceConfig;
-import org.reldb.datasheet.sdk.CellUri;
+import org.reldb.datasheet.sdk.SiteUri;
 import org.reldb.datasheet.server.DemoBootstrapper;
 import org.reldb.datasheet.stream.GridEventBus;
 import org.reldb.datasheet.stream.RowEditingRegistry;
@@ -123,7 +123,7 @@ public final class DatasheetRuntime implements AutoCloseable {
     private final String id;
     @Getter
     private final Path dataDir;
-    private final CellConfig config;
+    private final SiteConfig config;
     private final String runtimeMode;
     private final DatasheetManager datasheetManager;
 
@@ -154,7 +154,7 @@ public final class DatasheetRuntime implements AutoCloseable {
     @Getter
     private final EndpointRegistry endpointRegistry;
     @Getter
-    private final CellRegistry cellRegistry;
+    private final SiteRegistry siteRegistry;
     @Getter
     private final SchemaIntrospector introspector;
     @Getter
@@ -219,7 +219,7 @@ public final class DatasheetRuntime implements AutoCloseable {
     @Getter
     private final LogicExecutor logicExecutor;
     @Getter
-    private final PeerCellClient peerClient;
+    private final PeerSiteClient peerClient;
     @Getter
     private final GuardedMutationService mutationService;
     @Getter
@@ -248,10 +248,10 @@ public final class DatasheetRuntime implements AutoCloseable {
     public DatasheetRuntime(
             String id,
             Path dataDir,
-            CellConfig config,
+            SiteConfig config,
             String runtimeMode,
             DatasheetManager datasheetManager,
-            GridEventBus cellEventBus,
+            GridEventBus siteEventBus,
             RowEditingRegistry rowEditingRegistry,
             IamService iamService,
             WorkerPoolRegistry workerPool,
@@ -263,7 +263,7 @@ public final class DatasheetRuntime implements AutoCloseable {
         this.config = Objects.requireNonNull(config, "config must not be null");
         this.runtimeMode = (runtimeMode == null || runtimeMode.isBlank()) ? "jvm-inprocess" : runtimeMode;
         this.datasheetManager = Objects.requireNonNull(datasheetManager, "datasheetManager must not be null");
-        GridEventBus eventBus = Objects.requireNonNull(cellEventBus, "cellEventBus must not be null").forDatasheet(id);
+        GridEventBus eventBus = Objects.requireNonNull(siteEventBus, "siteEventBus must not be null").forDatasheet(id);
         this.name = "Default Datasheet";
 
         boolean strictContainer = "jvm-container".equals(this.runtimeMode);
@@ -278,10 +278,10 @@ public final class DatasheetRuntime implements AutoCloseable {
         this.formCatalog = new FormCatalog();
         this.formService = new FormService(formCatalog);
         this.applicationCatalog = new ApplicationCatalog();
-        this.applicationService = new ApplicationService(config.cellId(), applicationCatalog, formCatalog);
+        this.applicationService = new ApplicationService(config.siteId(), applicationCatalog, formCatalog);
         this.applicationService.setDatasheetId(id);
         this.reportCatalog = new ReportCatalog();
-        this.reportService = new ReportService(config.cellId(), reportCatalog);
+        this.reportService = new ReportService(config.siteId(), reportCatalog);
         this.reportService.setDatasheetId(id);
         this.applicationService.setReportCatalog(reportCatalog);
         this.formService.setBeforeFormDelete(applicationService::handleFormDeletion);
@@ -303,8 +303,8 @@ public final class DatasheetRuntime implements AutoCloseable {
         this.restDataService = new RestDataService(restCatalog, hookRegistry);
         this.gitManager = new GitRepositoryManager();
         this.gitArtifactService = new GitArtifactService(config.dataDir(), id, gitManager);
-        this.cellRegistry = new CellRegistry();
-        this.externalDsDataService = new ExternalDsDataService(externalDsCatalog, cellRegistry, hookRegistry);
+        this.siteRegistry = new SiteRegistry();
+        this.externalDsDataService = new ExternalDsDataService(externalDsCatalog, siteRegistry, hookRegistry);
 
         this.providerRegistry = new DataProviderRegistry();
         this.derivedDataService = new DerivedDataService(
@@ -337,7 +337,7 @@ public final class DatasheetRuntime implements AutoCloseable {
         this.compositeExecutor.setCodeWorkspaceManager(this.codeWorkspaceManager);
         this.logicExecutor = this.compositeExecutor;
 
-        this.typeService = new DatasheetTypeService(config.cellId(), logicExecutor, cellRegistry);
+        this.typeService = new DatasheetTypeService(config.siteId(), logicExecutor, siteRegistry);
         this.typeService.setDatasheetId(id);
         this.dataService.setTypeService(typeService);
         this.migrationService.setTypeService(typeService);
@@ -379,9 +379,9 @@ public final class DatasheetRuntime implements AutoCloseable {
         this.databaseMigratorService.setOnDefaultDatasourceRenamed(this::updateDefaultDatasourceIfMatches);
         this.databaseMigratorService.setOnPersist(this::persist);
 
-        this.peerClient = new PeerCellClient(cellRegistry, config.cellId(), datasheetManager::getOrLoadRuntime);
+        this.peerClient = new PeerSiteClient(siteRegistry, config.siteId(), datasheetManager::getOrLoadRuntime);
         this.mutationService = new GuardedMutationService(
-                config.cellId(), providerRegistry, dataService, hookRegistry, logicExecutor, peerClient, externalDsDataService);
+                config.siteId(), providerRegistry, dataService, hookRegistry, logicExecutor, peerClient, externalDsDataService);
         this.mutationService.setActiveDatasheetIdSupplier(() -> this.id);
         this.codeDebugService = new CodeDebugService(
                 this.codeWorkspaceManager,
@@ -464,7 +464,7 @@ public final class DatasheetRuntime implements AutoCloseable {
         SystemGridDataProvider sysProvider = new SystemGridDataProvider(
                 config, catalog, restCatalog, externalDsCatalog, derivedCatalog, introspector,
                 restDataService, exposedResourceService, gitManager, hookRegistry,
-                logicExecutor, endpointRegistry, cellRegistry, txCoordinator, datasheetManager);
+                logicExecutor, endpointRegistry, siteRegistry, txCoordinator, datasheetManager);
         sysProvider.setProgrammaticCatalog(programmaticCatalog);
         sysProvider.setProgrammaticDataService(programmaticDataService);
         sysProvider.setFileCatalog(fileCatalog);
@@ -486,10 +486,10 @@ public final class DatasheetRuntime implements AutoCloseable {
         if (selfUrl == null || selfUrl.isBlank()) {
             return;
         }
-        cellRegistry.register(config.cellId(), selfUrl);
+        siteRegistry.register(config.siteId(), selfUrl);
         restCatalog.setSelfBaseUrl(selfUrl);
         restDataService.setSelfBaseUrl(selfUrl);
-        compositeExecutor.setCellApiBaseUrl(selfUrl + "/datasheets/" + UrlPathSupport.encodePathSegment(id));
+        compositeExecutor.setSiteApiBaseUrl(selfUrl + "/datasheets/" + UrlPathSupport.encodePathSegment(id));
     }
 
     public synchronized void hydrate(DatasheetManifest manifest, boolean runDemoUpgrades) {
@@ -513,24 +513,24 @@ public final class DatasheetRuntime implements AutoCloseable {
         }
         applyDatasheetPaths(dataDir);
 
-        for (CellRegistry.PeerCell peer : manifest.peers()) {
-            if (peer == null || config.cellId().equals(peer.cellId())) {
+        for (SiteRegistry.PeerSite peer : manifest.peers()) {
+            if (peer == null || config.siteId().equals(peer.siteId())) {
                 continue;
             }
             try {
-                cellRegistry.register(peer.cellId(), peer.baseUrl());
+                siteRegistry.register(peer.siteId(), peer.baseUrl());
             } catch (Exception e) {
-                log.warn("Failed restoring peer '{}' in datasheet '{}': {}", peer.cellId(), id, e.getMessage());
+                log.warn("Failed restoring peer '{}' in datasheet '{}': {}", peer.siteId(), id, e.getMessage());
             }
         }
 
-        Path cellBaseDir = config.dataDir().toAbsolutePath().normalize();
+        Path siteBaseDir = config.dataDir().toAbsolutePath().normalize();
         for (DatasheetManifest.GitRepoSpec repo : manifest.gitRepos()) {
             if (CodeWorkspaceManager.CODE_ENDPOINT_SOURCE_KEY.equalsIgnoreCase(repo.name())) {
                 continue;
             }
             try {
-                Path repoPath = DatasheetManager.resolveSafeGitRepoPath(repo, dataDir, cellBaseDir);
+                Path repoPath = DatasheetManager.resolveSafeGitRepoPath(repo, dataDir, siteBaseDir);
                 gitManager.registerOrInitRepo(repo.name(), repoPath);
             } catch (Exception e) {
                 log.warn("Failed restoring Git repo '{}' in datasheet '{}': {}", repo.name(), id, e.getMessage());
@@ -679,7 +679,7 @@ public final class DatasheetRuntime implements AutoCloseable {
             DemoBootstrapper.bootstrap(new DemoBootstrapper.BootstrapContext(
                     id,
                     dataDir,
-                    config.cellId(),
+                    config.siteId(),
                     catalog,
                     dataService,
                     restCatalog,
@@ -878,7 +878,7 @@ public final class DatasheetRuntime implements AutoCloseable {
                 exposedResourceService.listAll(),
                 hookRegistry.listAll(),
                 endpointRegistry.listNonGitManaged(),
-                cellRegistry.listPeersExcluding(config.cellId()),
+                siteRegistry.listPeersExcluding(config.siteId()),
                 lookupRegistry.listAll(),
                 List.copyOf(renames),
                 programmaticCatalog.listConfigs(),
@@ -937,7 +937,7 @@ public final class DatasheetRuntime implements AutoCloseable {
         if (codeDir != null) {
             m.put("customCodeDir", codeDir);
         }
-        m.put("uri", CellUri.forDatasheet(config.cellId(), id).toString());
+        m.put("uri", SiteUri.forDatasheet(config.siteId(), id).toString());
         m.put("loaded", true);
         m.put("isDefault", isDefault);
         return m;
@@ -1070,17 +1070,17 @@ public final class DatasheetRuntime implements AutoCloseable {
     }
 
     private void mergeIncomingManifestEntries(DatasheetManifest incoming, boolean overwrite) {
-        Path cellBaseDir = config.dataDir().toAbsolutePath().normalize();
+        Path siteBaseDir = config.dataDir().toAbsolutePath().normalize();
         Set<String> existingPeerIds = new LinkedHashSet<>();
-        for (CellRegistry.PeerCell p : cellRegistry.listPeers()) {
-            existingPeerIds.add(p.cellId().toLowerCase(Locale.ROOT));
+        for (SiteRegistry.PeerSite p : siteRegistry.listPeers()) {
+            existingPeerIds.add(p.siteId().toLowerCase(Locale.ROOT));
         }
-        for (CellRegistry.PeerCell peer : incoming.peers()) {
-            if (overwrite || !existingPeerIds.contains(peer.cellId().toLowerCase(Locale.ROOT))) {
+        for (SiteRegistry.PeerSite peer : incoming.peers()) {
+            if (overwrite || !existingPeerIds.contains(peer.siteId().toLowerCase(Locale.ROOT))) {
                 try {
-                    cellRegistry.register(peer.cellId(), peer.baseUrl());
+                    siteRegistry.register(peer.siteId(), peer.baseUrl());
                 } catch (Exception e) {
-                    log.warn("Failed merging peer '{}' during app deployment: {}", peer.cellId(), e.getMessage());
+                    log.warn("Failed merging peer '{}' during app deployment: {}", peer.siteId(), e.getMessage());
                 }
             }
         }
@@ -1096,7 +1096,7 @@ public final class DatasheetRuntime implements AutoCloseable {
                 continue;
             }
             try {
-                Path repoPath = DatasheetManager.resolveSafeGitRepoPath(repo, dataDir, cellBaseDir);
+                Path repoPath = DatasheetManager.resolveSafeGitRepoPath(repo, dataDir, siteBaseDir);
                 gitManager.registerOrInitRepo(repo.name(), repoPath);
             } catch (Exception e) {
                 log.warn("Failed merging Git repo '{}' during app deployment: {}", repo.name(), e.getMessage());
@@ -1584,7 +1584,7 @@ public final class DatasheetRuntime implements AutoCloseable {
         if (clean.isBlank() || !SAFE_ID.matcher(clean).matches()) {
             throw new IllegalArgumentException("Invalid datasource name: " + rawNewId);
         }
-        if ("SQL".equals(kind) && ("views".equalsIgnoreCase(clean) || "updates".equalsIgnoreCase(clean) || "cell:system".equalsIgnoreCase(clean))) {
+        if ("SQL".equals(kind) && ("views".equalsIgnoreCase(clean) || "updates".equalsIgnoreCase(clean) || "site:system".equalsIgnoreCase(clean) || "cell:system".equalsIgnoreCase(clean))) {
             throw new IllegalArgumentException("Reserved datasource id: " + clean);
         }
         return clean;

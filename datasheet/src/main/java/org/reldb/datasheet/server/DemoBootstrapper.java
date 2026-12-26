@@ -87,7 +87,7 @@ import org.apache.poi.ss.usermodel.FormulaEvaluator;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
-import org.reldb.datasheet.sdk.CellUri;
+import org.reldb.datasheet.sdk.SiteUri;
 import org.reldb.datasheet.sdk.ColumnMetadata;
 import org.reldb.datasheet.sdk.DatasheetType;
 import org.reldb.datasheet.sdk.LookupOption;
@@ -110,7 +110,7 @@ import java.util.Map;
  *     <li>Git-as-a-Database ({@code git:code} and {@code git:ops-policies}).</li>
  *     <li>Hosted REST endpoints + {@link PluginHook} ({@code PriceGuardPlugin} on {@code Inventory.price}).</li>
  *     <li>Programmatic datasources ({@code prog:fx-rates} [RO USD], {@code prog:fx-rates-eur} [RO EUR], and {@code prog:work-notes} [RW]).</li>
- *     <li>External REST datasources ({@code rest:inventory-api} [RW] and {@code rest:cell-directory} [RO]).</li>
+ *     <li>External REST datasources ({@code rest:inventory-api} [RW] and {@code rest:site-directory} [RO]).</li>
  *     <li>Exposed {@code ds://} resources and linked {@code ds://} datasources ({@code ds:shared-finance}, {@code ds:shared-notes}).</li>
  *     <li>Derived Views across SQL, Graph, QBE, live, materialized, parameterized, and SQL+Programmatic joins.</li>
  *     <li>Predefined Forms across master-detail (inbound FK, outbound FK, cross-DB attribute mapping, and predicate expressions), code-behind, parametric View write targets, programmatic datasources, read-only cards, unbound calculators, and {@code RUN_UPDATE} Update-runner action buttons.</li>
@@ -137,7 +137,7 @@ public final class DemoBootstrapper {
     public record BootstrapContext(
             String datasheetId,
             Path datasheetDataDir,
-            String cellId,
+            String siteId,
             DatasourceCatalog catalog,
             JdbcDataService dataService,
             RestDatasourceCatalog restCatalog,
@@ -1114,9 +1114,9 @@ public final class DemoBootstrapper {
                     false));
         }
 
-        if (!restCatalog.contains("cell-directory")) {
+        if (!restCatalog.contains("site-directory")) {
             restCatalog.register(new RestDatasourceConfig(
-                    "cell-directory",
+                    "site-directory",
                     "${DATASHEET_SELF_URL:http://127.0.0.1:8080}/datasheets/${DATASHEET_ID:default}/api/v1",
                     "NONE",
                     null,
@@ -1155,7 +1155,7 @@ public final class DemoBootstrapper {
                             "exportOpenApi",
                             "GET",
                             "/endpoints/openapi.json",
-                            "Fetch live OpenAPI 3.1.0 document for this Cell",
+                            "Fetch live OpenAPI 3.1.0 document for this Site",
                             List.of(),
                             null)),
                     true));
@@ -1163,14 +1163,14 @@ public final class DemoBootstrapper {
     }
 
     private static void seedExposedAndLinkedDs(BootstrapContext ctx) throws Exception {
-        String cellId = (ctx.cellId() == null || ctx.cellId().isBlank()) ? "local-cell" : ctx.cellId();
+        String siteId = (ctx.siteId() == null || ctx.siteId().isBlank()) ? "local-site" : ctx.siteId();
         String dsId = ctx.datasheetId();
         ExposedResourceService exposed = ctx.exposedResourceService();
         if (exposed != null) {
             // Keep inventory unexposed by default so inventory UI workflows keep direct SQL sharing semantics,
             // while exposing finance and programmatic prog:work-notes as ready-to-use ds:// feeds.
             if (exposed.listAll().stream().noneMatch(r -> "finance-feed".equalsIgnoreCase(r.resourceName()))) {
-                exposed.expose(cellId, new ExposedResourceRequest(
+                exposed.expose(siteId, new ExposedResourceRequest(
                         "finance-feed",
                         DEMO_FINANCE_DATASOURCE_ID,
                         "Read-only shared feed of CostCenters, Budgets, and Invoices",
@@ -1180,7 +1180,7 @@ public final class DemoBootstrapper {
                         true));
             }
             if (exposed.listAll().stream().noneMatch(r -> "work-notes-feed".equalsIgnoreCase(r.resourceName()))) {
-                exposed.expose(cellId, new ExposedResourceRequest(
+                exposed.expose(siteId, new ExposedResourceRequest(
                         "work-notes-feed",
                         "prog:work-notes",
                         "Update-able shared feed backed by programmatic prog:work-notes",
@@ -1196,8 +1196,8 @@ public final class DemoBootstrapper {
             if (!dsCatalog.contains("shared-finance")) {
                 dsCatalog.register(new ExternalDsConfig(
                         "shared-finance",
-                        CellUri.forResource(cellId, dsId, "finance-feed").toString(),
-                        cellId,
+                        SiteUri.forResource(siteId, dsId, "finance-feed").toString(),
+                        siteId,
                         dsId,
                         null,
                         "RESOURCE",
@@ -1213,8 +1213,8 @@ public final class DemoBootstrapper {
             if (!dsCatalog.contains("shared-notes")) {
                 dsCatalog.register(new ExternalDsConfig(
                         "shared-notes",
-                        CellUri.forResource(cellId, dsId, "work-notes-feed").toString(),
-                        cellId,
+                        SiteUri.forResource(siteId, dsId, "work-notes-feed").toString(),
+                        siteId,
                         dsId,
                         null,
                         "RESOURCE",
@@ -1230,7 +1230,7 @@ public final class DemoBootstrapper {
         }
     }
 
-    @SuppressWarnings("resource") // DerivedDataService lifecycle is managed by CellEngineServer
+    @SuppressWarnings("resource") // DerivedDataService lifecycle is managed by SiteEngineServer
     private static void seedViews(BootstrapContext ctx) throws Exception {
         DerivedDatasourceCatalog derivedCatalog = ctx.derivedCatalog();
         if (derivedCatalog == null || ctx.derivedDataService() == null) {
@@ -3635,7 +3635,7 @@ public final class DemoBootstrapper {
                 new ReportChart(
                         "gov-donut",
                         "Datasources by Provider Kind",
-                        "Active Cell registry composition",
+                        "Active Site registry composition",
                         ReportChartType.DONUT,
                         null, null, null,
                         "kind", null, List.of("id"), null,
@@ -3733,7 +3733,7 @@ public final class DemoBootstrapper {
 
         ReportSummaryBar summaryBar = new ReportSummaryBar(
                 true,
-                "Cell Governance Totals",
+                "Site Governance Totals",
                 "BOTH",
                 true,
                 List.of(
@@ -3743,9 +3743,9 @@ public final class DemoBootstrapper {
 
         return new ReportDefinition(
                 "system-governance-catalog",
-                "Cell Governance & Audit Report",
+                "Site Governance & Audit Report",
                 "System registry inventory combined with programmatic Work Notes and Git commit log",
-                "Monospace CORPORATE-theme governance report inspecting cell:system/Datasources alongside prog:work-notes and git:code/Commits.",
+                "Monospace CORPORATE-theme governance report inspecting site:system/Datasources alongside prog:work-notes and git:code/Commits.",
                 SystemSchemas.SYSTEM_DATASOURCE_ID,
                 SystemSchemas.TABLE_DATASOURCES,
                 Map.of(),

@@ -2,7 +2,7 @@ import { els, openWorkspacePanel, closeWorkspacePanel } from "./dom.js";
 import { state } from "./state.js";
 import { apiJson } from "./api.js";
 import { copyText, escapeHtml, formatApiErrorMessage, showBanner, confirmDestructiveAction } from "./utils.js";
-import { loadCellInfo } from "./sidebar.js";
+import { loadSiteInfo } from "./sidebar.js";
 import { actions as appActions } from "./actions.js";
 import { createToolbarCodeEditor, langFromPath } from "./cm-toolbar.js";
 import {
@@ -90,8 +90,8 @@ function mergeWorkspaceSummary(next) {
     }
     wbState.workspace = merged;
     state.codeWorkspace = merged;
-    if (state.cellInfo) {
-        state.cellInfo.codeWorkspace = merged;
+    if (state.siteInfo) {
+        state.siteInfo.codeWorkspace = merged;
     }
 }
 
@@ -205,7 +205,7 @@ function canRunSqlInActiveTarget() {
         return true;
     }
     return String(wbState.currentLang || "").toLowerCase() === "sql"
-        && (state.cellInfo?.datasources || []).length > 0;
+        && (state.siteInfo?.datasources || []).length > 0;
 }
 
 function updateFileHeaderUi() {
@@ -706,7 +706,7 @@ function renderAllWorkbenchUi() {
 }
 
 async function refreshGitReposFiles() {
-    const repos = (Array.isArray(state.cellInfo?.gitRepos) ? state.cellInfo.gitRepos : [])
+    const repos = (Array.isArray(state.siteInfo?.gitRepos) ? state.siteInfo.gitRepos : [])
         .filter(r => String(r).toLowerCase() !== "code");
     if (repos.length === 0) {
         wbState.gitReposFiles = {};
@@ -910,9 +910,9 @@ async function saveCurrentGitFile() {
         const extraStr = extras.length > 0 ? ` (${extras.join(", ")})` : "";
         showBanner("ok", `Committed ${target.path} -> ${shortHash}${extraStr}`);
     }
-    await loadCellInfo({ autoOpenDefault: false });
+    await loadSiteInfo({ autoOpenDefault: false });
     if (state.activeView?.kind === "hook" && updatedHookIds.some(id => String(id).toLowerCase() === String(state.activeView.id || "").toLowerCase())) {
-        const updatedHook = (state.cellInfo?.hooks || []).find(
+        const updatedHook = (state.siteInfo?.hooks || []).find(
             h => String(h.hookId || "").toLowerCase() === String(state.activeView.id || "").toLowerCase()
         );
         if (updatedHook) {
@@ -1001,7 +1001,7 @@ export async function saveCurrentCodeFile({ force = false } = {}) {
     } else {
         showBanner("ok", `Saved & reloaded ${wbState.currentPath}.`);
     }
-    void loadCellInfo({ autoOpenDefault: false });
+    void loadSiteInfo({ autoOpenDefault: false });
     return true;
 }
 
@@ -1029,7 +1029,7 @@ async function deleteCurrentCodeFile() {
     if (res.data?.workspace) mergeWorkspaceSummary(res.data.workspace);
     await refreshCodeWorkspaceState({ includeFiles: true, includeGit: true });
     showBanner("ok", `Deleted ${deletedPath}.`);
-    void loadCellInfo({ autoOpenDefault: false });
+    void loadSiteInfo({ autoOpenDefault: false });
 }
 
 async function runWorkspaceBuild({ language = null, useMaven = false } = {}) {
@@ -1058,7 +1058,7 @@ async function runWorkspaceBuild({ language = null, useMaven = false } = {}) {
         } else {
             showBanner("ok", useMaven ? "Maven build & reload succeeded." : "Workspace build & reload succeeded.");
         }
-        void loadCellInfo({ autoOpenDefault: false });
+        void loadSiteInfo({ autoOpenDefault: false });
     } finally {
         if (els.codeWbBuildBtn) els.codeWbBuildBtn.disabled = false;
         if (els.codeWbMavenBtn) els.codeWbMavenBtn.disabled = false;
@@ -1129,7 +1129,7 @@ async function submitScaffoldBar() {
         await openFileInWorkbench(res.data.filePath, { force: true });
     }
     showBanner("ok", `Scaffolded ${res.data?.pluginName || kind} (${res.data?.filePath || ""}).`);
-    void loadCellInfo({ autoOpenDefault: false });
+    void loadSiteInfo({ autoOpenDefault: false });
 }
 
 async function submitGitCommit() {

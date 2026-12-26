@@ -10,7 +10,7 @@ import org.reldb.datasheet.execution.LogicExecutor;
 import org.reldb.datasheet.execution.PluginHook;
 import org.reldb.datasheet.resource.RemoteRejectionException;
 import org.reldb.datasheet.util.InMemoryGridQueryEngine;
-import org.reldb.datasheet.sdk.CellContext;
+import org.reldb.datasheet.sdk.SiteContext;
 import org.reldb.datasheet.sdk.ColumnMetadata;
 import org.reldb.datasheet.sdk.DatasourceRequest;
 import org.reldb.datasheet.sdk.DatasourceResponse;
@@ -55,11 +55,6 @@ public class ProgrammaticDataService {
         String key = ProgrammaticDatasourceCatalog.normalizeId(id).toLowerCase(Locale.ROOT);
         capabilityCache.remove(key);
         tableReadOnlyCache.keySet().removeIf(k -> k.startsWith(key + "::"));
-    }
-
-    public void clearCache() {
-        capabilityCache.clear();
-        tableReadOnlyCache.clear();
     }
 
     public List<String> listTables(String dsId) {
@@ -333,7 +328,7 @@ public class ProgrammaticDataService {
     }
 
     private DatasourceResponse invoke(ProgrammaticDatasourceConfig cfg, DatasourceRequest req) {
-        CellContext ctx = mutationService != null
+        SiteContext ctx = mutationService != null
                 ? mutationService.createContext(cfg.fullDatasourceId(), req.getTransactionId())
                 : null;
         DatasourceResponse resp = logicExecutor.executeDatasource(cfg, req, ctx);

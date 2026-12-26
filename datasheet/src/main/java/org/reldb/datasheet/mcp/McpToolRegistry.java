@@ -3,12 +3,12 @@ package org.reldb.datasheet.mcp;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.reldb.datasheet.api.JsonSupport;
 import org.reldb.datasheet.backup.DatasheetBackupService;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.execution.WorkerPoolRegistry;
 import org.reldb.datasheet.iam.IamService;
 import org.reldb.datasheet.mcp.tools.ApplicationAndReportTools;
 import org.reldb.datasheet.mcp.tools.DataCrudAndQueryTools;
-import org.reldb.datasheet.mcp.tools.DatasheetAndCellTools;
+import org.reldb.datasheet.mcp.tools.DatasheetAndSiteTools;
 import org.reldb.datasheet.mcp.tools.DatasourceAdminTools;
 import org.reldb.datasheet.mcp.tools.DerivedViewTools;
 import org.reldb.datasheet.mcp.tools.FormTools;
@@ -62,10 +62,14 @@ public class McpToolRegistry {
         }
     }
 
+    private static final Map<String, String> TOOL_ALIASES = Map.of(
+            "get_cell_info", "get_site_info"
+    );
+
     private final Map<String, ToolSpec> tools = new LinkedHashMap<>();
 
     public McpToolRegistry(
-            CellConfig config,
+            SiteConfig config,
             DatasheetManager datasheetManager,
             DatasheetBackupService datasheetBackupService,
             IamService iamService,
@@ -75,7 +79,7 @@ public class McpToolRegistry {
                 config, datasheetManager, datasheetBackupService, iamService, workerPool, txCoordinator);
 
         List<McpToolModule> modules = List.of(
-                new DatasheetAndCellTools(context),
+                new DatasheetAndSiteTools(context),
                 new DatasourceAdminTools(context),
                 new DerivedViewTools(context),
                 new UpdateTools(context),
@@ -96,11 +100,16 @@ public class McpToolRegistry {
     }
 
     public boolean hasTool(String name) {
-        return name != null && tools.containsKey(name);
+        if (name == null) {
+            return false;
+        }
+        String canonical = TOOL_ALIASES.getOrDefault(name, name);
+        return tools.containsKey(canonical);
     }
 
     public Map<String, Object> callTool(String name, JsonNode arguments) {
-        ToolSpec spec = tools.get(name);
+        String canonical = name == null ? null : TOOL_ALIASES.getOrDefault(name, name);
+        ToolSpec spec = canonical == null ? null : tools.get(canonical);
         if (spec == null) {
             throw new IllegalArgumentException("Unknown tool: " + name);
         }

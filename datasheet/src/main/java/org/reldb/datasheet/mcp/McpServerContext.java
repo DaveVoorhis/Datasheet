@@ -11,7 +11,7 @@ import org.reldb.datasheet.catalog.JdbcDataService;
 import org.reldb.datasheet.catalog.SchemaIntrospector;
 import org.reldb.datasheet.catalog.SqlObjectService;
 import org.reldb.datasheet.code.CodeWorkspaceManager;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.derived.DerivedDataService;
 import org.reldb.datasheet.derived.DerivedDatasourceCatalog;
 import org.reldb.datasheet.endpoint.EndpointDispatcher;
@@ -37,7 +37,7 @@ import org.reldb.datasheet.lookup.LookupRegistry;
 import org.reldb.datasheet.lookup.LookupService;
 import org.reldb.datasheet.migration.LiquibaseMigrationService;
 import org.reldb.datasheet.migrator.DatabaseMigratorService;
-import org.reldb.datasheet.peer.CellRegistry;
+import org.reldb.datasheet.peer.SiteRegistry;
 import org.reldb.datasheet.programmatic.ProgrammaticDataService;
 import org.reldb.datasheet.programmatic.ProgrammaticDatasourceCatalog;
 import org.reldb.datasheet.provider.DataProviderRegistry;
@@ -68,7 +68,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Shared Cell-level service container and per-request {@link DatasheetRuntime} delegator
+ * Shared Site-level service container and per-request {@link DatasheetRuntime} delegator
  * for modular MCP tool implementations.
  */
 @RequiredArgsConstructor
@@ -110,7 +110,7 @@ public class McpServerContext {
         }
     }
 
-    @Getter private final CellConfig config;
+    @Getter private final SiteConfig config;
     @Getter private final DatasheetManager datasheetManager;
     @Getter private final DatasheetBackupService datasheetBackupService;
     @Getter private final IamService iamService;
@@ -177,7 +177,7 @@ public class McpServerContext {
     public EndpointRegistry getEndpointRegistry() { return getRuntime().getEndpointRegistry(); }
     public EndpointDispatcher getEndpointDispatcher() { return getRuntime().getEndpointDispatcher(); }
     public GitEndpointManifestLoader getManifestLoader() { return getRuntime().getManifestLoader(); }
-    public CellRegistry getCellRegistry() { return getRuntime().getCellRegistry(); }
+    public SiteRegistry getSiteRegistry() { return getRuntime().getSiteRegistry(); }
     public GitArtifactService getArtifactService() { return getRuntime().getGitArtifactService(); }
     public LiquibaseMigrationService getMigrationService() { return getRuntime().getMigrationService(); }
     public DatabaseMigratorService getDatabaseMigratorService() { return getRuntime().getDatabaseMigratorService(); }

@@ -13,7 +13,7 @@ import org.reldb.datasheet.mcp.McpServerContext.ToolExecutionException;
 import org.reldb.datasheet.mcp.McpToolModule;
 import org.reldb.datasheet.mcp.McpToolRegistry.ToolSpec;
 import org.reldb.datasheet.provider.GridDataProvider;
-import org.reldb.datasheet.sdk.CellResponse;
+import org.reldb.datasheet.sdk.SiteResponse;
 import org.reldb.datasheet.sdk.QueryResult;
 
 import java.util.ArrayList;
@@ -47,7 +47,7 @@ public class DataCrudAndQueryTools implements McpToolModule {
         registrar.accept(new ToolSpec(
                 "list_rows",
                 "List Datasheet Rows",
-                "Query rows from any datasheet (SQL, 'views', 'rest:<id>', 'git:<repo>', 'ds:<id>', or 'cell:system') with pagination, sorting, and case-insensitive substring filtering.",
+                "Query rows from any datasheet (SQL, 'views', 'rest:<id>', 'git:<repo>', 'ds:<id>', or 'site:system') with pagination, sorting, and case-insensitive substring filtering.",
                 schema(Map.ofEntries(
                         Map.entry("datasourceId", prop("string", "Datasource ID")),
                         Map.entry("tableName", prop("string", "Table or virtual resource name")),
@@ -79,7 +79,7 @@ public class DataCrudAndQueryTools implements McpToolModule {
         registrar.accept(new ToolSpec(
                 "insert_row",
                 "Insert Row (Hook-Guarded)",
-                "Insert a new row into a writable datasheet through GuardedMutationService, enforcing all attached CellPlugin validation and business logic hooks.",
+                "Insert a new row into a writable datasheet through GuardedMutationService, enforcing all attached SitePlugin validation and business logic hooks.",
                 schema(Map.of(
                         "datasourceId", prop("string", "Datasource ID"),
                         "tableName", prop("string", "Table or virtual resource name"),
@@ -92,7 +92,7 @@ public class DataCrudAndQueryTools implements McpToolModule {
         registrar.accept(new ToolSpec(
                 "update_row",
                 "Update Row (Hook-Guarded)",
-                "Update one or more columns of an existing row by primary key through GuardedMutationService, enforcing all attached CellPlugin hooks (e.g. PriceGuardPlugin).",
+                "Update one or more columns of an existing row by primary key through GuardedMutationService, enforcing all attached SitePlugin hooks (e.g. PriceGuardPlugin).",
                 schema(Map.ofEntries(
                         Map.entry("datasourceId", prop("string", "Datasource ID")),
                         Map.entry("tableName", prop("string", "Table or virtual resource name")),
@@ -366,7 +366,7 @@ public class DataCrudAndQueryTools implements McpToolModule {
                 : null;
         String txId = optText(args, "txId");
 
-        CellResponse response = ctx.getRestDataService().invokeAction(
+        SiteResponse response = ctx.getRestDataService().invokeAction(
                 dsId, resourceName, actionName, pathParams, queryParams, body, txId);
         Map<String, Object> out = JsonSupport.MAPPER.convertValue(response, new TypeReference<>() {});
         if (!response.success()) {

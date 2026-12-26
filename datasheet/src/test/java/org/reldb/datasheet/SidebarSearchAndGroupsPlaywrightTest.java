@@ -13,8 +13,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.config.CellConfig;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.config.SiteConfig;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -39,7 +39,7 @@ class SidebarSearchAndGroupsPlaywrightTest {
     @TempDir
     Path tempDir;
 
-    private CellEngineServer server;
+    private SiteEngineServer server;
     private BrowserContext context;
     private Page page;
     private List<String> pageErrors;
@@ -69,8 +69,8 @@ class SidebarSearchAndGroupsPlaywrightTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        CellConfig config = new CellConfig("sidebar-groups-ui-cell", "127.0.0.1", 0, tempDir, true, null);
-        server = new CellEngineServer(config);
+        SiteConfig config = new SiteConfig("sidebar-groups-ui-cell", "127.0.0.1", 0, tempDir, true, null);
+        server = new SiteEngineServer(config);
         server.start();
         String baseUrl = "http://127.0.0.1:" + server.getActualPort();
 

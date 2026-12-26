@@ -25,7 +25,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.api.JsonSupport;
-import org.reldb.datasheet.config.CellConfig;
+import org.reldb.datasheet.config.SiteConfig;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 import org.w3c.dom.Node;
@@ -55,7 +55,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import org.reldb.datasheet.server.CellEngineServer;
+import org.reldb.datasheet.server.SiteEngineServer;
 
 class ReportsIntegrationAndPlaywrightTest {
 
@@ -83,7 +83,7 @@ class ReportsIntegrationAndPlaywrightTest {
         Path cellDir = tempDir.resolve("cell");
         Path standaloneDir = tempDir.resolve("standalone");
 
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("rpt-cell", "127.0.0.1", 0, cellDir, true, null));
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("rpt-cell", "127.0.0.1", 0, cellDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
@@ -276,7 +276,7 @@ class ReportsIntegrationAndPlaywrightTest {
         }
 
         // Restart against same dir -> verify rest-generated-report persisted
-        try (CellEngineServer restarted = new CellEngineServer(new CellConfig("rpt-cell", "127.0.0.1", 0, cellDir, true, null));
+        try (SiteEngineServer restarted = new SiteEngineServer(new SiteConfig("rpt-cell", "127.0.0.1", 0, cellDir, true, null));
              HttpClient http = HttpClient.newHttpClient()) {
             restarted.start();
             String baseUrl = "http://127.0.0.1:" + restarted.getActualPort();
@@ -285,7 +285,7 @@ class ReportsIntegrationAndPlaywrightTest {
         }
 
         // Standalone App mode must reject /api/v1/reports with 403 STANDALONE_APP_MODE
-        try (CellEngineServer standalone = new CellEngineServer(new CellConfig(
+        try (SiteEngineServer standalone = new SiteEngineServer(new SiteConfig(
                 "standalone-cell", "127.0.0.1", 0, standaloneDir, true,
                 null, null, null, false, null, null, null, null, null, "operations-portal"));
              HttpClient http = HttpClient.newHttpClient()) {
@@ -301,7 +301,7 @@ class ReportsIntegrationAndPlaywrightTest {
 
     @Test
     void playwrightReportViewerDesignerThemeToggleAndExports(@TempDir Path tempDir) throws Exception {
-        try (CellEngineServer server = new CellEngineServer(new CellConfig("pw-rpt-cell", "127.0.0.1", 0, tempDir, true, null))) {
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("pw-rpt-cell", "127.0.0.1", 0, tempDir, true, null))) {
             server.start();
             String baseUrl = "http://127.0.0.1:" + server.getActualPort();
 

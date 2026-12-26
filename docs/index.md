@@ -1,3 +1,10 @@
+---
+layout: home
+title: Home
+nav_order: 1
+permalink: /
+---
+
 <p style="text-align: center;">
   <img src="assets/logo.svg" alt="The Datasheet logo" width="84" height="84">
 </p>

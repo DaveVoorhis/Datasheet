@@ -1,4 +1,8 @@
-[Home](index.md) · [Getting Started](getting-started.md) · [Building Applications](building-applications.md) · [Local Setup](local-setup.md) · **Hosted Setup** · [Logic & APIs](logic-and-apis.md) · [Reference](reference.md)
+---
+layout: default
+title: Hosted Setup
+nav_order: 5
+---
 
 # Setting Up a Hosted Datasheet
 

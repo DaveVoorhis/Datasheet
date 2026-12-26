@@ -1,4 +1,8 @@
-[Home](index.md) · [Getting Started](getting-started.md) · [Building Applications](building-applications.md) · [Local Setup](local-setup.md) · [Hosted Setup](hosted-setup.md) · **Logic & APIs** · [Reference](reference.md)
+---
+layout: default
+title: Logic & APIs
+nav_order: 6
+---
 
 # Datasheet Logic, Plugins and Hosted APIs
 

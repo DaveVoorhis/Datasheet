@@ -1,4 +1,8 @@
-[Home](index.md) · **Getting Started** · [Building Applications](building-applications.md) · [Local Setup](local-setup.md) · [Hosted Setup](hosted-setup.md) · [Logic & APIs](logic-and-apis.md) · [Reference](reference.md)
+---
+layout: default
+title: Getting Started
+nav_order: 2
+---
 
 # Getting Started and First Tour
 

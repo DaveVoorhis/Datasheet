@@ -1,4 +1,8 @@
-[Home](index.md) · [Getting Started](getting-started.md) · **Building Applications** · [Local Setup](local-setup.md) · [Hosted Setup](hosted-setup.md) · [Logic & APIs](logic-and-apis.md) · [Reference](reference.md)
+---
+layout: default
+title: Building Applications
+nav_order: 3
+---
 
 # Tutorial: Building an Application
 

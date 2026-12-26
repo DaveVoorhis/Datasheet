@@ -1,4 +1,8 @@
-[Home](index.md) · [Getting Started](getting-started.md) · [Building Applications](building-applications.md) · [Local Setup](local-setup.md) · [Hosted Setup](hosted-setup.md) · [Logic & APIs](logic-and-apis.md) · **Reference**
+---
+layout: default
+title: Reference
+nav_order: 7
+---
 
 # Reference: CLI, Config, URIs and Shortcuts
 

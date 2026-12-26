@@ -1,4 +1,8 @@
-[Home](index.md) · [Getting Started](getting-started.md) · [Building Applications](building-applications.md) · **Local Setup** · [Hosted Setup](hosted-setup.md) · [Logic & APIs](logic-and-apis.md) · [Reference](reference.md)
+---
+layout: default
+title: Local Setup
+nav_order: 4
+---
 
 # Setting Up a Local Datasheet
 

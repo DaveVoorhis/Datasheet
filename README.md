@@ -34,9 +34,9 @@ Run headless without opening a browser using `--noopen --daemon`. Set `DATASHEET
 
 | Term | Meaning |
 | --- | --- |
-| **Site** | An autonomous instance of The Datasheet—identical in every deployment, whether on an individual workstation or shared server—that hosts one or more **Datasheets**. |
-| **Datasheet** | A workspace hosted by a Site containing datasources, Views, Updates, Forms, Summary Reports, Applications, Datasheet Logic, hosted APIs, and shared resources. |
-| **Site Engine** | The host server managing datasources, schema migrations, logic execution, routing, security, transactions, and web, API, and MCP interfaces. |
+| **Site** | A running deployment of the platform—identical on an individual workstation or a shared server—with its own identity, security, APIs, and one or more hosted **Datasheets**. |
+| **Datasheet** | A self-contained, portable workspace hosted by a Site, bundling its own datasources, Views, Updates, Forms, Summary Reports, Applications, Datasheet Logic, hosted APIs, and shared resources. |
+| **Site Engine** | The server software powering every Site, managing datasources, schema migrations, logic execution, routing, security, transactions, and web, API, and MCP interfaces. |
 | **Site API** | The uniform HTTP, streaming, and MCP surface exposed by every Site for data access, administration, hosted endpoints, and applications. |
 | **Datasheet SDK** | The minimal contract library defining plugin interfaces, shared data models, addressing helpers, and the `SiteContext` membrane. |
 | **Datasheet Logic** | Version-controlled executable code within a Datasheet—such as validation hooks, dynamic lookups, custom data types, programmatic datasources, form and report code-behind, and hosted API handlers. |

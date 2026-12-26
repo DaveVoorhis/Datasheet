@@ -21,6 +21,7 @@ sudo chown -R datasheet:datasheet /var/lib/datasheet
 ```
 
 4. Drop any external JDBC driver JARs (PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, Sybase) into `/opt/datasheet/lib/` so they are loaded automatically on startup.
+   - *Licensing note:* Third-party JDBC drivers carry their own licenses. In particular, **Oracle's MySQL Connector/J** (`mysql-connector-j`, GPL-2.0 with the FOSS License Exception) does **not** cover closed-source/proprietary distributions without a commercial license; consider **MariaDB Connector/J** (LGPL-2.1, kept as a separate JAR) instead. See [Licensing Notes for Distributing Applications](building-applications.md#licensing-notes-for-distributing-applications).
 5. Store runtime configuration and secrets in `/etc/datasheet/datasheet.env` (readable only by root and the service user, `chmod 640`):
 
 ```bash

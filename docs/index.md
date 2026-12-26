@@ -169,3 +169,5 @@ Ready for a guided tour — or looking for `SHA256SUMS.txt` verification, macOS/
 ## License
 
 The Datasheet is licensed under the [Apache License, Version 2.0](https://github.com/DaveVoorhis/Datasheet/blob/main/LICENSE).
+
+There are no pure GPL or AGPL dependencies in The Datasheet or `datasheet-sdk`, so applications built with The Datasheet and plugins targeting `datasheet-sdk` are not obligated to be GPL-licensed. Engine distributions include certain weak-copyleft or exception-licensed components — `jfreechart` and `openhtmltopdf` (LGPL-2.1-or-later), dual-licensed `logback` (EPL-2.0 / LGPL-2.1), `h2` (MPL-2.0 / EPL-1.0), and `jaxb-api` (CDDL-1.1 / GPL-2.0 with the Classpath Exception), plus bundled OpenJDK JREs (GPL-2.0 with the Classpath Exception) in native installers. See [Licensing Notes for Distributing Applications](building-applications.md#licensing-notes-for-distributing-applications) for redistribution details regarding shaded LGPL libraries and external JDBC drivers (such as MySQL Connector/J).

@@ -231,6 +231,13 @@ You can also package a workspace directory directly and lock it to form-only sta
 
 When launched in standalone `--app` mode, the Application Player is served directly at **`/`**, and all workbench, design, and MCP endpoints are blocked with HTTP **`403 STANDALONE_APP_MODE`**. On first launch, packaged apps copy their bundled seed data into `~/.datasheet-apps/<AppName>` (unless `--data-dir` or `DATASHEET_DATA_DIR` is specified).
 
+### Licensing Notes for Distributing Applications
+
+The Datasheet and `datasheet-sdk` are licensed under the **Apache License, Version 2.0** and contain **no pure GPL or AGPL dependencies**, so applications built with The Datasheet are not obligated to be GPL-licensed. When redistributing standalone exports or native installers (particularly in commercial or closed-source deployments), keep two practical caveats in mind:
+
+- **Shaded LGPL reporting libraries (`datasheet-<version>-all.jar`):** **JFreeChart** (`org.jfree:jfreechart`) and **OpenHTMLtoPDF** (`io.github.openhtmltopdf:openhtmltopdf-*`) are licensed under **LGPL-2.1-or-later** (weak copyleft) and are currently shaded into `datasheet-<version>-all.jar` (used by **Export Standalone** and `deploy/buildProduct.sh`). While this does not place your application under GPL or LGPL, redistributors should satisfy **LGPL 2.1 §6 / LGPL 3 §4(d)** by preserving the license notices (`META-INF/LICENSE-LGPL-*.txt`) and allowing recipients to replace or relink those LGPL libraries (via the Apache-2.0 engine source/build, or by placing those LGPL JARs separately in `lib/` — packaged launchers already load `-cp "lib/*"`). Native packages also bundle an OpenJDK `jlink` JRE under **GPL-2.0 with the Classpath Exception**, which permits running non-GPL applications as long as `jre/legal/` notices remain intact.
+- **External JDBC drivers:** Only **SQLite** (Apache-2.0 / Public Domain) and **H2** (MPL-2.0 / EPL-1.0) are bundled. If you bundle additional JDBC driver JARs into `lib/`, check their licenses carefully. In particular, **Oracle's MySQL Connector/J** (`mysql-connector-j`) is licensed under **GPL-2.0 with the FOSS License Exception**, which does **not** cover closed-source/proprietary applications without a commercial license from Oracle. For closed-source distributions connecting to MySQL, use **MariaDB Connector/J** (LGPL-2.1, kept as a separate JAR in `lib/`) or obtain a commercial MySQL driver license.
+
 ---
 
 ## Learning from the Built-In Demo Applications

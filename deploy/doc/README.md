@@ -92,3 +92,20 @@ the StandAloneServer archive:
 
 Drop additional JDBC driver JARs into the lib/ directory to make them
 available on the Cell Engine classpath automatically.
+
+*** LICENSING NOTES ***
+
+The Datasheet is licensed under the Apache License, Version 2.0 and contains
+no pure GPL or AGPL dependencies. Applications built with The Datasheet are
+not obligated to be GPL-licensed.
+
+- Engine JAR (lib/datasheet-*-all.jar): bundles LGPL-2.1-or-later reporting
+  libraries (jfreechart and openhtmltopdf); license notices are included under
+  META-INF/LICENSE-LGPL-*.txt inside the JAR.
+- Bundled JRE (jre/): OpenJDK runtime licensed under GPL-2.0 with the
+  Classpath Exception; notices are preserved under jre/legal/.
+- External JDBC drivers added to lib/: third-party drivers carry their own
+  licenses. In particular, Oracle MySQL Connector/J (GPL-2.0 with the FOSS
+  License Exception) does not cover closed-source distributions without a
+  commercial license; use MariaDB Connector/J (LGPL-2.1, kept as a separate
+  JAR in lib/) or a commercial license for closed-source MySQL distributions.

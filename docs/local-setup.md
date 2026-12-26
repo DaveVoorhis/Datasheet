@@ -88,6 +88,8 @@ java --enable-native-access=ALL-UNNAMED \
 
 Once running, click **+ Connect** under **SQL Databases**, enter the JDBC URL and credentials, choose automatic or selective table inclusion, and optionally enable **read-only mode**.
 
+> **Licensing note for external JDBC drivers:** Only SQLite and H2 are bundled with The Datasheet. If you add third-party JDBC driver JARs to `lib/` or the classpath — especially when packaging or redistributing a closed-source standalone application — verify each driver's license. In particular, **Oracle's MySQL Connector/J** (`mysql-connector-j`) uses **GPL-2.0 with the FOSS License Exception**, which does **not** cover closed-source distributions; use **MariaDB Connector/J** (LGPL-2.1, kept as a separate JAR) or a commercial license for closed-source MySQL distributions. See [Licensing Notes for Distributing Applications](building-applications.md#licensing-notes-for-distributing-applications).
+
 ### Keeping Secrets Out of Workspace Files
 
 Never hardcode production passwords or API tokens inside workspace definitions you plan to export or commit to Git. JDBC URLs, usernames, passwords, and external REST headers/tokens support `${ENV_VAR}` and `${ENV_VAR:default}` placeholders resolved from environment variables or JVM system properties:

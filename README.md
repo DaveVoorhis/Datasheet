@@ -581,3 +581,5 @@ All executable datasheet code (hooks, `endpoints.json`, endpoint handlers, progr
 ## License
 
 Licensed under the [Apache License, Version 2.0](LICENSE).
+
+There are no pure GPL or AGPL dependencies in The Datasheet or `datasheet-sdk`, so applications built with The Datasheet are not obligated to be GPL-licensed. For redistribution caveats — including LGPL-2.1-or-later reporting libraries (`jfreechart` and `openhtmltopdf`) currently shaded into `datasheet-<version>-all.jar`, bundled OpenJDK JREs (GPL-2.0 with the Classpath Exception) in native packages, and third-party JDBC driver licenses (such as Oracle's MySQL Connector/J) — see [docs/building-applications.md#licensing-notes-for-distributing-applications](docs/building-applications.md#licensing-notes-for-distributing-applications) and [deploy/README.md#licensing-and-redistribution-notes](deploy/README.md#licensing-and-redistribution-notes).

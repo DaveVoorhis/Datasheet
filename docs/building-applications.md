@@ -112,7 +112,7 @@ Forms turn raw tables and Views into clean, structured screens laid out on a spr
 
 The designer includes **23 widget types** — covering text and numeric inputs, dates and pickers, checkboxes and toggles, lookups, JSON and file inputs, sliders, ratings, badges, progress bars, computed fields, images, and buttons — along with merged cells and flexible row and column sizing.
 
-Button widgets can run common actions without writing code: saving, creating, duplicating, resetting, or deleting records; printing; setting field values; running an Update; calling a REST endpoint; opening another form or `ds://` URI; or invoking custom code-behind logic.
+Button widgets can run common actions without writing code: saving, creating, duplicating, resetting, or deleting records; printing; setting field values; running an Update; calling a REST endpoint; opening another form or `ds://` URI; or invoking custom code-behind.
 
 ### Embed a Master-Detail Subform
 
@@ -131,7 +131,7 @@ equipment_id == $parent.id && returned == false
 
 ### Optional: Code-Behind and Endpoint-Calling Forms
 
-- **Form Code-Behind:** Click **`</> Code`** on any form to scaffold a Java, Python, or Node.js handler in the workspace `code/` repository. Handlers can respond to form open/load, record navigation, field changes, button clicks, parameter updates, and before/after save or delete events. See [Datasheet Logic, Plugins and Hosted APIs](logic-and-apis.md) for examples.
+- **Form Code-Behind:** Click **`</> Code`** on any form to scaffold a Java, Python, or Node.js handler in the workspace `code/` repository. Handlers can respond to form open/load, record navigation, field changes, button clicks, parameter updates, and before/after save or delete events. See [Datasheet Code, Plugins and Hosted APIs](logic-and-apis.md) for examples.
 - **Endpoint-Calling Forms:** You can also generate a form directly from any hosted REST endpoint or external REST operation using **Try Endpoint** (or via the Site API and MCP), with its submit button pre-wired to call the endpoint.
 
 ---
@@ -145,7 +145,7 @@ equipment_id == $parent.id && returned == false
    - Computed columns and multi-level breakpoints with subtotals
    - KPI summary bars and Markdown narrative sections
    - Charts from **22 built-in 2D and 3D chart types** (interactive in browser previews and HTML exports, and rendered cleanly for PDF and Word)
-   - Optional polyglot **`ReportCodeBehindPlugin`** hooks (`BEFORE_EXECUTE`, `TRANSFORM_ROWS`, `AFTER_EVALUATE`, `CUSTOM`) to transform rows or compute extra metrics before rendering
+   - Optional multi-language **`ReportCodeBehindPlugin`** hooks (`BEFORE_EXECUTE`, `TRANSFORM_ROWS`, `AFTER_EVALUATE`, `CUSTOM`) to transform rows or compute extra metrics before rendering
 4. Preview live with runtime filters (expression or visual builder mode) and export to **PDF**, **DOCX**, **DOC**, standalone interactive **HTML**, or **JSON**.
 
 ![Inventory Executive Summary report with KPI bar, narrative, and grouped table](assets/screenshots/summary-report.png)
@@ -262,5 +262,5 @@ Switch back to the `default` workspace at any time to study the six seeded demo 
 ## Next Steps
 
 - Learn how to manage local databases, files, secrets, and AI/MCP clients in [Setting Up a Local Datasheet](local-setup.md).
-- Learn how to add custom validation hooks, endpoints, and form code-behind in [Datasheet Logic, Plugins and Hosted APIs](logic-and-apis.md).
+- Learn how to add custom validation hooks, endpoints, and form code-behind in [Datasheet Code, Plugins and Hosted APIs](logic-and-apis.md).
 - Deploy your application securely for a team with [Setting Up a Hosted Datasheet](hosted-setup.md).

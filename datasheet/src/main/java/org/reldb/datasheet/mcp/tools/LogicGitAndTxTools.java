@@ -29,7 +29,7 @@ import static org.reldb.datasheet.mcp.McpArgs.optText;
 import static org.reldb.datasheet.mcp.McpArgs.requireText;
 
 /**
- * MCP tools for Datasheet Logic hooks, Git-as-a-Database files, plugin artifact builds, polyglot workers, and 2PC transactions.
+ * MCP tools for Datasheet Code hooks, Git-as-a-Database files, plugin artifact builds, multi-language workers, and 2PC transactions.
  */
 @RequiredArgsConstructor
 public class LogicGitAndTxTools implements McpToolModule {
@@ -41,7 +41,7 @@ public class LogicGitAndTxTools implements McpToolModule {
         registrar.accept(new ToolSpec(
                 "manage_plugin_hook",
                 "Manage SitePlugin Hooks",
-                "List available SitePlugins and active table/column hooks, register a new validation/logic hook, or remove an existing hook.",
+                "List available SitePlugins and active table/column hooks, register a new validation hook, or remove an existing hook.",
                 schema(Map.of(
                         "action", enumProp("Operation to perform", List.of("list", "register", "delete")),
                         "hookId", prop("string", "Hook ID (required for delete, optional for register)"),
@@ -89,8 +89,8 @@ public class LogicGitAndTxTools implements McpToolModule {
 
         registrar.accept(new ToolSpec(
                 "manage_workers",
-                "Manage Polyglot Runtime Workers",
-                "List, register, or remove polyglot worker nodes (jvm-container, python, js) in this Site's worker pool.",
+                "Manage Multi-Language Runtime Workers",
+                "List, register, or remove multi-language worker nodes (jvm-container, python, js) in this Site's worker pool.",
                 schema(Map.of(
                         "action", enumProp("Operation to perform (default: list)", List.of("list", "register", "remove")),
                         "id", prop("string", "Worker ID (required for remove; optional for register)"),

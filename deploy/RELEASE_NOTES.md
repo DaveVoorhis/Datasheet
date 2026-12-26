@@ -1,6 +1,6 @@
 # {{APP_NAME}} {{VERSION}} (`{{TAG}}`)
 
-Download pre-built packages for **The Datasheet** — a distributed, database-agnostic, editable grid and polyglot logic platform. Full documentation is available at [thedatasheet.org](https://thedatasheet.org).
+Download pre-built packages for **The Datasheet** — a distributed, database-agnostic data workbench and multi-language programming platform. Full documentation is available at [thedatasheet.org](https://thedatasheet.org).
 
 ## Downloads
 

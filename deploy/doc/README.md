@@ -1,4 +1,4 @@
-The Datasheet -- Distributed, database-agnostic, editable grid and polyglot logic platform.
+The Datasheet -- Distributed, database-agnostic data workbench and multi-language programming platform.
 
 *** GETTING STARTED ***
 

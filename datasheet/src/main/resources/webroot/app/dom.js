@@ -962,7 +962,7 @@ export const els = {
     connDismissBtn: document.getElementById("conn-dismiss-btn"),
     connReloadBtn: document.getElementById("conn-reload-btn"),
     connRetryBtn: document.getElementById("conn-retry-btn"),
-    // Live Stream, IAM Auth & Polyglot Logic Modals
+    // Live Stream, IAM Auth & Multi-Language Code Modals
     streamStatusPill: document.getElementById("stream-status-pill"),
     gridEditingPill: document.getElementById("grid-editing-pill"),
     authModal: document.getElementById("auth-modal"),

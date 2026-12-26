@@ -3321,7 +3321,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
                     """.formatted(pluginName, pluginName, pluginName);
         }
         return """
-                \"""Datasheet logic hook plugin.\"""
+                \"""Datasheet validation hook plugin.\"""
 
                 from typing import Any, Dict
 

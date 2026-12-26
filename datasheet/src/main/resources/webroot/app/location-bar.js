@@ -375,7 +375,7 @@ export function renderLocationDatalist(info) {
     for (const h of info.hooks || []) {
         if (!h || !h.hookId) continue;
         const target = `${h.datasourceId || ""}.${h.tableName || ""}${h.columnName ? "." + h.columnName : ""}`;
-        addOption(`${dsPrefix}/logic/${h.hookId}`, `Logic: ${h.pluginName || h.hookId} (${target})`);
+        addOption(`${dsPrefix}/logic/${h.hookId}`, `Hook: ${h.pluginName || h.hookId} (${target})`);
     }
 
     els.dsLocationDatalist.innerHTML = "";
@@ -864,13 +864,13 @@ export async function resolveLocalResourceSegments(selfSiteId, rawSegments, quer
                 });
                 return { ok: Boolean(loaded) };
             }
-            return { ok: false, error: "No active logic hooks in this Datasheet." };
+            return { ok: false, error: "No active hooks in this Datasheet." };
         }
         const optLower = optHook.toLowerCase();
         const matched = hooksList.find(h => String(h.hookId || "").toLowerCase() === optLower)
             || hooksList.find(h => String(h.pluginName || "").toLowerCase() === optLower);
         if (!matched) {
-            return { ok: false, error: `Logic hook '${optHook}' was not found in this Datasheet.` };
+            return { ok: false, error: `Hook '${optHook}' was not found in this Datasheet.` };
         }
         const loaded = await openHookView(matched, {
             displayUri: buildScopedDisplayUri(["logic", matched.hookId]) || `ds://${selfSiteId}/logic/${matched.hookId}`

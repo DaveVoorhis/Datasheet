@@ -1,4 +1,4 @@
-# Standard JVM Runtime Image for Datasheet Logic (ds-runtime-jvm)
+# Standard JVM Runtime Image for Datasheet Code (ds-runtime-jvm)
 FROM eclipse-temurin:25-jre-alpine
 
 RUN addgroup -S datasheet && adduser -S datasheet -G datasheet \

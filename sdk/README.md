@@ -1,8 +1,8 @@
 # datasheet-sdk
 
-`org.reldb.datasheet:datasheet-sdk` is the minimal Java contract library for writing Datasheet Logic plugins and calling a Site Engine over HTTP. Jackson (`jackson-databind` and `jackson-datatype-jsr310`) is its only runtime dependency so plugins never couple to Vert.x, JDBC drivers, HikariCP, or JGit.
+`org.reldb.datasheet:datasheet-sdk` is the minimal Java contract library for writing Datasheet Code plugins and calling a Site Engine over HTTP. Jackson (`jackson-databind` and `jackson-datatype-jsr310`) is its only runtime dependency so plugins never couple to Vert.x, JDBC drivers, HikariCP, or JGit.
 
-See the [root README](../README.md) and [Module Boundaries & Polyglot Runtime Architecture](../README.md#module-boundaries--polyglot-runtime-architecture) for architectural context.
+See the [root README](../README.md) and [Module Boundaries & Multi-Language Runtime Architecture](../README.md#module-boundaries--multi-language-runtime-architecture) for architectural context.
 
 ## Plugin SPI Interfaces
 

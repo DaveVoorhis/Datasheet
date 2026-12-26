@@ -734,7 +734,7 @@ export async function commitDirtyEdits() {
     await appActions.reloadActiveViewRows();
 
     if (errors.length > 0) {
-        showBanner("error", `Blocked by Datasheet Logic — ${errors.join("; ")}`);
+        showBanner("error", `Blocked by Datasheet Code — ${errors.join("; ")}`);
     } else if (updatedCount > 0 || insertedCount > 0 || reloadedAny) {
         const parts = [];
         if (updatedCount > 0) parts.push(`committed ${updatedCount} row update(s)`);

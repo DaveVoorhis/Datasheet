@@ -341,7 +341,7 @@ class WebUiPlaywrightTest {
         // Excessive increase (+122%) is blocked by PriceGuardPlugin
         firstPrice.fill("100");
         page.locator("#commit-btn").click();
-        assertThat(page.locator("#banner")).containsText("Blocked by Datasheet Logic");
+        assertThat(page.locator("#banner")).containsText("Blocked by Datasheet Code");
         assertThat(page.locator("#banner")).containsText("20%");
     }
 
@@ -636,7 +636,7 @@ class WebUiPlaywrightTest {
         row1Price.fill("100");
         assertThat(page.locator("#commit-btn")).hasText("Commit Changes (1)");
         page.locator("#commit-btn").click();
-        assertThat(page.locator("#banner")).containsText("Blocked by Datasheet Logic");
+        assertThat(page.locator("#banner")).containsText("Blocked by Datasheet Code");
         assertThat(page.locator("#banner")).containsText("20%");
 
         // 5. Revert price with Escape and commit a valid stock update through the ds:// grid
@@ -4182,7 +4182,7 @@ class WebUiPlaywrightTest {
 
         page.onceDialog(Dialog::accept);
         page.locator("#delete-hook-btn").click();
-        assertThat(page.locator("#banner")).containsText("Removed logic hook 'InventoryQuotePlugin'");
+        assertThat(page.locator("#banner")).containsText("Removed hook 'InventoryQuotePlugin'");
         assertThat(tempHookItem).hasCount(0);
         assertThat(page.locator("#hook-detail-view")).not().isVisible();
         assertThat(page.locator("#workspace-empty-view")).isVisible();

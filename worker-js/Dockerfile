@@ -1,4 +1,4 @@
-# Standard Node.js Runtime Image for Datasheet Logic (ds-runtime-js)
+# Standard Node.js Runtime Image for Datasheet Code (ds-runtime-js)
 FROM node:22-alpine
 
 RUN mkdir -p /app /plugins && chown -R node:node /app /plugins

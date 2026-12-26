@@ -1,12 +1,12 @@
 # The Datasheet
 
-**The Datasheet** is a distributed, database-agnostic, editable grid and polyglot logic platform built on the **Uniform Site Architecture**. It collapses the traditional separation between relational databases, application logic, source control, and user interfaces into a single spreadsheet-like collaborative workbench.
+**The Datasheet** is a distributed, database-agnostic data workbench and multi-language programming platform built on the **Uniform Site Architecture**. It collapses the traditional separation between relational databases, application code, source control, and user interfaces into a single spreadsheet-like collaborative environment.
 
 Three governing principles shape the design:
 
 1. **Uniform Site Architecture:** Every deployment—from an individual workstation to a shared server—runs the exact same **Site Engine**, hosting one or more live **Datasheets** concurrently. Every Site exposes the same web workbench, **Site API**, and **MCP server** (or locks down cleanly to an end-user **Application Player**), while uniform `ds://` URIs address local and remote resources identically.
 2. **Unified Virtual Grid:** Every data source—SQL databases, CSV/text/Excel files, external REST APIs, linked `ds://` feeds, custom code, and Git repositories—appears through one consistent grid model, alongside Views, Forms, Summary Reports, Applications, and system registries themselves. Everything shares the same browsing, querying, access control, and validated editing experience.
-3. **Code, APIs & Version Control as First-Class Data:** Executable logic and hosted REST endpoints live inside each Datasheet's built-in Git repository, inspectable right alongside your data. Validation hooks, custom types, programmatic sources, and form or report handlers—written in Java, Python, or Node.js—hot-reload as you develop and can be pinned to exact commits for reproducible releases.
+3. **Code, APIs & Version Control as First-Class Data:** Executable code and hosted REST endpoints live inside each Datasheet's built-in Git repository, inspectable right alongside your data. Validation hooks, custom types, programmatic sources, and form or report handlers—written in Java, Python, or Node.js—hot-reload as you develop and can be pinned to exact commits for reproducible releases.
 
 ## Documentation and Downloads
 
@@ -15,7 +15,7 @@ For pre-built releases, step-by-step tutorials, and setup guides, see **[docs/in
 - **Download & Get Started:** [docs/getting-started.md](docs/getting-started.md) and [GitHub Releases (Latest)](https://github.com/DaveVoorhis/Datasheet/releases/latest)
 - **Build an Application:** [docs/building-applications.md](docs/building-applications.md)
 - **Local & Hosted Setup:** [docs/local-setup.md](docs/local-setup.md) and [docs/hosted-setup.md](docs/hosted-setup.md)
-- **Plugins, Logic & APIs:** [docs/logic-and-apis.md](docs/logic-and-apis.md)
+- **Code, Plugins & Hosted APIs:** [docs/logic-and-apis.md](docs/logic-and-apis.md)
 - **CLI, Config, URIs & Shortcuts:** [docs/reference.md](docs/reference.md)
 
 ## Quick Start
@@ -35,11 +35,11 @@ Run headless without opening a browser using `--noopen --daemon`. Set `DATASHEET
 | Term | Meaning |
 | --- | --- |
 | **Site** | A running deployment of the platform—identical on an individual workstation or a shared server—with its own identity, security, APIs, and one or more hosted Datasheets. |
-| **Datasheet** | A self-contained, portable workspace hosted by a Site, bundling its own datasources, Views, Updates, Forms, Summary Reports, Applications, Datasheet Logic, hosted APIs, and shared resources. |
-| **Site Engine** | The server software powering every Site, managing datasources, schema migrations, logic execution, routing, security, transactions, and web, API, and MCP interfaces. |
+| **Datasheet** | A self-contained, portable workspace hosted by a Site, bundling its own datasources, Views, Updates, Forms, Summary Reports, Applications, Datasheet Code, hosted APIs, and shared resources. |
+| **Site Engine** | The server software powering every Site, managing datasources, schema migrations, code execution, routing, security, transactions, and web, API, and MCP interfaces. |
 | **Site API** | The uniform HTTP, streaming, and MCP surface exposed by every Site for data access, administration, hosted endpoints, and applications. |
 | **Datasheet SDK** | The minimal contract library defining plugin interfaces, shared data models, addressing helpers, and the `SiteContext` membrane. |
-| **Datasheet Logic** | Version-controlled executable code within a Datasheet—such as validation hooks, dynamic lookups, custom data types, programmatic datasources, form and report code-behind, and hosted API handlers. |
+| **Datasheet Code** | Version-controlled executable code within a Datasheet—such as validation hooks, dynamic lookups, custom data types, programmatic datasources, form and report code-behind, and hosted API handlers. |
 | **`ds://` URI** | Location-transparent `ds://` addressing that uniquely identifies any Datasheet or resource hosted by a local or remote Site. |
 | **Summary Report** | A structured analytical report over one or more datasources or Views, supporting grouped sections, summaries and subtotals, narrative text, charts, and multi-format export. |
 | **Application** | A versioned, deployable end-user package built from a Datasheet's Forms and Summary Reports, presented as a focused application without exposing workbench or administration tools. |
@@ -79,14 +79,14 @@ Datasheet/
 - [worker-js/README.md](worker-js/README.md) — Node.js worker (`ds-runtime-js`).
 - [deploy/README.md](deploy/README.md) — Multi-platform packaging, JDK fetching, release automation, and standalone app bundles.
 
-See [Module Boundaries & Polyglot Runtime Architecture](#module-boundaries--polyglot-runtime-architecture) for why the SDK, polyglot workers, and engine are separated.
+See [Module Boundaries & Multi-Language Runtime Architecture](#module-boundaries--multi-language-runtime-architecture) for why the SDK, multi-language workers, and engine are separated.
 
 ## Prerequisites
 
 - **Java JDK** (matching `<maven.compiler.release>` in [pom.xml](pom.xml))
 - **Apache Maven**
 - **Python** and **Node.js** *(optional)* — for running `ds-runtime-python` and `ds-runtime-js` locally (auto-spawned on loopback when available) or in integration tests.
-- **Docker** *(optional)* — only required when running Datasheet Logic workers in isolated containers.
+- **Docker** *(optional)* — only required when running Datasheet Code workers in isolated containers.
 
 ## Build & Test
 
@@ -95,7 +95,7 @@ mvn test
 mvn clean install
 ```
 
-`mvn test` runs JVM unit and integration tests covering Liquibase migrations and FK lookups, file datasources, SQL/Graph/QBE View translation, Form/subform predicates, endpoint-calling forms, Application packaging and standalone guards, Summary Reports and 2D/3D exports, ERD layout and exports, the unified `code/` workspace and Git artifacts, polyglot Python/Node.js workers, offline IAM RBAC, 2PC/XA transactions, streaming codecs, and startup splash handling.
+`mvn test` runs JVM unit and integration tests covering Liquibase migrations and FK lookups, file datasources, SQL/Graph/QBE View translation, Form/subform predicates, endpoint-calling forms, Application packaging and standalone guards, Summary Reports and 2D/3D exports, ERD layout and exports, the unified `code/` workspace and Git artifacts, multi-language Python/Node.js workers, offline IAM RBAC, 2PC/XA transactions, streaming codecs, and startup splash handling.
 
 It also runs headless Chromium UI suites via **Playwright for Java**, including `WebUiPlaywrightTest`, `FileDatasourcePlaywrightTest`, `FormsIntegrationAndPlaywrightTest`, `EndpointFormsIntegrationAndPlaywrightTest`, `ApplicationsIntegrationAndPlaywrightTest`, `ReportsIntegrationAndPlaywrightTest`, `ErdIntegrationAndPlaywrightTest`, `CodeWorkbenchPlaywrightTest`, `PwaInstallabilityIntegrationAndPlaywrightTest`, `EarlyStartupSplashTest`, and `FrontendLifecycleTest`.
 
@@ -151,7 +151,7 @@ For building standalone distributable archives and packaged applications (custom
 ### Workbench & Grid UI
 
 - **Modular ES Frontend & Themes:** Native browser ES modules under `webroot/app/*`, `webroot/forms/*`, and `webroot/shared/*` with **Auto / Light / Dark** switching (`localStorage["datasheet.theme"]`, OS preference tracking, cross-tab sync, and automatic Plotly chart re-theming).
-- **`ds://` Location Bar & Sidebar:** Navigate directly to any `ds://` resource with autocomplete, **Back** / **Forward** / **Home** history buttons, and **Copy**. Collapsible, drag/keyboard-resizable sidebar sections organize **Datasources**, **Forms**, **Reports**, **Applications**, **APIs & Sharing**, and **Logic**.
+- **`ds://` Location Bar & Sidebar:** Navigate directly to any `ds://` resource with autocomplete, **Back** / **Forward** / **Home** history buttons, and **Copy**. Collapsible, drag/keyboard-resizable sidebar sections organize **Datasources**, **Forms**, **Reports**, **Applications**, **APIs & Sharing**, and **Code**.
 - **Inline Workspace Panels & Confirmations:** Definition editors, SQL sessions, the Code Workbench, Live Code Debugger, Editable ERD, Visual Form Designer, 6-tab Report Designer, and Application panels render inline inside the workspace rather than blocking modals. Permanent/destructive actions always ask for confirmation.
 - **Hierarchical Groups:** Organize Views, Updates, Forms, Summary Reports, and Applications into nested folder groups (e.g., `Procurement/Orders`, `Logistics/Fulfillment`). Moving a live Form or Report into a group automatically repackages its `code/` plugin file, tests, and imports.
 - **Spreadsheet Editing & Navigation:** Inline editing, inline **+ Add Row** (with one-click UUID v4 **Gen** buttons), foreign-key/lookup dropdowns, popup text editor (`F2` / `Alt+Enter` on string cells), multi-column sorting (`Shift+Click` + **Arrange sorted**), drag-and-drop column reordering (including SQL session result grids), global `/` search, per-column filter expressions (`!exclude`, `=null`/`!null`, comparisons, `min..max`), sticky gutter/headers, column resizing, live `Sum`/`Avg` stats, and cursor **Pages** vs. **Infinite** scroll.
@@ -180,17 +180,17 @@ For building standalone distributable archives and packaged applications (custom
 
 - **Grid-Based Forms (`ds://<site-id>/datasheets/<dsId>/forms/<name>`):** Design spreadsheet-grid layouts (23 widget types, merged cells, formulas, conditional rules, multi-line popup editor) backed by `forms` and `form:<id>` virtual datasources. Supports:
   - *Master-Detail Subforms:* `FOREIGN_KEY`, `FIELD_MAPPING`, and zero-eval `PREDICATE` (`$parent.<attr>`, `PARENT('attr')`) filtering with live parent refresh and **Test Restriction**.
-  - *Polyglot Code-Behind:* Attach Java, Python, or Node.js `FormCodeBehindPlugin` handlers (`form_Open`, `form_Current`, `form_BeforeInsert`, `form_BeforeUpdate`, `<field>_Change`, `<widget>_Click`) with scaffolding and dynamic widget patches.
+  - *Multi-Language Code-Behind:* Attach Java, Python, or Node.js `FormCodeBehindPlugin` handlers (`form_Open`, `form_Current`, `form_BeforeInsert`, `form_BeforeUpdate`, `<field>_Change`, `<widget>_Click`) with scaffolding and dynamic widget patches.
   - *Parametric View Write Targets:* Bind forms to parameterized Views with inline parameter inputs, auto-detected writable base tables, and guarded record saves/deletes.
   - *Field-Level Lookups:* Inherit datasource/FK lookups or override per field (`AUTO`, `NONE`, `STATIC`, `TABLE`, `CODE`).
   - *Endpoint-Calling Forms:* Generate callable forms from hosted `/datasheets/:dsId/endpoints/*` routes or external REST operations (`POST /datasheets/:dsId/api/v1/forms/generate-endpoint`, MCP `manage_form` `generate_from_endpoint`) wired to `CALL_ENDPOINT` actions.
 - **Standalone & Deployable Applications (`ds://<site-id>/datasheets/<dsId>/apps/<app-id>`):** Package `homeFormId`, navigable `formIds`/`reportIds`, SemVer releases, and uploaded or auto-generated SVG/PNG/ICO icons. Served by the stripped **Application Player** (`app.html` + `app-runner.js`) at `/datasheets/:dsId/apps/<appId>` or `/` in `--app` standalone mode (with HTTP `403 STANDALONE_APP_MODE` blocking workbench/design/MCP routes), installable as **Progressive Web Apps** (manifests, rasterized `any`/`maskable` PNG icons, and scoped Service Workers), and exportable as `.dsapp.zip` bundles, runnable standalone ZIPs, remote pushes, or native installers (`deploy/buildProduct.sh --app-bundle`). Exposed as `applications` and `app:<id>` system datasources.
-- **Summary Reports (`ds://<site-id>/datasheets/<dsId>/reports/<id>`):** Build classic multi-band or **banded `GRID`-mode** reports (`ReportDefinitionMode.GRID`) with token headers/footers, computed columns, interactive expression builders, multi-level breakpoints and subtotals, KPI summary bars, Markdown narratives, secondary dataset tables, polyglot **`ReportCodeBehindPlugin`** hooks, and **22 chart types** (16 2D via JFreeChart + 6 3D via perspective Java2D, plus interactive offline Plotly.js in previews/HTML). Export to **PDF**, **DOCX**, **DOC**, interactive/standalone **HTML**, or **JSON**, and query/edit definitions via `reports` and `report:<id>` system datasources.
+- **Summary Reports (`ds://<site-id>/datasheets/<dsId>/reports/<id>`):** Build classic multi-band or **banded `GRID`-mode** reports (`ReportDefinitionMode.GRID`) with token headers/footers, computed columns, interactive expression builders, multi-level breakpoints and subtotals, KPI summary bars, Markdown narratives, secondary dataset tables, multi-language **`ReportCodeBehindPlugin`** hooks, and **22 chart types** (16 2D via JFreeChart + 6 3D via perspective Java2D, plus interactive offline Plotly.js in previews/HTML). Export to **PDF**, **DOCX**, **DOC**, interactive/standalone **HTML**, or **JSON**, and query/edit definitions via `reports` and `report:<id>` system datasources.
 
-### Code Workspace, Logic & Hosted APIs
+### Code Workspace, Runtimes & Hosted APIs
 
-- **Unified `code/` Workspace, Workbench & Live Polyglot Debugger:** All executable datasheet logic (`java/`, `python/`, `js/`, tests, and `endpoints.json`) lives in one canonical IDE-buildable `code/` Git repository (`git:code`) with offline-materialized `.sdk/` assets, `LIVE` file watching and hot-reload, conflict-safe CRUD, two-gear Java builds (fast SDK-only `javac` + Maven/IDE deps), scaffolding, deliberate Git commits, loopback-only **Open in IDE**, and a built-in **Live Polyglot Code Debugger** supporting breakpoints, stepping, watches, and expression evaluation across **Java (JDWP)**, **Python (`sys.settrace`)**, and **Node.js (`node:inspector`)**.
-- **Polyglot Runtimes & Local Workers:** Run Java (`jvm-inprocess` or `jvm-container`), Python, and Node.js plugins pinned to Git commits (`<repo>@<commitHash>`). Local Python and Node.js workers launch automatically on loopback when installed (`DATASHEET_LOCAL_WORKERS=true`) and no external worker pool is configured.
+- **Unified `code/` Workspace, Workbench & Live Multi-Language Debugger:** All executable Datasheet Code (`java/`, `python/`, `js/`, tests, and `endpoints.json`) lives in one canonical IDE-buildable `code/` Git repository (`git:code`) with offline-materialized `.sdk/` assets, `LIVE` file watching and hot-reload, conflict-safe CRUD, two-gear Java builds (fast SDK-only `javac` + Maven/IDE deps), scaffolding, deliberate Git commits, loopback-only **Open in IDE**, and a built-in **Live Multi-Language Code Debugger** supporting breakpoints, stepping, watches, and expression evaluation across **Java (JDWP)**, **Python (`sys.settrace`)**, and **Node.js (`node:inspector`)**.
+- **Multi-Language Runtimes & Local Workers:** Run Java (`jvm-inprocess` or `jvm-container`), Python, and Node.js plugins pinned to Git commits (`<repo>@<commitHash>`). Local Python and Node.js workers launch automatically on loopback when installed (`DATASHEET_LOCAL_WORKERS=true`) and no external worker pool is configured.
 - **Hosted REST Endpoints & Try Endpoint:** Manage `PLUGIN`, `SQL`, `TABLE_RESOURCE`, and `PROCEDURE` routes under `/datasheets/:dsId/endpoints/*` (hot-reloaded from `endpoints.json`), generate live **OpenAPI** specs at `/datasheets/:dsId/api/v1/endpoints/openapi.json`, test endpoints or generate callable forms from **Try Endpoint**, and inspect internal registries via `site:system` (`Endpoints`, `Hooks`, `Plugins`, `Types`, `Datasources`, `Datasheets`, `Rest_Operations`, `Exposed_Resources`, `Peers`, `Transactions`).
 
 ### Realtime Sync, Security & Transactions
@@ -398,13 +398,13 @@ java -jar datasheet/target/datasheet-<version>-all.jar --mcp-stdio
   - *Schema, SQL Views, Stored Procedures, Migrations & Lookups (11):* `list_tables`, `get_table_schema`, `create_table`, `add_column`, `manage_table_schema`, `manage_schema_migrations`, `manage_column_lookup`, `manage_datasheet_types`, `migrate_database_or_table`, `manage_sql_views`, `manage_stored_procedures`
   - *Hook-Guarded Data & Queries (7):* `list_rows`, `get_row`, `insert_row`, `update_row`, `delete_row`, `query_sql`, `invoke_rest_action`
   - *Sharing & Hosted Endpoints (6):* `expose_resource`, `discover_peer_resources`, `link_ds_resource`, `list_endpoints`, `manage_endpoint`, `invoke_endpoint`
-  - *Code Workspace, Logic, Git & 2PC (6):* `manage_code_workspace`, `manage_plugin_hook`, `git_file`, `build_git_artifact`, `manage_workers`, `manage_transactions`
+  - *Code Workspace, Hooks, Git & 2PC (6):* `manage_code_workspace`, `manage_plugin_hook`, `git_file`, `build_git_artifact`, `manage_workers`, `manage_transactions`
   - *Forms (1):* `manage_form` (`list`, `get`, `create`, `update`, `rename`, `duplicate`, `delete`, `generate_from_table`, `generate_from_endpoint`, `related_tables`, `query_subform`, `suggest_write_targets`, `list_code_behind_plugins`, `invoke_event`, `scaffold_code_behind`, `save_record`, `delete_record`)
   - *Applications & Summary Reports (2):* `manage_application` (`list`, `get`, `create`, `update`, `rename`, `duplicate`, `delete`, `release`, `list_releases`, `set_icon`, `generate_icon`, `clear_icon`, `export_bundle`, `export_standalone`, `deploy`, `deploy_remote`) and `manage_report` (`list`, `get`, `create`, `update`, `rename`, `duplicate`, `delete`, `generate_from_table`, `preview`, `render`)
 - **MCP Resources & Templates (`ds://`):** `ds://<siteId>/info`, `ds://<siteId>/datasheets/{datasheetId}`, `ds://<siteId>/datasheets/{datasheetId}/endpoints/openapi.json`, `ds://<siteId>/datasheets/{datasheetId}/{datasourceId}/{tableName}/(schema|rows)`, `ds://<siteId>/datasheets/{datasheetId}/views/{viewName}/(schema|rows)`, `ds://<siteId>/datasheets/{datasheetId}/updates/{updateId}`, `ds://<siteId>/datasheets/{datasheetId}/reports/{reportId}`, and `ds://<siteId>/datasheets/{datasheetId}/git:{repo}/files/{+path}`. (Fixed-datasheet MCP endpoints are served at `/datasheets/:dsId/mcp`, `/datasheets/:dsId/mcp/sse`, and `/datasheets/:dsId/mcp/messages`.)
 - **MCP Prompts:** `design-datasheet`, `analyze-datasheet`, and `expose-datasheet-api`.
 
-## Running Datasheet Logic in Polyglot Containers
+## Running Datasheet Code in Multi-Language Containers
 
 Local Python and Node.js workers spawn automatically on loopback when `DATASHEET_LOCAL_WORKERS=true` and runtimes are installed. To run isolated workers explicitly (locally or via Docker) and connect a Site Engine to them:
 
@@ -501,7 +501,7 @@ JDBC URLs/credentials (`${DB_URL}`, `${DB_USERNAME}`, `${DB_PASSWORD}`, and data
 |  | - PLUGIN / SQL / TABLE / PROC     |   | TransactionCoordinator       |                    | (Artifact / Auth)  |
 |  | - Live OpenAPI 3.1 generation     |   | & TxBranchManager            |                    v                    |
 |  | - Editable ERD, Backup & Migrate  |   | - 2PC + XAResource + Peers   |   +----------------------------------+  |
-|  +-----------------+-----------------+   | - CRC32 Write-Ahead Log      |   | Polyglot Worker Pools            |  |
+|  +-----------------+-----------------+   | - CRC32 Write-Ahead Log      |   | Multi-Language Worker Pools      |  |
 |                    |                     +--------------+---------------+   | (WorkerPoolRegistry +            |  |
 |                    |                                    |                   |  LocalWorkerManager)             |  |
 |                    |                                    |                   | - ds-runtime-jvm (Java)          |  |
@@ -536,7 +536,7 @@ JDBC URLs/credentials (`${DB_URL}`, `${DB_USERNAME}`, `${DB_PASSWORD}`, and data
 | `ReportGridDataProvider` | `reports`, `report:<id>` | `ReportCatalog`, `ReportService`, `ReportSchemas`. Projects Summary Reports (`Reports`, `Report_Columns`, `Report_Breakpoints`, `Report_Sections`, `Report_Charts`; per-report `Report`, `Columns`, `Breakpoints`, `Sections`, `Charts`). |
 | `SystemGridDataProvider` | `site:system` | `SystemSchemas`. Exposes internal registries (`Endpoints`, `Hooks`, `Plugins`, `Types`, `Datasources`, `Datasheets`, `Rest_Operations`, `Exposed_Resources`, `Peers`, `Transactions`), marking system datasources with `system: true`. |
 
-### Module Boundaries & Polyglot Runtime Architecture
+### Module Boundaries & Multi-Language Runtime Architecture
 
 The Maven build and sibling worker directories separate **the plugin contract**, **sandboxed execution runtimes**, and **the stateful host server**:
 

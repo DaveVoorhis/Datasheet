@@ -68,7 +68,7 @@ Prerequisites:
 - **Java JDK 25** (matching `<maven.compiler.release>` in `pom.xml`)
 - **Apache Maven**
 - **Python 3** and **Node.js** *(optional)* — automatically launched on loopback when available so you can run Python and JavaScript plugins locally
-- **Docker** *(optional)* — only needed if you want to run polyglot workers in isolated containers
+- **Docker** *(optional)* — only needed if you want to run multi-language workers in isolated containers
 
 Clone and build all modules (`sdk`, `worker`, and the shaded engine JAR; omit `-DskipTests` to run the full test suite):
 
@@ -239,7 +239,7 @@ Next, expand **Datasources → Updates** to inspect reusable write operations su
 
 ### 5. Browse Live Code and Call a Hosted REST Endpoint
 
-1. In the **Code** section of the sidebar, click **Edit** to open the inline **Code Workbench** (or click **Debug** to launch the live polyglot **Code Debugger** and step through Java, Python, or Node.js hooks with breakpoints and watches).
+1. In the **Code** section of the sidebar, click **Edit** to open the inline **Code Workbench** (or click **Debug** to launch the live multi-language **Code Debugger** and step through Java, Python, or Node.js hooks with breakpoints and watches).
 2. Inspect the workspace's canonical `code/` Git repository (`git:code`):
    - `java/src/main/java/org/reldb/datasheet/workspace/hooks/PriceGuardPlugin.java` — the price guard you triggered in step 1.
    - `java/src/main/java/org/reldb/datasheet/workspace/endpoints/InventoryQuotePlugin.java` — the quote/price endpoint handler.

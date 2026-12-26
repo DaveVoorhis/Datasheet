@@ -229,9 +229,9 @@ Pass `--iam-include-sessions` to copy active sessions, or `--iam-replace` to ove
 
 ---
 
-## Step 6 - Isolate Polyglot Workers with Docker
+## Step 6 - Isolate Multi-Language Workers with Docker
 
-On shared or multi-tenant servers, run untrusted or custom Java, Python, and Node.js plugin logic in isolated worker containers instead of inside the Site Engine process:
+On shared or multi-tenant servers, run untrusted or custom Java, Python, and Node.js plugin code in isolated worker containers instead of inside the Site Engine process:
 
 ```bash
 # Build worker images from the repository root
@@ -337,5 +337,5 @@ Every Datasheet can be exported as a single checksum-verified **`.dsbackup.zip`*
 
 ## Next Steps
 
-- Write validation hooks, REST endpoints, and plugins in [Datasheet Logic, Plugins and Hosted APIs](logic-and-apis.md).
+- Write validation hooks, REST endpoints, and plugins in [Datasheet Code, Plugins and Hosted APIs](logic-and-apis.md).
 - Keep the complete CLI, environment variable, and `ds://` URI tables handy in [Reference: CLI, Config, URIs and Shortcuts](reference.md).

@@ -1,4 +1,4 @@
-# Standard Python Runtime Image for Datasheet Logic (ds-runtime-python)
+# Standard Python Runtime Image for Datasheet Code (ds-runtime-python)
 FROM python:3.12-slim
 
 RUN addgroup --system datasheet && adduser --system --ingroup datasheet datasheet \

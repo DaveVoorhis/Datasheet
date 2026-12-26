@@ -519,7 +519,7 @@ export async function refreshLogicModalData() {
         els.logicWorkersList.innerHTML = "";
         const workers = workersRes.data?.workers || [];
         if (workers.length === 0) {
-            els.logicWorkersList.innerHTML = `<div class="nav-empty">No external container/polyglot workers registered</div>`;
+            els.logicWorkersList.innerHTML = `<div class="nav-empty">No external container/multi-language workers registered</div>`;
         } else {
             for (const w of workers) {
                 const row = document.createElement("div");
@@ -635,14 +635,14 @@ export async function removeLogicHook(hookId) {
         ? `${hook.datasourceId || ""}.${hook.tableName || ""}${hook.columnName ? "." + hook.columnName : ""}`
         : "";
     const prompt = target
-        ? `Remove logic hook '${label}' (${hookId}) from ${target}?`
-        : `Remove logic hook '${label}' (${hookId})?`;
+        ? `Remove hook '${label}' (${hookId}) from ${target}?`
+        : `Remove hook '${label}' (${hookId})?`;
     if (!confirmDestructiveAction(prompt)) {
         return false;
     }
     const res = await apiJson(`/api/v1/logic/hooks/${encodeURIComponent(hookId)}`, {
         method: "DELETE",
-        actionLabel: `Remove logic hook ${label}`,
+        actionLabel: `Remove hook ${label}`,
         isMutation: true
     });
     if (!res.ok) {
@@ -653,7 +653,7 @@ export async function removeLogicHook(hookId) {
         clearWorkspaceGrid({ clearLastDisplayed: true });
     }
     await loadSiteInfo({ autoOpenDefault: false });
-    showBanner("ok", `Removed logic hook '${label}' (${hookId}).`);
+    showBanner("ok", `Removed hook '${label}' (${hookId}).`);
     return true;
 }
 

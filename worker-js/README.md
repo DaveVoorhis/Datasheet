@@ -1,8 +1,8 @@
 # ds-runtime-js
 
-Zero-external-dependency Node.js worker implementing the uniform Datasheet Logic worker HTTP contract. It can run standalone, inside Docker, or be spawned automatically on loopback by the engine's `LocalWorkerManager`.
+Zero-external-dependency Node.js worker implementing the uniform Datasheet Code worker HTTP contract. It can run standalone, inside Docker, or be spawned automatically on loopback by the engine's `LocalWorkerManager`.
 
-See the [root README](../README.md) and [Module Boundaries & Polyglot Runtime Architecture](../README.md#module-boundaries--polyglot-runtime-architecture) for details.
+See the [root README](../README.md) and [Module Boundaries & Multi-Language Runtime Architecture](../README.md#module-boundaries--multi-language-runtime-architecture) for details.
 
 ## Key Files
 

@@ -11,7 +11,7 @@
 
     <name>Datasheet SDK</name>
     <description>
-        Contract library for writing Datasheet Logic plugins and communicating with a Datasheet Site Engine.
+        Contract library for writing Datasheet Code plugins and communicating with a Datasheet Site Engine.
     </description>
 
     <dependencies>

@@ -1,10 +1,10 @@
 ---
 layout: default
-title: Logic & APIs
+title: Code & APIs
 nav_order: 6
 ---
 
-# Datasheet Logic, Plugins and Hosted APIs
+# Datasheet Code, Plugins and Hosted APIs
 
 The Datasheet lets you attach real, version-controlled code — in **Java**, **Python**, or **Node.js** — directly to tables, forms, reports, custom column types, programmatic datasources, and hosted REST endpoints.
 
@@ -29,11 +29,11 @@ You can work in three seamless ways:
 - **Your Own IDE:** Click **IDE** to open `code/` directly on loopback in IntelliJ IDEA, VS Code, or your file manager (disable on hosted servers with `DATASHEET_DISABLE_IDE_LAUNCH=true`).
 - **Live Hot-Reload & Commit Pinning:** File changes hot-reload automatically during development. When ready to lock a release, commit your changes to Git and pin execution to that exact commit (`code@<commitHash>`).
 
-Use the **Debug** button for the live polyglot Code Debugger panel and **Runtimes** to inspect workers and loaded artifacts.
+Use the **Debug** button for the live multi-language Code Debugger panel and **Runtimes** to inspect workers and loaded artifacts.
 
 ---
 
-## Live Polyglot Code Debugger
+## Live Multi-Language Code Debugger
 
 Click **Debug** in the sidebar's **Code** section (admin + loopback only unless `DATASHEET_ALLOW_REMOTE_DEBUG=true`; disabled in standalone app and strict container modes) to debug plugins in all three languages directly inside the Code Workbench:
 

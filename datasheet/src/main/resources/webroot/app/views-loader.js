@@ -704,7 +704,7 @@ export async function openExposedResourceView(resourceSummary, options = {}) {
 
 export function renderHookDetailView(hook) {
     if (!hook) return;
-    const displayName = hook.pluginName || hook.hookId || "Logic Hook";
+    const displayName = hook.pluginName || hook.hookId || "Code Hook";
     const runtimeLabel = hook.runtime || state.siteInfo?.runtimeMode || "jvm-inprocess";
     const hasColumn = Boolean(hook.columnName && String(hook.columnName).trim());
     const targetLabel = `${hook.datasourceId || ""}.${hook.tableName || ""}${hasColumn ? "." + hook.columnName : ""}`;
@@ -725,7 +725,7 @@ export function renderHookDetailView(hook) {
         els.hookDetailName.textContent = displayName;
     }
     if (els.hookDetailDesc) {
-        els.hookDetailDesc.textContent = `${hasColumn ? "Column" : "Table"} validation & logic hook bound to ${targetLabel}`;
+        els.hookDetailDesc.textContent = `${hasColumn ? "Column" : "Table"} validation hook bound to ${targetLabel}`;
     }
     if (els.hookDetailBadges) {
         els.hookDetailBadges.innerHTML = "";
@@ -822,7 +822,7 @@ export function renderHookDetailView(hook) {
         addLinkChip("site:system / Plugins", "Inspect available plugins", () => {
             void openSystemTable("Plugins");
         });
-        addLinkChip("Runtimes & Artifacts", "Open Datasheet Logic runtimes, workers, and Git artifact builder", () => {
+        addLinkChip("Runtimes & Artifacts", "Open Datasheet Code runtimes, workers, and Git artifact builder", () => {
             appActions.openLogicModal?.();
         });
     }
@@ -2012,7 +2012,7 @@ export function renderPluginStrip(plugins) {
     const items = plugins.map(p =>
         `${p.pluginId} on ${p.columnName || "*"} (${p.gitRepo || "local"}@${(p.gitCommitHash || "HEAD").slice(0, 8)})`
     );
-    els.pluginStrip.textContent = `Attached Datasheet Logic: ${items.join(" | ")}`;
+    els.pluginStrip.textContent = `Attached Datasheet Code: ${items.join(" | ")}`;
 }
 
 export function wireViewsLoaderEvents() {

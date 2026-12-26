@@ -1376,7 +1376,7 @@ export async function renderSidebar(info) {
     // 6.5. Live Code Workspace
     renderCodeSection(info);
 
-    // 7. Active Datasheet Logic Hooks
+    // 7. Active Datasheet Code Hooks
     els.hooksList.innerHTML = "";
     const sortedHooks = [...(info.hooks || [])].sort((a, b) => {
         const cmp = (x, y) => String(x || "").localeCompare(String(y || ""), undefined, { sensitivity: "base" });
@@ -1389,7 +1389,7 @@ export async function renderSidebar(info) {
     if (sortedHooks.length === 0) {
         const empty = document.createElement("div");
         empty.className = "nav-empty";
-        empty.textContent = "No active logic hooks";
+        empty.textContent = "No active hooks";
         els.hooksList.appendChild(empty);
     } else {
         const pluginCounts = new Map();

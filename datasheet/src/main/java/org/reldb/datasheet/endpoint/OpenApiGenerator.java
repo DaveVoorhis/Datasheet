@@ -123,7 +123,7 @@ public final class OpenApiGenerator {
                 "description", "Successful JSON response",
                 "content", Map.of("application/json", Map.of("schema", respSchema))));
         if (!"GET".equalsIgnoreCase(ep.method())) {
-            responses.put("422", Map.of("description", "Rejected by attached Datasheet Logic hook"));
+            responses.put("422", Map.of("description", "Rejected by attached Datasheet Code hook"));
         }
         responses.put("404", Map.of("description", "Resource not found"));
         op.put("responses", responses);

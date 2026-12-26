@@ -11,11 +11,11 @@ permalink: /
 
 # The Datasheet
 
-**The Datasheet** is a distributed, database-agnostic, editable grid and polyglot logic platform for building live data workbenches, APIs, reports, and standalone applications.
+**The Datasheet** is a distributed, database-agnostic data workbench and multi-language programming platform for building live editable grids, APIs, reports, and standalone applications.
 
 Instead of splitting relational databases, spreadsheets, application UIs, reporting tools, REST APIs, and source control across separate stacks, The Datasheet brings them together inside a single collaborative workspace built on the **Uniform Site Architecture**.
 
-Whether you want to edit a SQLite or PostgreSQL table like a spreadsheet, generate a form-driven application for your team, publish analytical PDF and interactive HTML reports, or host validated REST endpoints backed by Java, Python, or Node.js logic, you use the same self-contained **Site Engine**.
+Whether you want to edit a SQLite or PostgreSQL table like a spreadsheet, generate a form-driven application for your team, publish analytical PDF and interactive HTML reports, or host validated REST endpoints backed by Java, Python, or Node.js code, you use the same self-contained **Site Engine**.
 
 ![The Datasheet workbench showing the Inventory SQL table](assets/screenshots/workbench-grid.png)
 
@@ -27,7 +27,7 @@ Whether you want to edit a SQLite or PostgreSQL table like a spreadsheet, genera
 - [Tutorial: Building an Application](building-applications.md) — Step-by-step guide to creating an Equipment Lending Tracker with tables, lookups, Views, Forms, a Summary Report, and a deployable Application.
 - [Setting Up a Local Datasheet](local-setup.md) — Run locally as a desktop app, fat JAR, or daemon; manage workspaces; connect SQL, files, and REST APIs; and wire up AI assistants via MCP.
 - [Setting Up a Hosted Datasheet](hosted-setup.md) — Deploy a shared server behind HTTPS with OIDC/OAuth 2.0 or JWT IAM, granular RBAC, external IAM database storage, Dockerized workers, and multi-Site sharing.
-- [Datasheet Logic, Plugins and Hosted APIs](logic-and-apis.md) — Write validation hooks, hosted REST endpoints, form and report code-behind, programmatic datasources, and custom column types in Java, Python, or Node.js.
+- [Datasheet Code, Plugins and Hosted APIs](logic-and-apis.md) — Write validation hooks, hosted REST endpoints, form and report code-behind, programmatic datasources, and custom column types in Java, Python, or Node.js.
 - [Reference: CLI, Config, URIs and Shortcuts](reference.md) — Complete tables for command-line flags, environment variables, `ds://` URIs, filter syntax, keyboard shortcuts, `site:system` tables, and troubleshooting.
 
 ## On This Page
@@ -46,7 +46,7 @@ Whether you want to edit a SQLite or PostgreSQL table like a spreadsheet, genera
 
 Most data-backed tools force you to choose between two worlds:
 
-- **Spreadsheets** are immediate and visual, but fragile for relational integrity, multi-user APIs, version-controlled logic, and production deployment.
+- **Spreadsheets** are immediate and visual, but fragile for relational integrity, multi-user APIs, version-controlled code, and production deployment.
 - **Custom database applications** are robust, but require stitching together a database, backend framework, frontend UI, reporting engine, authentication layer, and deployment pipeline before you can ship a single screen.
 
 The Datasheet collapses that gap. You start directly with your data — SQL databases (SQLite, PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, and Sybase), CSV/text/Excel files, external REST APIs, or custom code — and layer on Views, Updates, Forms, Summary Reports, validation hooks, hosted REST endpoints, and deployable Applications as you need them.
@@ -80,7 +80,7 @@ Whether data lives in a relational database, a flat file, a web API, or custom c
 
 ### 3. Code, APIs and Version Control as First-Class Data
 
-Business logic belongs with the data it governs, not scattered across separate repos and deployment scripts. Validation hooks, custom column types, form and report logic, programmatic datasources, tests, and hosted REST endpoint definitions — written in **Java**, **Python**, or **Node.js** — all live inside each Datasheet's built-in Git repository and can be browsed right alongside your tables.
+Application code belongs with the data it governs, not scattered across separate repos and deployment scripts. Validation hooks, custom column types, form and report code-behind, programmatic datasources, tests, and hosted REST endpoint definitions — written in **Java**, **Python**, or **Node.js** — all live inside each Datasheet's built-in Git repository and can be browsed right alongside your tables.
 
 Edit in the built-in Code Workbench or open the workspace directly in your own IDE — and step through Java, Python, and Node.js plugins directly with the built-in live **Code Debugger** (conditional breakpoints, logpoints, call stack, watches, and console evaluation). Changes hot-reload as you iterate, and once tested you can commit them to Git and pin execution to an exact commit for reproducible, auditable releases.
 
@@ -93,14 +93,14 @@ Edit in the built-in Code Workbench or open the workspace directly in your own I
 | Term | Meaning |
 | --- | --- |
 | **Site** | A running deployment of the platform — identical on an individual workstation or a shared server — with its own identity, security, APIs, and one or more hosted Datasheets. |
-| **Datasheet** | A self-contained, portable workspace hosted by a Site, bundling its own datasources, Views, Updates, Forms, Summary Reports, Applications, Datasheet Logic, hosted APIs, and shared resources. |
+| **Datasheet** | A self-contained, portable workspace hosted by a Site, bundling its own datasources, Views, Updates, Forms, Summary Reports, Applications, Datasheet Code, hosted APIs, and shared resources. |
 | **Datasource** | A connected source of structured data — such as a relational database, file, external API, linked feed from another Site, programmatic source, or repository — presented through a unified grid. |
 | **View** | A derived query across one or more datasources — live or materialized, and optionally parameterized — authored textually or visually. |
 | **Update** | A reusable, optionally parameterized write operation that inserts, merges, or deletes data across datasources, with preview support before changes are committed. |
-| **Form** | A grid-based user interface for viewing, entering, and acting on data, supporting input controls, formulas, master-detail subforms, lookups, API actions, and optional code-behind logic. |
+| **Form** | A grid-based user interface for viewing, entering, and acting on data, supporting input controls, formulas, master-detail subforms, lookups, API actions, and optional code-behind. |
 | **Summary Report** | A structured analytical report over one or more datasources or Views, supporting grouped sections, summaries and subtotals, narrative text, charts, and multi-format export. |
 | **Application** | A versioned, deployable end-user package built from a Datasheet's Forms and Summary Reports, presented as a focused application without exposing workbench or administration tools. |
-| **Datasheet Logic** | Version-controlled executable code within a Datasheet — such as validation hooks, dynamic lookups, custom data types, programmatic datasources, form and report code-behind, and hosted API handlers. |
+| **Datasheet Code** | Version-controlled executable code within a Datasheet — such as validation hooks, dynamic lookups, custom data types, programmatic datasources, form and report code-behind, and hosted API handlers. |
 | **`ds://` URI** | A location-transparent address that uniquely identifies any Datasheet or resource hosted by a local or remote Site. |
 
 Examples of `ds://` URIs you can paste straight into the location bar:

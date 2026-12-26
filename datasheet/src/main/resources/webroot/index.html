@@ -423,7 +423,7 @@
 
                     <div class="code-section-tools" role="group" aria-label="Code tools">
                         <button id="types-btn" class="btn-mini" type="button" title="Manage extensible and shareable Datasheet types">Types</button>
-                        <button id="logic-runtime-btn" class="btn-mini" type="button" title="Inspect polyglot workers and build/load Git plugin artifacts">Runtimes</button>
+                        <button id="logic-runtime-btn" class="btn-mini" type="button" title="Inspect multi-language workers and build/load Git plugin artifacts">Runtimes</button>
                     </div>
                 </div>
             </section>
@@ -551,7 +551,7 @@
                 <button id="open-hook-code-btn" class="btn btn-secondary hidden" type="button" title="Edit hook plugin in Code Workbench">&lt;/&gt; Edit Code</button>
                 <button id="open-hook-git-btn" class="btn btn-secondary hidden" type="button" title="Browse pinned Git repository source files">Browse Git</button>
                 <button id="open-hooks-ds-btn" class="btn btn-secondary hidden" type="button" title="Inspect all hooks in site:system / Hooks">Inspect Hooks</button>
-                <button id="delete-hook-btn" class="btn btn-danger hidden" type="button" title="Remove this logic hook">Remove Hook</button>
+                <button id="delete-hook-btn" class="btn btn-danger hidden" type="button" title="Remove this hook">Remove Hook</button>
                 <button id="manage-schema-btn" class="btn btn-secondary hidden" title="Rename/drop table or rename/drop columns">Schema</button>
                 <button id="sql-erd-btn" class="btn btn-secondary hidden" type="button" title="View entity-relationship diagram for this database">ERD</button>
                 <button id="sql-session-btn" class="btn btn-secondary hidden" title="Open an interactive SQL session for ad-hoc queries">SQL Session</button>
@@ -2973,7 +2973,7 @@
             <select id="code-wb-scaffold-kind" class="form-compact-select" aria-label="Component kind">
                 <option value="FORM">Form Code-Behind</option>
                 <option value="REPORT">Report Code-Behind</option>
-                <option value="HOOK">Datasheet Logic Hook</option>
+                <option value="HOOK">Validation Hook</option>
                 <option value="ENDPOINT">REST Endpoint</option>
                 <option value="DATASOURCE">Programmatic Datasource</option>
                 <option value="TYPE">Custom Type</option>
@@ -3530,11 +3530,11 @@
         </div>
     </div>
 </div>
-<!-- Polyglot Runtimes & Git Artifact Builder Panel -->
+<!-- Multi-Language Runtimes & Git Artifact Builder Panel -->
 <div id="logic-modal" class="workspace-panel hidden">
     <div class="modal-card modal-card-lg">
         <div class="modal-header">
-            <h3 id="logic-modal-title">Datasheet Logic Runtimes, Workers &amp; Git Artifacts</h3>
+            <h3 id="logic-modal-title">Code Runtimes, Workers &amp; Git Artifacts</h3>
             <button id="logic-modal-close" class="btn btn-secondary" type="button">Close</button>
         </div>
         <div class="modal-form modal-scroll">
@@ -3608,7 +3608,7 @@
             <button id="types-modal-close" class="btn btn-secondary">Close</button>
         </div>
         <div class="modal-form modal-scroll">
-            <p class="form-hint">Fundamental built-in types can be extended declaratively (regex, length/numeric bounds, enum choices) or programmatically via polyglot plugins (<code>DatasheetTypePlugin</code> across JVM, Python, Node.js, or Git), and shared across Cells via <code>ds://&lt;cell-id&gt;/types/&lt;name&gt;</code>.</p>
+            <p class="form-hint">Fundamental built-in types can be extended declaratively (regex, length/numeric bounds, enum choices) or programmatically via multi-language plugins (<code>DatasheetTypePlugin</code> across JVM, Python, Node.js, or Git), and shared across Cells via <code>ds://&lt;cell-id&gt;/types/&lt;name&gt;</code>.</p>
             <div class="subpanel">
                 <div class="sql-tables-header">
                     <span class="ds-section-label">Registered &amp; Discovered Types</span>

@@ -1,6 +1,6 @@
 remote_theme: just-the-docs/just-the-docs@v0.12.0
 title: The Datasheet
-description: A distributed, database-agnostic, editable grid and polyglot logic platform for building live data workbenches, APIs, reports, and standalone applications.
+description: A distributed, database-agnostic data workbench and multi-language programming platform for building live editable grids, APIs, reports, and standalone applications.
 url: https://thedatasheet.org
 
 plugins:

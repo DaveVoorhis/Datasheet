@@ -2,7 +2,7 @@
 
 `org.reldb.datasheet:datasheet-worker` is the isolated JVM runtime worker for executing Datasheet `SitePlugin` JARs outside the host Site Engine process (typically in a container). It uses the JDK's built-in `HttpServer` with Virtual Threads and depends only on `datasheet-sdk` plus SLF4J/Logback.
 
-See the [root README](../README.md) and [Module Boundaries & Polyglot Runtime Architecture](../README.md#module-boundaries--polyglot-runtime-architecture) for details.
+See the [root README](../README.md) and [Module Boundaries & Multi-Language Runtime Architecture](../README.md#module-boundaries--multi-language-runtime-architecture) for details.
 
 ## Key Components
 

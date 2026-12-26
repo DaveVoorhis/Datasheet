@@ -6,7 +6,7 @@ nav_order: 4
 
 # Setting Up a Local Datasheet
 
-A local **Site** runs on your workstation, binds to `127.0.0.1` by default, and gives you full access to SQL databases, files, external REST APIs, Git repositories, polyglot plugins, and MCP-compatible AI assistants.
+A local **Site** runs on your workstation, binds to `127.0.0.1` by default, and gives you full access to SQL databases, files, external REST APIs, Git repositories, multi-language plugins, and MCP-compatible AI assistants.
 
 ---
 
@@ -134,7 +134,7 @@ Click **+ Link** under **REST Datasources** to connect JSON REST APIs either man
 - **SQL Views & Stored Procedures / Functions:** Use **`+ View`** on any writable SQL database to design native SQL views using the SQL/Graph/QBE View Designer with preview. On H2, PostgreSQL, MySQL/MariaDB, SQL Server, Oracle, and Sybase, use **`+ Proc`** to author, edit, drop, and execute stored procedures and functions (or expose them as hosted **`PROCEDURE`** REST endpoints).
 - **Migrate / Derive:** Click **Migrate** in the sidebar or **Migrate / Derive** on any grid bar to plan and execute Liquibase-tracked `COPY` or `MIGRATE` operations between SQL tables/views, Datasheet Views, CSV/TXT/Excel files, REST APIs, `ds://` feeds, programmatic sources, Git repos, and `site:system` — targeting `SQL_TABLE`, `NEW_SQL_DATABASE`, `FILE_DATASOURCE`, `SQL_VIEW`, or `DATASHEET_VIEW`.
 
-## Local Polyglot Runtimes (Java, Python, Node.js)
+## Local Multi-Language Runtimes (Java, Python, Node.js)
 
 You do not need Docker for local plugin development:
 
@@ -195,4 +195,4 @@ Legacy HTTP+SSE clients can connect to `GET http://localhost:8080/mcp/sse` and p
 ## Next Steps
 
 - Ready to share a Site on a server with HTTPS, OIDC/OAuth 2.0 sign-in, and RBAC? Continue to [Setting Up a Hosted Datasheet](hosted-setup.md).
-- Want to write custom hooks, REST endpoints, or form logic? See [Datasheet Logic, Plugins and Hosted APIs](logic-and-apis.md).
+- Want to write custom hooks, REST endpoints, or form code-behind? See [Datasheet Code, Plugins and Hosted APIs](logic-and-apis.md).

@@ -34,7 +34,7 @@ Run headless without opening a browser using `--noopen --daemon`. Set `DATASHEET
 
 | Term | Meaning |
 | --- | --- |
-| **Site** | A running deployment of the platform—identical on an individual workstation or a shared server—with its own identity, security, APIs, and one or more hosted **Datasheets**. |
+| **Site** | A running deployment of the platform—identical on an individual workstation or a shared server—with its own identity, security, APIs, and one or more hosted Datasheets. |
 | **Datasheet** | A self-contained, portable workspace hosted by a Site, bundling its own datasources, Views, Updates, Forms, Summary Reports, Applications, Datasheet Logic, hosted APIs, and shared resources. |
 | **Site Engine** | The server software powering every Site, managing datasources, schema migrations, logic execution, routing, security, transactions, and web, API, and MCP interfaces. |
 | **Site API** | The uniform HTTP, streaming, and MCP surface exposed by every Site for data access, administration, hosted endpoints, and applications. |

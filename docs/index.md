@@ -85,7 +85,7 @@ Edit in the built-in Code Workbench or open the workspace directly in your own I
 
 | Term | Meaning |
 | --- | --- |
-| **Site** | A running deployment of the platform — identical on an individual workstation or a shared server — with its own identity, security, APIs, and one or more hosted **Datasheets**. |
+| **Site** | A running deployment of the platform — identical on an individual workstation or a shared server — with its own identity, security, APIs, and one or more hosted Datasheets. |
 | **Datasheet** | A self-contained, portable workspace hosted by a Site, bundling its own datasources, Views, Updates, Forms, Summary Reports, Applications, Datasheet Logic, hosted APIs, and shared resources. |
 | **Datasource** | A connected source of structured data — such as a relational database, file, external API, linked feed from another Site, programmatic source, or repository — presented through a unified grid. |
 | **View** | A derived query across one or more datasources — live or materialized, and optionally parameterized — authored textually or visually. |

@@ -664,6 +664,8 @@ class DatabaseMigratorIntegrationAndPlaywrightTest {
                 // 2. Open Database Migrator from sidebar, preview plan & DDL, execute Copy Database -> target-h2
                 migrateBtn.click();
                 assertThat(page.locator("#migrator-panel")).isVisible();
+                assertEquals("row", page.evaluate("() => getComputedStyle(document.querySelector('.migrator-mode-bar')).flexDirection"),
+                        ".migrator-mode-bar should lay out horizontally as a row");
                 page.locator("#migrator-target-ds").selectOption("target-h2");
                 assertThat(page.locator("#migrator-target-ds")).hasValue("target-h2");
                 page.waitForSelector("#migrator-status.is-ok");

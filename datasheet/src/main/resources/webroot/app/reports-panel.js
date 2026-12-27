@@ -663,7 +663,7 @@ async function renderReportCodeBehindTab(container, draft) {
                 <input id="rpt-cb-enabled" type="checkbox" ${cb.enabled && cb.pluginName ? "checked" : ""}>
                 <span>Enable code-behind hooks during report preview and export</span>
             </label>
-            <div class="rpt-editor-grid" style="margin-top:8px;">
+            <div class="rpt-editor-grid">
                 <label class="form-field"><span>Plugin Name</span>
                     <input id="rpt-cb-plugin" type="text" list="rpt-cb-plugin-list" value="${escapeHtml(cb.pluginName || "")}" placeholder="QuarterlyReportPlugin">
                     <datalist id="rpt-cb-plugin-list">
@@ -685,13 +685,13 @@ async function renderReportCodeBehindTab(container, draft) {
                     <input id="rpt-cb-source-path" type="text" value="${escapeHtml(cb.sourcePath || "")}" readonly placeholder="Auto-populated on scaffold">
                 </label>
             </div>
-            <div class="form-field" style="margin-top:8px;">
+            <div class="form-field">
                 <span>Subscribed Events (leave all unchecked to receive every event)</span>
                 <div id="rpt-cb-events" class="preset-row">
                     ${events.map(ev => `<label class="form-check"><input type="checkbox" data-rpt-cb-event="${ev}" ${selectedSet.has(ev) ? "checked" : ""}><span>${ev}</span></label>`).join("")}
                 </div>
             </div>
-            <div id="rpt-cb-info" class="inline-status hidden" style="margin-top:8px;"></div>
+            <div id="rpt-cb-info" class="inline-status hidden"></div>
         </div>
     `;
     const infoBox = container.querySelector("#rpt-cb-info");

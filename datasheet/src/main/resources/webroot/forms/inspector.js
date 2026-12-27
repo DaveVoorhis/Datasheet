@@ -326,7 +326,7 @@ export class FormInspector {
                                     <option value="CODE"${lkpMode === "CODE" ? " selected" : ""}>CODE (Polyglot plugin)</option>
                                 </select>
                             </label>
-                            <label class="form-check" style="margin-top:18px;">
+                            <label class="form-check" style="align-self:end; padding-bottom:6px;">
                                 <input id="cell-insp-lookup-allow-custom" type="checkbox"${lkpAllowCustom ? " checked" : ""}>
                                 <span>Allow custom values</span>
                             </label>
@@ -338,7 +338,7 @@ export class FormInspector {
                                 <textarea id="cell-insp-lookup-static" rows="3" placeholder="OPT1:Option One&#10;OPT2:Option Two">${escapeHtmlLocal(lkpStaticText)}</textarea>
                             </label>
                         </div>
-                        <div class="${lkpMode === "TABLE" ? "" : "hidden"}" data-lkp-panel="TABLE">
+                        <div class="form-stack${lkpMode === "TABLE" ? "" : " hidden"}" data-lkp-panel="TABLE">
                             <div class="form-grid">
                                 <label class="form-field">
                                     <span>Target Datasource</span>
@@ -363,7 +363,7 @@ export class FormInspector {
                                 </label>
                             </div>
                         </div>
-                        <div class="${lkpMode === "CODE" ? "" : "hidden"}" data-lkp-panel="CODE">
+                        <div class="form-stack${lkpMode === "CODE" ? "" : " hidden"}" data-lkp-panel="CODE">
                             <div class="form-grid">
                                 <label class="form-field">
                                     <span>Lookup Plugin Name</span>
@@ -415,7 +415,7 @@ export class FormInspector {
                                 </select>
                             </label>
                         </div>
-                        <div id="cell-insp-btn-other-fields" class="${btnAction === "RUN_UPDATE" ? "hidden" : ""}">
+                        <div id="cell-insp-btn-other-fields" class="form-stack${btnAction === "RUN_UPDATE" ? " hidden" : ""}">
                             <div class="form-grid">
                                 <label class="form-field">
                                     <span>Endpoint Path / Target Form / URI</span>
@@ -457,7 +457,7 @@ export class FormInspector {
                                 </select>
                             </label>
                             <div id="cell-insp-btn-update-summary" class="form-hint"></div>
-                            <div class="subpanel-header-row" style="margin-top:4px;">
+                            <div class="subpanel-header-row">
                                 <span class="form-hint">Parameter Mappings (literal, <code>{{field}}</code>, or <code>=expr</code>)</span>
                                 <div class="inline-actions">
                                     <button id="cell-insp-btn-update-autofill-params" type="button" class="btn-mini" title="Add rows for the selected Update's parameters">Auto-fill Params</button>

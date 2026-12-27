@@ -135,7 +135,7 @@ async function renderProvidersTab() {
                 <label class="form-field"><span>Provisioning</span><select id="iam-prov-provmode"><option value="APPROVAL_REQUIRED">APPROVAL_REQUIRED</option><option value="JIT_ACTIVE">JIT_ACTIVE</option><option value="INVITE_ONLY">INVITE_ONLY</option></select></label>
                 <label class="form-field"><span>Roles Claim</span><input id="iam-prov-roles-claim" type="text" placeholder="realm_access.roles"></label>
                 <label class="form-field"><span>Default Roles (CSV)</span><input id="iam-prov-default-roles" type="text" placeholder="viewer"></label>
-                <label class="form-field"><span>Enabled</span><input id="iam-prov-enabled" type="checkbox" checked></label>
+                <label class="form-check" style="align-self:end; padding-bottom:6px;"><input id="iam-prov-enabled" type="checkbox" checked><span>Enabled</span></label>
             </div>
             <div class="iam-actions-row">
                 <button id="iam-prov-save-btn" class="btn btn-primary" type="button">Save Provider</button>
@@ -428,7 +428,7 @@ async function renderRolesAndGrantsTab() {
             ${apps.length > 0 ? `
                 <div class="iam-inline-form">
                     <select id="iam-gen-app">${appOpts}</select>
-                    <label class="iam-check"><input id="iam-gen-write" type="checkbox"> Allow Write</label>
+                    <label class="form-check"><input id="iam-gen-write" type="checkbox"> Allow Write</label>
                     <button id="iam-gen-role-btn" class="btn btn-secondary" type="button">Generate Role from Application</button>
                 </div>
             ` : ""}
@@ -457,10 +457,10 @@ async function renderRolesAndGrantsTab() {
                 <label class="form-field"><span>Effect</span><select id="iam-perm-effect"><option value="ALLOW">ALLOW</option><option value="DENY">DENY</option></select></label>
             </div>
             <div class="iam-actions-checks">
-                <label><input type="checkbox" name="iam-perm-act" value="read" checked> read</label>
-                <label><input type="checkbox" name="iam-perm-act" value="write"> write</label>
-                <label><input type="checkbox" name="iam-perm-act" value="alter"> alter</label>
-                <label><input type="checkbox" name="iam-perm-act" value="delete"> delete</label>
+                <label class="form-check"><input type="checkbox" name="iam-perm-act" value="read" checked> read</label>
+                <label class="form-check"><input type="checkbox" name="iam-perm-act" value="write"> write</label>
+                <label class="form-check"><input type="checkbox" name="iam-perm-act" value="alter"> alter</label>
+                <label class="form-check"><input type="checkbox" name="iam-perm-act" value="delete"> delete</label>
                 <button id="iam-perm-save-btn" class="btn btn-primary" type="button">Save Grant / Deny</button>
             </div>
         </div>

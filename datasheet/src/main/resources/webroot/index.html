@@ -2217,7 +2217,7 @@
                 <div class="form-hint">Users are prompted to fill in these parameters when opening or invoking this View.</div>
             </div>
 
-            <div id="derive-datasheet-options">
+            <div id="derive-datasheet-options" class="form-stack">
             <div class="form-grid">
                 <label class="form-field">
                     <span>Primary Key Column (optional)</span>
@@ -2321,8 +2321,8 @@
                     </label>
                 </div>
                 <div id="update-source-schema-strip" class="update-target-schema-strip"></div>
-                <div id="update-source-params-wrap" class="hidden">
-                    <div class="nav-section-header" style="margin-top: 10px;">
+                <div id="update-source-params-wrap" class="form-stack hidden">
+                    <div class="nav-section-header">
                         <span class="ds-section-label">Source View Parameter Defaults (Optional)</span>
                         <button type="button" id="update-add-source-param-btn" class="btn-mini">+ Bind Parameter</button>
                     </div>
@@ -2443,7 +2443,7 @@
                     <textarea id="schema-lkp-static-text" class="spec-textarea" style="min-height:90px;" spellcheck="false" placeholder="Active|Active&#10;Discontinued|Discontinued" aria-label="Static lookup options"></textarea>
                 </div>
 
-                <div id="schema-lkp-table-wrap" class="hidden">
+                <div id="schema-lkp-table-wrap" class="form-stack hidden">
                     <div class="form-grid">
                         <label class="form-field">
                             <span>Target Datasource</span>
@@ -2454,7 +2454,7 @@
                             <select id="schema-lkp-target-table"></select>
                         </label>
                     </div>
-                    <div class="form-grid" style="margin-top:8px;">
+                    <div class="form-grid">
                         <label class="form-field">
                             <span>Value Column</span>
                             <input id="schema-lkp-value-col" type="text" placeholder="id">
@@ -2466,7 +2466,7 @@
                     </div>
                 </div>
 
-                <div id="schema-lkp-code-wrap" class="hidden">
+                <div id="schema-lkp-code-wrap" class="form-stack hidden">
                     <div class="form-grid">
                         <label class="form-field">
                             <span>Plugin Name (<code>SitePlugin</code>)</span>
@@ -2483,7 +2483,7 @@
                             </select>
                         </label>
                     </div>
-                    <div class="form-grid" style="margin-top:8px;">
+                    <div class="form-grid">
                         <label class="form-field">
                             <span>Git Repo (optional, for dynamic commit plugin)</span>
                             <input id="schema-lkp-git-repo" type="text" placeholder="code">
@@ -2493,12 +2493,12 @@
                             <input id="schema-lkp-git-ref" type="text" placeholder="HEAD">
                         </label>
                     </div>
-                    <div class="modal-inline-actions" style="margin-top:8px;">
+                    <div class="modal-inline-actions">
                         <button type="button" id="schema-lkp-edit-code-btn" class="btn btn-secondary" title="Open or scaffold lookup plugin in Code Workbench">&lt;/&gt; Edit Code</button>
                     </div>
                 </div>
 
-                <div class="modal-inline-actions" style="margin-top:8px;">
+                <div class="modal-inline-actions">
                     <button type="button" id="schema-lkp-preview-btn" class="btn btn-secondary">Test Preview</button>
                     <button type="button" id="schema-lkp-save-btn" class="btn btn-primary">Save Column Lookup</button>
                 </div>
@@ -2800,7 +2800,7 @@
             <div id="file-excel-sheets-wrap" class="subpanel hidden">
                 <span class="ds-section-label">Excel Workbook Tabs</span>
                 <div id="file-sheets-detected-hint" class="form-hint"></div>
-                <div id="file-sheet-mode-row" class="form-grid" style="margin-top:6px;">
+                <div id="file-sheet-mode-row" class="form-grid">
                     <label class="form-field">
                         <span>How to Present Tabs</span>
                         <select id="file-sheet-mode">
@@ -2814,9 +2814,9 @@
                         <select id="file-sheet-select"></select>
                     </label>
                 </div>
-                <div id="file-sheet-offsets-wrap" class="hidden" style="margin-top:6px;">
+                <div id="file-sheet-offsets-wrap" class="form-stack hidden">
                     <span class="ds-section-label">Per-Tab Start Row, Column &amp; Headers</span>
-                    <div class="form-hint" style="margin-bottom:6px;">Skip leading headings and left-side legends per tab (1-based; Column 1 = A), and set whether the first row of each tab range contains column headers.</div>
+                    <div class="form-hint">Skip leading headings and left-side legends per tab (1-based; Column 1 = A), and set whether the first row of each tab range contains column headers.</div>
                     <div id="file-sheet-offsets-list" class="file-sheet-offsets-list"></div>
                 </div>
             </div>
@@ -2847,7 +2847,7 @@
                 </div>
                 <div class="form-hint">Switch between line-by-line grid rows and full-file plain text editing.</div>
             </div>
-            <div id="file-create-wrap">
+            <div id="file-create-wrap" class="form-stack">
                 <label class="form-check">
                     <input id="file-create-missing" type="checkbox">
                     <span>Create new empty .csv/.txt/.xls/.xlsx file if path does not exist</span>
@@ -3361,8 +3361,8 @@
                             </div>
                         </div>
                     </div>
-                    <div id="form-editor-view-options" class="hidden" style="padding:8px 10px; border:1px solid var(--border); border-radius:6px; background:var(--surface-subtle);">
-                        <div class="subpanel-header-row" style="margin-bottom:6px;">
+                    <div id="form-editor-view-options" class="form-stack hidden" style="padding:8px 10px; border:1px solid var(--border); border-radius:6px; background:var(--surface-subtle);">
+                        <div class="subpanel-header-row">
                             <span class="ds-section-label">View Binding &amp; Parameters</span>
                             <span id="form-editor-view-summary" class="form-hint"></span>
                         </div>
@@ -3545,7 +3545,7 @@
             <div class="subpanel">
                 <span class="ds-section-label">Registered Workers (jvm-container · python · js)</span>
                 <div id="logic-workers-list" class="columns-editor"></div>
-                <div class="form-grid-3" style="margin-top:8px;">
+                <div class="form-grid-3-eq">
                     <label class="form-field">
                         <span>Runtime</span>
                         <select id="worker-reg-runtime">
@@ -3995,13 +3995,12 @@
             <h3>Deploy / Push Application</h3>
             <button id="app-deploy-close" class="btn btn-secondary" type="button">Close</button>
         </div>
+        <div class="tab-bar" role="tablist" aria-label="Deployment direction">
+            <button id="app-deploy-tab-local-btn" class="tab-btn active" type="button" role="tab" aria-selected="true">Deploy Bundle Here</button>
+            <button id="app-deploy-tab-remote-btn" class="tab-btn" type="button" role="tab" aria-selected="false">Push to Remote Site</button>
+        </div>
         <div class="modal-form modal-scroll">
-            <div class="mode-toggle" role="tablist" aria-label="Deployment direction">
-                <button id="app-deploy-tab-local-btn" class="mode-btn active" type="button" role="tab" aria-selected="true">Deploy Bundle Here</button>
-                <button id="app-deploy-tab-remote-btn" class="mode-btn" type="button" role="tab" aria-selected="false">Push to Remote Site</button>
-            </div>
-
-            <div id="app-deploy-pane-local">
+            <div id="app-deploy-pane-local" class="form-stack">
                 <div class="form-grid">
                     <label class="form-field">
                         <span>Upload .dsapp.zip Bundle</span>
@@ -4041,12 +4040,12 @@
                         </label>
                     </div>
                 </div>
-                <div class="modal-footer-actions" style="justify-content: flex-end;">
+                <div class="modal-inline-actions">
                     <button id="app-deploy-local-submit" class="btn btn-primary" type="button">Deploy Into This Site</button>
                 </div>
             </div>
 
-            <div id="app-deploy-pane-remote" class="hidden">
+            <div id="app-deploy-pane-remote" class="form-stack hidden">
                 <div class="form-grid">
                     <label class="form-field">
                         <span>Application to Push</span>
@@ -4110,7 +4109,7 @@
                         <span>Redact datasource credentials/tokens in bundle</span>
                     </label>
                 </div>
-                <div class="modal-footer-actions" style="justify-content: flex-end;">
+                <div class="modal-inline-actions">
                     <button id="app-deploy-remote-submit" class="btn btn-primary" type="button">Push to Remote Site</button>
                 </div>
             </div>
@@ -4435,7 +4434,7 @@
             <div id="erd-fk-existing-wrap">
                 <div id="erd-fk-existing-host"></div>
             </div>
-            <div id="erd-fk-new-col-wrap" class="hidden">
+            <div id="erd-fk-new-col-wrap" class="form-stack hidden">
                 <div class="form-grid">
                     <label class="form-field">
                         <span>New FK Column Name</span>

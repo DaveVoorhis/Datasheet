@@ -853,9 +853,71 @@ class ApplicationsIntegrationAndPlaywrightTest {
             assertThat(page.locator("#app-editor-panel")).not().isVisible();
             assertThat(page.locator("#app-detail-version-policy")).containsText("Auto Patch");
 
-            // Open deploy panel -> verify inline workspace panel invariant
+            // Open deploy panel -> verify inline workspace panel invariant & uniform layout spacing
             page.locator("#deploy-app-btn").click();
             assertInlineWorkspacePanel(page, "#app-deploy-panel");
+            @SuppressWarnings("unchecked")
+            Map<String, Object> deployLayout = (Map<String, Object>) page.evaluate("""
+                    () => {
+                        const panel = document.querySelector('#app-deploy-panel');
+                        const tabBar = panel.querySelector('.modal-card > .tab-bar');
+                        const localTab = document.querySelector('#app-deploy-tab-local-btn');
+                        const remoteTab = document.querySelector('#app-deploy-tab-remote-btn');
+                        const form = panel.querySelector('.modal-card > .modal-form');
+                        const h3 = panel.querySelector('.modal-header h3');
+                        const formStyle = getComputedStyle(form);
+                        const h3Style = getComputedStyle(h3);
+                        const measurePane = (paneSel, btnSel) => {
+                            const pane = document.querySelector(paneSel);
+                            const kids = Array.from(pane.children).filter(el => getComputedStyle(el).display !== 'none');
+                            const minGap = kids.slice(1).reduce((min, el, idx) => {
+                                const prev = kids[idx].getBoundingClientRect();
+                                const cur = el.getBoundingClientRect();
+                                return Math.min(min, cur.top - prev.bottom);
+                            }, Infinity);
+                            const btn = document.querySelector(btnSel);
+                            const btnParent = btn.parentElement;
+                            const parentRect = btnParent.getBoundingClientRect();
+                            const btnRect = btn.getBoundingClientRect();
+                            return {
+                                minGap,
+                                rightAligned: Math.abs(parentRect.right - btnRect.right) <= 2,
+                                inInlineActions: btnParent.classList.contains('modal-inline-actions')
+                            };
+                        };
+                        const local = measurePane('#app-deploy-pane-local', '#app-deploy-local-submit');
+                        remoteTab.click();
+                        const remote = measurePane('#app-deploy-pane-remote', '#app-deploy-remote-submit');
+                        localTab.click();
+                        return {
+                            hasTabBar: Boolean(tabBar),
+                            localIsTabBtn: localTab.classList.contains('tab-btn'),
+                            remoteIsTabBtn: remoteTab.classList.contains('tab-btn'),
+                            paddingLeft: formStyle.paddingLeft,
+                            h3MarginTop: h3Style.marginTop,
+                            h3MarginBottom: h3Style.marginBottom,
+                            local,
+                            remote
+                        };
+                    }
+                    """);
+            assertNotNull(deployLayout);
+            assertEquals(Boolean.TRUE, deployLayout.get("hasTabBar"), "#app-deploy-panel should use standard .tab-bar");
+            assertEquals(Boolean.TRUE, deployLayout.get("localIsTabBtn"), "#app-deploy-tab-local-btn should use .tab-btn");
+            assertEquals(Boolean.TRUE, deployLayout.get("remoteIsTabBtn"), "#app-deploy-tab-remote-btn should use .tab-btn");
+            assertEquals("20px", deployLayout.get("paddingLeft"), "#app-deploy-panel .modal-form should align to 20px inset");
+            assertEquals("0px", deployLayout.get("h3MarginTop"), "#app-deploy-panel h3 should have zero top margin");
+            assertEquals("0px", deployLayout.get("h3MarginBottom"), "#app-deploy-panel h3 should have zero bottom margin");
+            @SuppressWarnings("unchecked")
+            Map<String, Object> localMetrics = (Map<String, Object>) deployLayout.get("local");
+            @SuppressWarnings("unchecked")
+            Map<String, Object> remoteMetrics = (Map<String, Object>) deployLayout.get("remote");
+            assertTrue(((Number) localMetrics.get("minGap")).doubleValue() >= 10.0, "Local deploy pane gap too small: " + localMetrics);
+            assertEquals(Boolean.TRUE, localMetrics.get("inInlineActions"), "Local submit should be inside .modal-inline-actions");
+            assertEquals(Boolean.TRUE, localMetrics.get("rightAligned"), "Local submit should be right-aligned");
+            assertTrue(((Number) remoteMetrics.get("minGap")).doubleValue() >= 10.0, "Remote deploy pane gap too small: " + remoteMetrics);
+            assertEquals(Boolean.TRUE, remoteMetrics.get("inInlineActions"), "Remote submit should be inside .modal-inline-actions");
+            assertEquals(Boolean.TRUE, remoteMetrics.get("rightAligned"), "Remote submit should be right-aligned");
             page.locator("#app-deploy-close").click();
 
             // Navigate to applications datasource via ds:// location bar

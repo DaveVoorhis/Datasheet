@@ -2529,6 +2529,7 @@ class WebUiPlaywrightTest {
         page.locator("#sql-nav .tree-group[data-group-key=\"sql:inventory\"] button.sql-edit-btn").click();
         assertThat(page.locator("#sql-modal")).isVisible();
         assertInlineWorkspacePanel("#sql-modal");
+        assertPanelFormSpacing("#sql-modal");
         assertSidebarAndLocationAccessible.run();
 
         // 2. Opening another panel from sidebar closes prior panel cleanly; closing restores toolbar
@@ -2536,6 +2537,7 @@ class WebUiPlaywrightTest {
         assertThat(page.locator("#sql-modal")).not().isVisible();
         assertThat(page.locator("#datasheet-modal")).isVisible();
         assertInlineWorkspacePanel("#datasheet-modal");
+        assertPanelFormSpacing("#datasheet-modal");
         page.locator("#ds-ws-modal-close").click();
         assertThat(page.locator("#datasheet-modal")).not().isVisible();
         assertThat(page.locator("header.toolbar")).isVisible();
@@ -2544,6 +2546,7 @@ class WebUiPlaywrightTest {
         page.locator("#manage-schema-btn").click();
         assertThat(page.locator("#schema-modal")).isVisible();
         assertInlineWorkspacePanel("#schema-modal");
+        assertPanelFormSpacing("#schema-modal");
         page.locator("#schema-modal-close").click();
         assertThat(page.locator("#schema-modal")).not().isVisible();
         assertThat(page.locator("header.toolbar")).isVisible();
@@ -2552,6 +2555,20 @@ class WebUiPlaywrightTest {
         page.locator("#derive-ds-btn").click();
         assertThat(page.locator("#derive-modal")).isVisible();
         assertInlineWorkspacePanel("#derive-modal");
+        assertPanelFormSpacing("#derive-modal");
+        Number deriveOptionsMinGap = (Number) page.evaluate("""
+                () => {
+                    const wrap = document.querySelector('#derive-datasheet-options');
+                    const kids = Array.from(wrap.children).filter(el => getComputedStyle(el).display !== 'none');
+                    return kids.slice(1).reduce((min, el, idx) => {
+                        const prev = kids[idx].getBoundingClientRect();
+                        const cur = el.getBoundingClientRect();
+                        return Math.min(min, cur.top - prev.bottom);
+                    }, Infinity);
+                }
+                """);
+        assertTrue(deriveOptionsMinGap != null && deriveOptionsMinGap.doubleValue() >= 10.0,
+                "Expected >=10px vertical gap in #derive-datasheet-options, got " + deriveOptionsMinGap);
         // Click a sidebar item directly (proving sidebar is unobstructed by any modal backdrop)
         page.locator("#git-nav .nav-item[data-nav-key=\"git:ops-policies:Source_Files\"]").click();
         assertThat(page.locator("#derive-modal")).not().isVisible();
@@ -2568,11 +2585,22 @@ class WebUiPlaywrightTest {
         page.locator("#manage-datasheet-btn").click();
         assertThat(page.locator("#datasheet-modal")).isVisible();
         assertInlineWorkspacePanel("#datasheet-modal");
+        assertPanelFormSpacing("#datasheet-modal");
+        page.locator("#ds-ws-tab-btn-transfer").click();
+        Object transferToggleOk = page.evaluate("""
+                () => {
+                    const tab = document.querySelector('#ds-ws-tab-transfer');
+                    const toggle = tab.querySelector('.mode-toggle');
+                    return toggle.getBoundingClientRect().width < tab.getBoundingClientRect().width * 0.8;
+                }
+                """);
+        assertEquals(Boolean.TRUE, transferToggleOk, "Expected .mode-toggle in #ds-ws-tab-transfer not to stretch full width");
         page.locator("#ds-ws-modal-close").click();
 
         page.locator("#logic-runtime-btn").click();
         assertThat(page.locator("#logic-modal")).isVisible();
         assertInlineWorkspacePanel("#logic-modal");
+        assertPanelFormSpacing("#logic-modal");
         page.locator("#logic-modal-close").click();
 
         assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
@@ -2613,6 +2641,29 @@ class WebUiPlaywrightTest {
         assertEquals(Boolean.TRUE, layout.get("leftOk"), selector + " must sit inside main area right of #sidebar");
         assertEquals(Boolean.TRUE, layout.get("topOk"), selector + " must sit below .location-bar inside workspace");
         assertEquals(Boolean.TRUE, layout.get("fillsClientHeight"), selector + " must fill client height below .location-bar");
+    }
+
+    private void assertPanelFormSpacing(String selector) {
+        @SuppressWarnings("unchecked")
+        Map<String, Object> spacing = (Map<String, Object>) page.evaluate("""
+                (sel) => {
+                    const panel = document.querySelector(sel);
+                    const form = panel.querySelector('.modal-card > .modal-form:not(.hidden)')
+                        || panel.querySelector('.modal-card > .modal-form');
+                    const h3 = panel.querySelector('.modal-header h3');
+                    const formStyle = getComputedStyle(form);
+                    const h3Style = getComputedStyle(h3);
+                    return {
+                        paddingLeft: formStyle.paddingLeft,
+                        h3MarginTop: h3Style.marginTop,
+                        h3MarginBottom: h3Style.marginBottom
+                    };
+                }
+                """, selector);
+        assertNotNull(spacing);
+        assertEquals("20px", spacing.get("paddingLeft"), selector + " .modal-form should align to 20px inset");
+        assertEquals("0px", spacing.get("h3MarginTop"), selector + " h3 should have zero top margin");
+        assertEquals("0px", spacing.get("h3MarginBottom"), selector + " h3 should have zero bottom margin");
     }
 
     @Test

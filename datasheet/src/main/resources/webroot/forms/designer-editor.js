@@ -618,7 +618,7 @@ export class FormDesignerEditor {
             const curDs = wt.datasourceId || "";
             const mapStr = formatFieldMappingLines(wt.fieldMappings || {});
             card.innerHTML = `
-                <div class="form-row-between" style="margin-bottom:6px;">
+                <div class="form-row-between">
                     <strong style="font-size:12px;">Target #${idx + 1} (${escapeHtmlLocal(wt.id || (wt.datasourceId ? wt.datasourceId + "." + wt.tableName : "new"))})</strong>
                     <button type="button" class="btn-danger-mini form-wt-remove-btn">Remove</button>
                 </div>
@@ -636,7 +636,7 @@ export class FormDesignerEditor {
                         <input type="text" class="form-wt-id" value="${escapeHtmlLocal(wt.id || "")}" placeholder="auto">
                     </label>
                 </div>
-                <div class="form-grid" style="margin-top:6px;">
+                <div class="form-grid">
                     <label class="form-field"><span>Form PK Field</span>
                         <input type="text" class="form-wt-pk-field" value="${escapeHtmlLocal(wt.primaryKeyField || "")}" placeholder="id">
                     </label>
@@ -644,10 +644,10 @@ export class FormDesignerEditor {
                         <input type="text" class="form-wt-pk-col" value="${escapeHtmlLocal(wt.primaryKeyColumn || "")}" placeholder="id">
                     </label>
                 </div>
-                <label class="form-field" style="margin-top:6px;"><span>Field Mappings (<code>formField=targetCol</code> per line)</span>
+                <label class="form-field"><span>Field Mappings (<code>formField=targetCol</code> per line)</span>
                     <textarea class="form-wt-mappings form-code-textarea" rows="2" spellcheck="false" placeholder="id=id&#10;name=name">${escapeHtmlLocal(mapStr)}</textarea>
                 </label>
-                <div class="form-grid-4" style="margin-top:6px;">
+                <div class="form-grid-4">
                     <label class="form-check"><input type="checkbox" class="form-wt-enabled"${wt.enabled !== false ? " checked" : ""}><span>Enabled</span></label>
                     <label class="form-check"><input type="checkbox" class="form-wt-insert"${wt.allowInsert !== false ? " checked" : ""}><span>Insert</span></label>
                     <label class="form-check"><input type="checkbox" class="form-wt-update"${wt.allowUpdate !== false ? " checked" : ""}><span>Update</span></label>

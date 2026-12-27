@@ -82,7 +82,7 @@ function ensureModalElement() {
                     <h3 id="row-conflict-title">Concurrent Edit Conflict</h3>
                     <button id="conflict-close-btn" type="button" class="btn-icon" aria-label="Close conflict dialog">&times;</button>
                 </div>
-                <div class="modal-body conflict-modal-body">
+                <div class="modal-form modal-scroll conflict-modal-body">
                     <p id="conflict-summary" class="conflict-summary"></p>
                     <div id="conflict-diff-wrap" class="conflict-diff-wrap"></div>
                 </div>

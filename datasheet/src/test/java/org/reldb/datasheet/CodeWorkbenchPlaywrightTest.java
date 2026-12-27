@@ -14,10 +14,15 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.reldb.datasheet.config.SiteConfig;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
 
 import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -916,6 +921,92 @@ class CodeWorkbenchPlaywrightTest {
         assertTrue(Math.abs(panelTop - locBottom) <= 2.0, "Panel top does not align with location bar bottom " + details);
         assertTrue(Math.abs(panelBottom - wsBottom) <= 2.0, "Panel bottom does not align with workspace bottom " + details);
         assertTrue(panelHeight >= wsHeight - locHeight - 2.0, "Panel does not fill area below location bar " + details);
+    }
+
+    @Test
+    void hookEditCodeOpensExistingFileEvenWhenJavaBuildFailedOnStartup() throws Exception {
+        Path brokenDir = tempDir.resolve("broken-java-startup");
+        SiteConfig brokenCfg = new SiteConfig("broken-java-site", "127.0.0.1", 0, brokenDir, true, null);
+        try (SiteEngineServer seedServer = new SiteEngineServer(brokenCfg)) {
+            seedServer.start();
+        }
+        Path codeDir = brokenDir.resolve("datasheets").resolve("default").resolve("code");
+        String priceGuardRel = "java/src/main/java/org/reldb/datasheet/workspace/hooks/PriceGuardPlugin.java";
+        Path priceGuardPath = codeDir.resolve(priceGuardRel);
+        String legacySource = """
+                package org.reldb.datasheet.workspace.hooks;
+
+                import org.reldb.datasheet.sdk.ActionResponse;
+                import org.reldb.datasheet.sdk.CellContext;
+                import org.reldb.datasheet.sdk.CellPlugin;
+                import org.reldb.datasheet.sdk.TriggerEvent;
+
+                public class PriceGuardPlugin implements CellPlugin {
+                    @Override
+                    public String getName() { return "PriceGuardPlugin"; }
+                    @Override
+                    public void onAttach(CellContext context) {}
+                    @Override
+                    public ActionResponse handleTrigger(TriggerEvent event) { return ActionResponse.approve(); }
+                }
+                """;
+        Files.writeString(priceGuardPath, legacySource, StandardCharsets.UTF_8);
+        Path builtJar = codeDir.resolve(".built/java-workspace.jar");
+        Files.createDirectories(builtJar.getParent());
+        try (JarOutputStream jos = new JarOutputStream(Files.newOutputStream(builtJar))) {
+            jos.putNextEntry(new JarEntry("META-INF/services/org.reldb.datasheet.sdk.CellPlugin"));
+            jos.write("org.reldb.datasheet.workspace.hooks.PriceGuardPlugin\n".getBytes(StandardCharsets.UTF_8));
+            jos.closeEntry();
+        }
+        Files.setLastModifiedTime(builtJar, FileTime.fromMillis(System.currentTimeMillis() + 60_000L));
+
+        List<String> brokenPageErrors = new ArrayList<>();
+        try (SiteEngineServer brokenServer = new SiteEngineServer(brokenCfg);
+             BrowserContext brokenContext = browser.newContext(new Browser.NewContextOptions().setViewportSize(1440, 900))) {
+            brokenServer.start();
+            Page brokenPage = brokenContext.newPage();
+            brokenPage.onPageError(err -> brokenPageErrors.add("pageerror: " + err));
+            brokenPage.onConsoleMessage(msg -> {
+                if ("error".equals(msg.type())) {
+                    String loc = msg.location();
+                    boolean expectedMissingProg = msg.text().contains("status of 404")
+                            && loc.contains("/api/v1/programmatic/");
+                    if (!expectedMissingProg) {
+                        brokenPageErrors.add("console.error: " + msg.text() + " (" + loc + ")");
+                    }
+                }
+            });
+            brokenPage.onResponse(resp -> {
+                if (resp.status() >= 500) {
+                    brokenPageErrors.add("http." + resp.status() + ": " + resp.url());
+                }
+            });
+            brokenPage.navigate("http://127.0.0.1:" + brokenServer.getActualPort() + "/");
+            assertThat(brokenPage.locator("#code-status-pill")).containsText("error");
+
+            Locator priceGuardCompBtn = brokenPage.locator("#code-nav .nav-item[data-code-path*=\"PriceGuardPlugin.java\"]");
+            assertThat(brokenPage.locator("#code-nav")).containsText("PriceGuardPlugin");
+            assertThat(priceGuardCompBtn).isEnabled();
+
+            brokenPage.locator("#hooks-list .nav-item[data-hook-id=\"hook-price-guard\"]").click();
+            assertThat(brokenPage.locator("#hook-detail-view")).isVisible();
+            assertThat(brokenPage.locator("#hook-detail-view")).containsText("Unloaded");
+            assertThat(brokenPage.locator("#hook-detail-view")).containsText("code/" + priceGuardRel);
+
+            brokenPage.locator("#open-hook-code-btn").click();
+            assertThat(brokenPage.locator("#code-workbench-panel")).isVisible();
+            assertThat(brokenPage.locator("#code-wb-scaffold-bar")).isHidden();
+            assertThat(brokenPage.locator("#code-wb-file-path")).hasText(priceGuardRel);
+            assertThat(brokenPage.locator("#code-wb-editor-host .cm-content")).containsText("CellPlugin");
+            assertThat(brokenPage.locator("#code-wb-save-btn")).isEnabled();
+
+            brokenPage.locator("#code-wb-close-btn").click();
+            priceGuardCompBtn.click();
+            assertThat(brokenPage.locator("#code-workbench-panel")).isVisible();
+            assertThat(brokenPage.locator("#code-wb-file-path")).hasText(priceGuardRel);
+            assertThat(brokenPage.locator("#code-wb-problems-count")).not().hasText("0");
+            assertTrue(brokenPageErrors.isEmpty(), "Unexpected browser errors: " + brokenPageErrors);
+        }
     }
 
     private static double requireDouble(Map<String, Object> map, String key) {

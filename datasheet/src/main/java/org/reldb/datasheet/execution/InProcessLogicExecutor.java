@@ -358,7 +358,7 @@ public class InProcessLogicExecutor implements LogicExecutor, Closeable {
         Set<String> names = new LinkedHashSet<>(plugins.keySet());
         CodeWorkspaceManager cwm = this.codeWorkspaceManager;
         if (cwm != null) {
-            for (var comp : cwm.listComponents()) {
+            for (var comp : cwm.listLoadedComponents()) {
                 if ("java".equalsIgnoreCase(comp.language())) {
                     names.add(comp.pluginName());
                 }

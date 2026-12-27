@@ -1274,6 +1274,34 @@ async function findPluginFileInGitRepo(repoName, { pluginName = "", className = 
     return rows.find(r => sourceExtRe.test(String(r?.path || ""))) || rows[0] || null;
 }
 
+function findPluginFileInWorkspace({ pluginName = "", className = "" } = {}) {
+    const files = wbState.files || [];
+    const sourceExtRe = /\.(java|py|js|cjs|mjs|ts)$/i;
+    const testPathRe = /(?:^|\/)(?:src\/test|tests)\/|Test\.java$|\.test\.js$|(?:^|\/)test_[^/]+\.py$/i;
+    const candidates = files.filter(f => {
+        const p = String(f?.path || "").replace(/\\/g, "/");
+        return sourceExtRe.test(p) && !testPathRe.test(p);
+    });
+    if (!candidates.length) return null;
+    const trimmedClass = String(className || "").trim();
+    if (trimmedClass.includes(".")) {
+        const fqcnSuffix = `/${trimmedClass.replace(/\./g, "/")}.java`.toLowerCase();
+        const fqcnHit = candidates.find(f => {
+            const p = String(f.path || "").replace(/\\/g, "/").toLowerCase();
+            return p.endsWith(fqcnSuffix) || p === fqcnSuffix.slice(1);
+        });
+        if (fqcnHit) return fqcnHit;
+    }
+    const classTail = trimmedClass.split(".").pop() || "";
+    const stems = new Set(
+        [pluginName, classTail, toSnakeCase(pluginName), toSnakeCase(classTail)]
+            .map(s => String(s || "").trim().toLowerCase())
+            .filter(Boolean)
+    );
+    if (!stems.size) return null;
+    return candidates.find(f => stems.has(fileStem(f.path).toLowerCase())) || null;
+}
+
 export async function openGitFileInWorkbench(repoName, filePath, opts = {}) {
     if (!els.codeWorkbenchPanel || !repoName || !filePath) return false;
     if (String(repoName).toLowerCase() === "code") {
@@ -1496,19 +1524,44 @@ export async function openCodeForReport(reportObj) {
 
 export async function openCodeForHook(hookObj) {
     const pluginName = hookObj?.pluginName || "";
+    const className = hookObj?.className || "";
     const gitRepo = (hookObj?.gitRepo || "").trim();
+    const matchComponent = () => {
+        const pluginLower = String(pluginName).toLowerCase();
+        const classLower = String(className).toLowerCase();
+        return (wbState.workspace?.components || []).find(
+            c => c?.relativePath && (
+                (pluginLower && String(c.pluginName || "").toLowerCase() === pluginLower)
+                || (classLower && String(c.className || "").toLowerCase() === classLower)
+            )
+        ) || null;
+    };
     await openWorkspacePanelAndEnsureState();
-    const match = (wbState.workspace?.components || []).find(
-        c => String(c.pluginName || "").toLowerCase() === String(pluginName).toLowerCase()
-    );
+    const match = matchComponent();
     if (match?.relativePath) {
         await openCodeWorkbench({ filePath: match.relativePath });
         return;
     }
+    if (!gitRepo || gitRepo.toLowerCase() === "code") {
+        let wsFile = findPluginFileInWorkspace({ pluginName, className });
+        if (!wsFile) {
+            await refreshCodeWorkspaceState({ includeFiles: true, includeGit: false });
+            const refreshedMatch = matchComponent();
+            if (refreshedMatch?.relativePath) {
+                await openCodeWorkbench({ filePath: refreshedMatch.relativePath });
+                return;
+            }
+            wsFile = findPluginFileInWorkspace({ pluginName, className });
+        }
+        if (wsFile?.path) {
+            await openCodeWorkbench({ filePath: wsFile.path, tab: "files" });
+            return;
+        }
+    }
     if (gitRepo && gitRepo.toLowerCase() !== "code") {
         const gitMatch = await findPluginFileInGitRepo(gitRepo, {
             pluginName,
-            className: hookObj?.className || ""
+            className
         });
         if (gitMatch?.path) {
             await openGitFileInWorkbench(gitRepo, gitMatch.path, {
@@ -1544,6 +1597,24 @@ export async function openCodeForPlugin(pluginName, fallbackScaffold = null) {
     if (match?.relativePath) {
         await openCodeWorkbench({ filePath: match.relativePath });
         return;
+    }
+    if (pluginName) {
+        let wsFile = findPluginFileInWorkspace({ pluginName });
+        if (!wsFile) {
+            await refreshCodeWorkspaceState({ includeFiles: true, includeGit: false });
+            const refreshedMatch = (wbState.workspace?.components || []).find(
+                c => String(c.pluginName || "").toLowerCase() === String(pluginName).toLowerCase()
+            );
+            if (refreshedMatch?.relativePath) {
+                await openCodeWorkbench({ filePath: refreshedMatch.relativePath });
+                return;
+            }
+            wsFile = findPluginFileInWorkspace({ pluginName });
+        }
+        if (wsFile?.path) {
+            await openCodeWorkbench({ filePath: wsFile.path, tab: "files" });
+            return;
+        }
     }
     await openCodeWorkbench({
         scaffold: fallbackScaffold || { kind: "HOOK", language: "java", pluginName: pluginName || "" }

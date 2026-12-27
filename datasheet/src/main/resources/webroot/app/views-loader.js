@@ -771,8 +771,12 @@ export function renderHookDetailView(hook) {
     if (els.hookDetailClass) {
         els.hookDetailClass.textContent = hook.className || "-";
     }
+    const classLower = String(hook.className || "").toLowerCase();
     const wsComp = (state.codeWorkspace?.components || state.siteInfo?.codeWorkspace?.components || []).find(
-        c => c?.relativePath && String(c.pluginName || "").toLowerCase() === pluginLower
+        c => c?.relativePath && (
+            String(c.pluginName || "").toLowerCase() === pluginLower
+            || (classLower && String(c.className || "").toLowerCase() === classLower)
+        )
     ) || null;
     if (els.hookDetailGitRepo) {
         els.hookDetailGitRepo.textContent = hook.gitRepo

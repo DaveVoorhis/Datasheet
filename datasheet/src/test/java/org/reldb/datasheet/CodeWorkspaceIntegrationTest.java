@@ -20,6 +20,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -28,6 +29,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
+import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -807,6 +811,148 @@ class CodeWorkspaceIntegrationTest {
             HttpResponse<String> rxBad = get(http, base + "/datasheets/default/api/v1/code/search?q=%5Bunclosed&regex=true", null);
             assertEquals(400, rxBad.statusCode(), rxBad.body());
         }
+    }
+
+    @Test
+    void invalidatesStalePrebuiltJarAndRetainsEditableComponentsOnCompileError() throws Exception {
+        Path dataDir = tempDir.resolve("stale-jar-site");
+        SiteConfig cfg = new SiteConfig("stale-jar-site", "127.0.0.1", 0, dataDir, true, null);
+        HttpClient http = HttpClient.newHttpClient();
+        Path codeDir = dataDir.resolve("datasheets").resolve("default").resolve("code");
+        Path builtJar = codeDir.resolve(".built/java-workspace.jar");
+        Path priceGuardPath = codeDir.resolve("java/src/main/java/org/reldb/datasheet/workspace/hooks/PriceGuardPlugin.java");
+        String priceGuardRel = "java/src/main/java/org/reldb/datasheet/workspace/hooks/PriceGuardPlugin.java";
+
+        // 1. Seed initial demo workspace
+        try (SiteEngineServer server = new SiteEngineServer(cfg)) {
+            server.start();
+        }
+        assertTrue(Files.isRegularFile(builtJar), "Expected initial .built/java-workspace.jar");
+
+        // 2. Legacy CellPlugin JAR with future mtime must NOT be reused as OK
+        writeLegacyCellPluginJar(builtJar);
+        Files.setLastModifiedTime(builtJar, FileTime.fromMillis(System.currentTimeMillis() + 60_000L));
+        try (SiteEngineServer server = new SiteEngineServer(cfg)) {
+            server.start();
+            String base = "http://127.0.0.1:" + server.getActualPort();
+            JsonNode ws = JsonSupport.MAPPER.readTree(get(http, base + "/datasheets/default/api/v1/code/workspace", null).body());
+            assertEquals("OK", ws.path("status").asText(), ws.toPrettyString());
+            JsonNode javaProject = findJavaProject(ws);
+            assertNotNull(javaProject, "Expected java project status");
+            assertEquals("javac", javaProject.path("buildTool").asText(), ws.toPrettyString());
+            JsonNode comp = findPriceGuardComponent(ws);
+            assertNotNull(comp, "Expected PriceGuardPlugin component after recompile");
+            assertEquals(priceGuardRel, comp.path("relativePath").asText());
+
+            JsonNode pluginsJson = JsonSupport.MAPPER.readTree(get(http, base + "/datasheets/default/api/v1/logic/plugins", null).body());
+            assertTrue(containsPriceGuardPlugin(pluginsJson.path("plugins")), pluginsJson.toPrettyString());
+        }
+
+        // 3. Updated .sdk/ timestamps newer than .built/java-workspace.jar must force recompile
+        long jarMtime = Files.getLastModifiedTime(builtJar).toMillis();
+        FileTime newerSdkTime = FileTime.fromMillis(jarMtime + 5_000L);
+        Files.setLastModifiedTime(codeDir.resolve(".sdk/version.txt"), newerSdkTime);
+        try (Stream<Path> libs = Files.list(codeDir.resolve(".sdk/lib"))) {
+            for (Path jar : libs.filter(p -> p.getFileName().toString().startsWith("datasheet-sdk-")).toList()) {
+                Files.setLastModifiedTime(jar, newerSdkTime);
+            }
+        }
+        try (SiteEngineServer server = new SiteEngineServer(cfg)) {
+            server.start();
+            String base = "http://127.0.0.1:" + server.getActualPort();
+            JsonNode ws = JsonSupport.MAPPER.readTree(get(http, base + "/datasheets/default/api/v1/code/workspace", null).body());
+            assertEquals("OK", ws.path("status").asText(), ws.toPrettyString());
+            JsonNode javaProject = findJavaProject(ws);
+            assertNotNull(javaProject);
+            assertEquals("javac", javaProject.path("buildTool").asText(), ws.toPrettyString());
+        }
+
+        // 4. Legacy CellPlugin source failing compilation must still expose PriceGuardPlugin as editable
+        String legacySource = """
+                package org.reldb.datasheet.workspace.hooks;
+
+                import org.reldb.datasheet.sdk.ActionResponse;
+                import org.reldb.datasheet.sdk.CellContext;
+                import org.reldb.datasheet.sdk.CellPlugin;
+                import org.reldb.datasheet.sdk.TriggerEvent;
+
+                public class PriceGuardPlugin implements CellPlugin {
+                    @Override
+                    public String getName() { return "PriceGuardPlugin"; }
+                    @Override
+                    public void onAttach(CellContext context) {}
+                    @Override
+                    public ActionResponse handleTrigger(TriggerEvent event) { return ActionResponse.approve(); }
+                }
+                """;
+        Files.writeString(priceGuardPath, legacySource, StandardCharsets.UTF_8);
+        writeLegacyCellPluginJar(builtJar);
+        Files.setLastModifiedTime(builtJar, FileTime.fromMillis(System.currentTimeMillis() + 60_000L));
+
+        try (SiteEngineServer server = new SiteEngineServer(cfg)) {
+            server.start();
+            String base = "http://127.0.0.1:" + server.getActualPort();
+            JsonNode ws = JsonSupport.MAPPER.readTree(get(http, base + "/datasheets/default/api/v1/code/workspace", null).body());
+            assertEquals("ERROR", ws.path("status").asText(), ws.toPrettyString());
+            assertTrue(ws.path("errorCount").asInt() > 0, ws.toPrettyString());
+            boolean hasPriceGuardDiag = false;
+            for (JsonNode d : ws.path("diagnostics")) {
+                if (d.path("file").asText("").contains("PriceGuardPlugin.java")) {
+                    hasPriceGuardDiag = true;
+                    break;
+                }
+            }
+            assertTrue(hasPriceGuardDiag, "Expected diagnostic referencing PriceGuardPlugin.java: " + ws.toPrettyString());
+
+            JsonNode comp = findPriceGuardComponent(ws);
+            assertNotNull(comp, "Expected PriceGuardPlugin fallback component on compile error: " + ws.toPrettyString());
+            assertEquals("HOOK", comp.path("kind").asText());
+            assertEquals(priceGuardRel, comp.path("relativePath").asText());
+
+            JsonNode pluginsJson = JsonSupport.MAPPER.readTree(get(http, base + "/datasheets/default/api/v1/logic/plugins", null).body());
+            assertFalse(containsPriceGuardPlugin(pluginsJson.path("plugins")),
+                    "Broken Java plugin must not be reported as loaded: " + pluginsJson.toPrettyString());
+        }
+    }
+
+    private static void writeLegacyCellPluginJar(Path jarPath) throws Exception {
+        Files.createDirectories(jarPath.getParent());
+        try (JarOutputStream jos = new JarOutputStream(Files.newOutputStream(jarPath))) {
+            jos.putNextEntry(new JarEntry("META-INF/services/org.reldb.datasheet.sdk.CellPlugin"));
+            jos.write("org.reldb.datasheet.workspace.hooks.PriceGuardPlugin\n".getBytes(StandardCharsets.UTF_8));
+            jos.closeEntry();
+        }
+    }
+
+    private static JsonNode findJavaProject(JsonNode ws) {
+        for (JsonNode p : ws.path("projects")) {
+            if ("java".equalsIgnoreCase(p.path("language").asText())) {
+                return p;
+            }
+        }
+        return null;
+    }
+
+    private static JsonNode findPriceGuardComponent(JsonNode ws) {
+        for (JsonNode c : ws.path("components")) {
+            if ("PriceGuardPlugin".equalsIgnoreCase(c.path("pluginName").asText())) {
+                return c;
+            }
+        }
+        return null;
+    }
+
+    private static boolean containsPriceGuardPlugin(JsonNode pluginsNode) {
+        for (JsonNode p : pluginsNode) {
+            if (p.isTextual() && "PriceGuardPlugin".equalsIgnoreCase(p.asText())) {
+                return true;
+            }
+            if ("PriceGuardPlugin".equalsIgnoreCase(p.path("pluginName").asText())
+                    || "PriceGuardPlugin".equalsIgnoreCase(p.path("name").asText())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static Set<String> readZipEntries(byte[] zipBytes) throws Exception {

@@ -389,7 +389,7 @@ public class CompositeLogicExecutor implements LogicExecutor, Closeable {
         }
         CodeWorkspaceManager cwm = this.codeWorkspaceManager;
         if (cwm != null) {
-            for (var comp : cwm.listComponents()) {
+            for (var comp : cwm.listLoadedComponents()) {
                 all.add(comp.pluginName());
             }
         }
@@ -422,7 +422,7 @@ public class CompositeLogicExecutor implements LogicExecutor, Closeable {
         }
         CodeWorkspaceManager cwm = this.codeWorkspaceManager;
         if (cwm != null) {
-            for (var comp : cwm.listComponents()) {
+            for (var comp : cwm.listLoadedComponents()) {
                 byName.put(comp.pluginName(), comp.runtime());
             }
         }

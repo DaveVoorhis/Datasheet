@@ -149,6 +149,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
     private volatile Path liveJavaJarPath;
     private final Map<String, SitePlugin> liveJavaPlugins = new ConcurrentHashMap<>();
     private final Map<String, CodeComponentDescriptor> liveJavaComponents = new ConcurrentHashMap<>();
+    private final Map<String, CodeComponentDescriptor> fallbackJavaComponents = new ConcurrentHashMap<>();
 
     // Live Python / JS indexed state
     private final Map<String, CodeComponentDescriptor> livePythonComponents = new ConcurrentHashMap<>();
@@ -191,6 +192,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
             releaseLiveJavaLoader();
             liveJavaPlugins.clear();
             liveJavaComponents.clear();
+            fallbackJavaComponents.clear();
             livePythonComponents.clear();
             liveJsComponents.clear();
             livePythonFiles.clear();
@@ -397,17 +399,36 @@ public class CodeWorkspaceManager implements AutoCloseable {
             releaseLiveJavaLoader();
             liveJavaPlugins.clear();
             liveJavaComponents.clear();
+            fallbackJavaComponents.clear();
             projectStatuses.put("java", new CodeProjectStatus(
                     "java", "java", "javac", "IDLE", javaRev.incrementAndGet(),
                     Instant.now().toString(), List.of(), List.of(), null));
             return;
         }
 
-        // Fast startup path: reuse .built/java-workspace.jar when newer than all sources
-        if (allowReusePrebuilt && !useMaven) {
+        // Fast startup path: reuse .built/java-workspace.jar only when newer than all inputs (incl. .sdk/)
+        // and it contains valid SitePlugin service entries (not legacy CellPlugin entries).
+        if (allowReusePrebuilt && !useMaven && !strictContainerMode) {
             Optional<Path> existingJar = findLatestBuiltJavaJar(builtDir);
-            if (existingJar.isPresent() && isJarNewerThanSources(existingJar.get(), sources)) {
+            List<Path> prebuiltInputs = new ArrayList<>(sources);
+            prebuiltInputs.addAll(sdkMaterializer.getJavacClasspathJars(root));
+            prebuiltInputs.addAll(collectExtraJavaDependencyJars(javaDir));
+            Path javaPom = javaDir.resolve("pom.xml");
+            if (Files.isRegularFile(javaPom)) {
+                prebuiltInputs.add(javaPom);
+            }
+            Path sdkMarker = root.resolve(".sdk/version.txt");
+            if (Files.isRegularFile(sdkMarker)) {
+                prebuiltInputs.add(sdkMarker);
+            }
+            if (existingJar.isPresent()
+                    && isJarNewerThanInputs(existingJar.get(), prebuiltInputs)
+                    && !hasLegacyPluginServiceEntry(existingJar.get())) {
                 try {
+                    if (readWorkspaceServiceClasses(existingJar.get()).isEmpty()) {
+                        throw new IOException("Prebuilt JAR contains no SitePlugin service entries: "
+                                + existingJar.get().getFileName());
+                    }
                     long rev = javaRev.incrementAndGet();
                     Path activeJarCopy = builtDir.resolve("java-workspace-r" + rev + ".jar");
                     Files.copy(existingJar.get(), activeJarCopy, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
@@ -444,7 +465,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
             if (useMaven) {
                 runMavenBuild(root, javaDir, classesDir, diagnostics);
                 if (!diagnostics.isEmpty()) {
-                    recordJavaError(buildTool, diagnostics);
+                    recordJavaError(root, userSources, buildTool, diagnostics);
                     return;
                 }
                 // Re-scan target/deps after Maven resolved dependencies
@@ -453,7 +474,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
             } else {
                 compileWithSystemJavac(root, sources, classesDir, classpathJars, diagnostics);
                 if (!diagnostics.isEmpty()) {
-                    recordJavaError(buildTool, diagnostics);
+                    recordJavaError(root, userSources, buildTool, diagnostics);
                     return;
                 }
             }
@@ -505,11 +526,16 @@ public class CodeWorkspaceManager implements AutoCloseable {
         } catch (Exception e) {
             diagnostics.add(new CodeDiagnostic("java", "java/pom.xml", 1, 1, "error",
                     e.getMessage() == null ? e.toString() : e.getMessage()));
-            recordJavaError(buildTool, diagnostics);
+            recordJavaError(root, userSources, buildTool, diagnostics);
         }
     }
 
-    private void recordJavaError(String buildTool, List<CodeDiagnostic> diagnostics) {
+    private void recordJavaError(
+            Path codeRoot,
+            List<Path> userSources,
+            String buildTool,
+            List<CodeDiagnostic> diagnostics) {
+        indexJavaSourceComponentsFallback(codeRoot, userSources);
         CodeProjectStatus prev = projectStatuses.get("java");
         long rev = prev != null ? prev.revision() : javaRev.get();
         List<String> activePlugins = liveJavaPlugins.keySet().stream().sorted(String::compareToIgnoreCase).toList();
@@ -520,6 +546,84 @@ public class CodeWorkspaceManager implements AutoCloseable {
         publishEvent("CODE_BUILD_ERROR", "java");
         log.warn("Live Java workspace build failed with {} diagnostic(s) (keeping last-known-good {} plugin(s))",
                 diagnostics.size(), activePlugins.size());
+    }
+
+    private void indexJavaSourceComponentsFallback(Path codeRoot, List<Path> userSources) {
+        fallbackJavaComponents.clear();
+        Set<String> alreadyIndexedPaths = new LinkedHashSet<>();
+        for (CodeComponentDescriptor desc : liveJavaComponents.values()) {
+            if (desc.relativePath() != null) {
+                alreadyIndexedPaths.add(desc.relativePath().replace('\\', '/').toLowerCase(Locale.ROOT));
+            }
+        }
+        Pattern pkgPat = Pattern.compile("\\bpackage\\s+([A-Za-z0-9_.]+)\\s*;");
+        Pattern pubClsPat = Pattern.compile("\\bpublic\\s+class\\s+([A-Za-z_][A-Za-z0-9_]*)\\b");
+        Pattern anyClsPat = Pattern.compile("\\bclass\\s+([A-Za-z_][A-Za-z0-9_]*)\\b");
+        Pattern getNamePat = Pattern.compile("\\bgetName\\s*\\(\\s*\\)\\s*\\{\\s*return\\s+\"([^\"]+)\"\\s*;");
+        String runtime = strictContainerMode ? "jvm-container" : "jvm-inprocess";
+        for (Path srcFile : userSources) {
+            String relPath = codeRoot.relativize(srcFile).toString().replace('\\', '/');
+            String normLower = relPath.toLowerCase(Locale.ROOT);
+            if (alreadyIndexedPaths.contains(normLower)) {
+                continue;
+            }
+            try {
+                String rawSrc = Files.readString(srcFile, StandardCharsets.UTF_8);
+                String stripped = stripJavaComments(rawSrc);
+                boolean inComponentFolder = normLower.contains("/hooks/")
+                        || normLower.contains("/forms/")
+                        || normLower.contains("/reports/")
+                        || normLower.contains("/endpoints/")
+                        || normLower.contains("/datasources/")
+                        || normLower.contains("/types/")
+                        || normLower.contains("/lookups/");
+                boolean mentionsPlugin = stripped.contains("SitePlugin")
+                        || stripped.contains("CellPlugin")
+                        || stripped.contains("FormCodeBehindPlugin")
+                        || stripped.contains("ReportCodeBehindPlugin")
+                        || stripped.contains("RestEndpointPlugin")
+                        || stripped.contains("DatasourcePlugin")
+                        || stripped.contains("DatasheetTypePlugin");
+                if (!inComponentFolder && !mentionsPlugin) {
+                    continue;
+                }
+                Matcher pkgMatcher = pkgPat.matcher(stripped);
+                String pkgName = pkgMatcher.find() ? pkgMatcher.group(1) : null;
+                String fileName = srcFile.getFileName().toString();
+                String stem = fileName.endsWith(".java") && fileName.length() > ".java".length()
+                        ? fileName.substring(0, fileName.length() - ".java".length())
+                        : fileName;
+                Matcher pubClsMatcher = pubClsPat.matcher(stripped);
+                Matcher anyClsMatcher = anyClsPat.matcher(stripped);
+                String simpleName = pubClsMatcher.find()
+                        ? pubClsMatcher.group(1)
+                        : (anyClsMatcher.find() ? anyClsMatcher.group(1) : stem);
+                String fqcn = pkgName != null ? pkgName + "." + simpleName : simpleName;
+                Matcher nameMatcher = getNamePat.matcher(stripped);
+                String pluginName = (nameMatcher.find() && !nameMatcher.group(1).isBlank())
+                        ? nameMatcher.group(1)
+                        : simpleName;
+                String kind;
+                if (stripped.contains("FormCodeBehindPlugin")) {
+                    kind = "FORM";
+                } else if (stripped.contains("ReportCodeBehindPlugin")) {
+                    kind = "REPORT";
+                } else if (stripped.contains("RestEndpointPlugin")) {
+                    kind = "ENDPOINT";
+                } else if (stripped.contains("DatasourcePlugin")) {
+                    kind = "DATASOURCE";
+                } else if (stripped.contains("DatasheetTypePlugin")) {
+                    kind = "TYPE";
+                } else {
+                    kind = inferKindFromPath(relPath);
+                }
+                if (!liveJavaComponents.containsKey(pluginName)) {
+                    fallbackJavaComponents.putIfAbsent(pluginName, new CodeComponentDescriptor(
+                            pluginName, kind, "java", runtime, relPath, fqcn, "", List.of(), List.of(), true));
+                }
+            } catch (IOException ignored) {
+            }
+        }
     }
 
     private void compileWithSystemJavac(
@@ -756,6 +860,15 @@ public class CodeWorkspaceManager implements AutoCloseable {
             throw new IOException("Failed loading workspace JAR " + jarPath.getFileName() + ": " + t.getMessage(), t);
         }
 
+        if (!serviceClasses.isEmpty() && nextPlugins.isEmpty()) {
+            try {
+                nextLoader.close();
+            } catch (IOException ignored) {
+            }
+            throw new IOException("Workspace JAR loaded 0 SitePlugin implementations from "
+                    + serviceClasses.size() + " service entries: " + jarPath.getFileName());
+        }
+
         // Swap cleanly & release old loader
         liveJavaPlugins.clear();
         liveJavaPlugins.putAll(nextPlugins);
@@ -881,6 +994,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
         }
 
         liveJavaComponents.clear();
+        fallbackJavaComponents.clear();
         if (!loaded.isEmpty()) {
             for (SitePlugin p : loaded.values()) {
                 String fqcn = p.getClass().getName();
@@ -1316,11 +1430,26 @@ public class CodeWorkspaceManager implements AutoCloseable {
         return Optional.empty();
     }
 
-    public List<CodeComponentDescriptor> listComponents() {
-        List<CodeComponentDescriptor> raw = new ArrayList<>();
-        raw.addAll(liveJavaComponents.values());
+    public List<CodeComponentDescriptor> listLoadedComponents() {
+        List<CodeComponentDescriptor> raw = new ArrayList<>(liveJavaComponents.values());
         raw.addAll(livePythonComponents.values());
         raw.addAll(liveJsComponents.values());
+        return enrichAndSortComponents(raw);
+    }
+
+    public List<CodeComponentDescriptor> listComponents() {
+        List<CodeComponentDescriptor> raw = new ArrayList<>(liveJavaComponents.values());
+        for (Map.Entry<String, CodeComponentDescriptor> entry : fallbackJavaComponents.entrySet()) {
+            if (!liveJavaComponents.containsKey(entry.getKey())) {
+                raw.add(entry.getValue());
+            }
+        }
+        raw.addAll(livePythonComponents.values());
+        raw.addAll(liveJsComponents.values());
+        return enrichAndSortComponents(raw);
+    }
+
+    private List<CodeComponentDescriptor> enrichAndSortComponents(List<CodeComponentDescriptor> raw) {
         List<CodeComponentDescriptor> enriched = new ArrayList<>(raw.size());
         for (CodeComponentDescriptor c : raw) {
             String resolvedGroup = resolveComponentGroup(c);
@@ -2736,17 +2865,28 @@ public class CodeWorkspaceManager implements AutoCloseable {
         return Files.isRegularFile(canonical) ? Optional.of(canonical) : Optional.empty();
     }
 
-    private static boolean isJarNewerThanSources(Path jar, List<Path> sources) {
+    private static boolean isJarNewerThanInputs(Path jar, List<Path> inputs) {
         try {
             long jarTime = Files.getLastModifiedTime(jar).toMillis();
-            for (Path src : sources) {
-                if (Files.getLastModifiedTime(src).toMillis() > jarTime) {
+            for (Path input : inputs) {
+                if (!Files.isRegularFile(input)) {
+                    continue;
+                }
+                if (Files.getLastModifiedTime(input).toMillis() > jarTime) {
                     return false;
                 }
             }
             return true;
         } catch (IOException e) {
             return false;
+        }
+    }
+
+    private static boolean hasLegacyPluginServiceEntry(Path jarPath) {
+        try (JarFile jf = new JarFile(jarPath.toFile())) {
+            return jf.getJarEntry("META-INF/services/org.reldb.datasheet.sdk.CellPlugin") != null;
+        } catch (IOException e) {
+            return true;
         }
     }
 
@@ -3738,6 +3878,7 @@ public class CodeWorkspaceManager implements AutoCloseable {
             releaseLiveJavaLoader();
             liveJavaPlugins.clear();
             liveJavaComponents.clear();
+            fallbackJavaComponents.clear();
             livePythonComponents.clear();
             liveJsComponents.clear();
             livePythonFiles.clear();

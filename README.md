@@ -30,12 +30,12 @@ java -jar datasheet/target/datasheet-<version>-all.jar
 
 Run headless without opening a browser using `--noopen --daemon`. Set `DATASHEET_HOST=0.0.0.0` to accept remote connections, and enable `DATASHEET_AUTH_ENABLED=true` whenever exposing a Site beyond localhost.
 
-## Core Terminology
+## Core Concepts
 
 | Term | Meaning |
 | --- | --- |
-| **Site** | A running deployment of the platform—identical on an individual workstation or a shared server—with its own identity, security, APIs, and one or more hosted Datasheets. |
 | **Datasheet** | A self-contained, portable workspace hosted by a Site, bundling its own datasources, Views, Updates, Forms, Summary Reports, Applications, Datasheet Code, hosted APIs, and shared resources. |
+| **Site** | A running deployment of the platform—identical on an individual workstation or a shared server—with its own identity, security, APIs, and one or more hosted Datasheets. |
 | **Site Engine** | The server software powering every Site, managing datasources, schema migrations, code execution, routing, security, transactions, and web, API, and MCP interfaces. |
 | **Site API** | The uniform HTTP, streaming, and MCP surface exposed by every Site for data access, administration, hosted endpoints, and applications. |
 | **Datasheet SDK** | The minimal contract library defining plugin interfaces, shared data models, addressing helpers, and the `SiteContext` membrane. |

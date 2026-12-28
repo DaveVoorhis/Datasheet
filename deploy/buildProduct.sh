@@ -1005,6 +1005,21 @@ populate_lib_dir() {
 # Desktop / Launchable Application Packages
 #
 
+copy_package_docs() {
+    local pkg_root="$1"
+    mkdir -p "$pkg_root/doc"
+    cp doc/* "$pkg_root/doc/"
+    cp doc/LICENSE "$pkg_root/"
+    if [ -f "$REPO_ROOT/THIRD-PARTY-NOTICES.txt" ]; then
+        cp "$REPO_ROOT/THIRD-PARTY-NOTICES.txt" "$pkg_root/"
+        cp "$REPO_ROOT/THIRD-PARTY-NOTICES.txt" "$pkg_root/doc/"
+    fi
+    if [ -d "$REPO_ROOT/licenses" ]; then
+        mkdir -p "$pkg_root/doc/licenses"
+        cp "$REPO_ROOT/licenses/"*.txt "$pkg_root/doc/licenses/"
+    fi
+}
+
 MACOS_BIN_BUILT="false"
 
 package_desktop_macos() {
@@ -1088,9 +1103,7 @@ with open(plist_path, "wb") as f:
     plistlib.dump(data, f)
 PY
 
-    mkdir -p "$appContents/doc"
-    cp doc/* "$appContents/doc/"
-    cp doc/LICENSE "$appContents/"
+    copy_package_docs "$appContents"
     cp -R "MakeJRE/stage/$target/jre" "$appContents/jre"
     chmod +x "$appContents/jre/bin/"*
     populate_lib_dir "$appContents/lib" "macos" "${APP_NAME}.ini"
@@ -1190,8 +1203,7 @@ EOF
         chmod +x "$pkgDir/$SAFE_APP_SLUG"
     fi
 
-    cp doc/* "$pkgDir/doc/"
-    cp doc/LICENSE "$pkgDir/"
+    copy_package_docs "$pkgDir"
     populate_lib_dir "$pkgDir/lib" "linux" "${SAFE_APP_SLUG}.ini"
     pushd "$targetBase"
     tar cfz "$PROD_DIR/${SAFE_APP_SLUG}-${APP_VERSION}-${target}.tar.gz" "$SAFE_APP_SLUG"
@@ -1292,8 +1304,7 @@ EOF
         TEMP_WIN_BUILD_DIR=""
     fi
 
-    cp doc/* "$pkgDir/doc/"
-    cp doc/LICENSE "$pkgDir/"
+    copy_package_docs "$pkgDir"
     populate_lib_dir "$pkgDir/lib" "windows" "${SAFE_APP_SLUG}.ini"
     pushd "$targetBase"
     zip -q9r "$PROD_DIR/${SAFE_APP_SLUG}-${APP_VERSION}-${target}.zip" "$SAFE_APP_SLUG"
@@ -1335,8 +1346,7 @@ package_server_unix() {
     cp -R "$SERVER_STAGE/lib" "$stage/lib"
     cp -R "MakeJRE/stage/$target/jre" "$stage/jre"
     chmod +x "$stage/jre/bin/"*
-    cp doc/* "$stage/doc/"
-    cp doc/LICENSE "$stage/"
+    copy_package_docs "$stage"
     cp "nativeLaunchers/DatasheetServer/$launcher_subdir/"*.sh "$stage/"
     chmod +x "$stage/"*.sh
     if [ -d "$REPO_ROOT/scripts" ]; then
@@ -1382,8 +1392,7 @@ package_server_windows() {
     mkdir -p "$stage/doc"
     cp -R "$SERVER_STAGE/lib" "$stage/lib"
     cp -R "MakeJRE/stage/$target/jre" "$stage/jre"
-    cp doc/* "$stage/doc/"
-    cp doc/LICENSE "$stage/"
+    copy_package_docs "$stage"
     cp nativeLaunchers/DatasheetServer/Windows/*.cmd "$stage/"
     if [ -d "$REPO_ROOT/scripts" ]; then
         mkdir -p "$stage/scripts"
@@ -1428,6 +1437,9 @@ done
 
 # Ancillary docs
 cp doc/LICENSE doc/README.md "$PROD_DIR/"
+if [ -f "$REPO_ROOT/THIRD-PARTY-NOTICES.txt" ]; then
+    cp "$REPO_ROOT/THIRD-PARTY-NOTICES.txt" "$PROD_DIR/"
+fi
 
 # Cleanup temporary staging directories
 echo "Cleanup..."

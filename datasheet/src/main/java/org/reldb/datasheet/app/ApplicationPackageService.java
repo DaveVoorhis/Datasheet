@@ -271,6 +271,10 @@ public class ApplicationPackageService {
                 writeZipString(zos, rootPrefix + "run.cmd", buildWindowsLauncher(app, false));
                 writeZipString(zos, rootPrefix + "run-server.cmd", buildWindowsLauncher(app, true));
                 writeZipString(zos, rootPrefix + "README.txt", buildStandaloneReadme(app, bundle.manifest()));
+                byte[] notices = loadThirdPartyNotices();
+                if (notices != null && notices.length > 0) {
+                    writeZipBytes(zos, rootPrefix + "THIRD-PARTY-NOTICES.txt", notices);
+                }
             }
             standaloneBytes = Files.readAllBytes(tempZip);
         } finally {
@@ -905,6 +909,14 @@ public class ApplicationPackageService {
                   (requires HTTPS or localhost).
 
                 Requires Java 25 or newer on PATH.
+
+                Licensing:
+                  The bundled Datasheet Site Engine (lib/datasheet.jar) is licensed
+                  under the Apache License, Version 2.0. Third-party notices are
+                  provided in THIRD-PARTY-NOTICES.txt, and full license texts are
+                  included under META-INF/LICENSE* inside lib/datasheet.jar.
+                  Your application data and code under lib/seed-data/ remain under
+                  your own license.
                 """.formatted(
                 app.name(),
                 app.id(),
@@ -913,6 +925,28 @@ public class ApplicationPackageService {
                 app.homeFormId(),
                 String.join(", ", manifest.includedFormIds()),
                 " " + bundledReports);
+    }
+
+    private static byte[] loadThirdPartyNotices() {
+        try (InputStream in = ApplicationPackageService.class.getResourceAsStream("/META-INF/THIRD-PARTY-NOTICES.txt")) {
+            if (in != null) {
+                return in.readAllBytes();
+            }
+        } catch (IOException ignored) {
+            // Fall through to filesystem lookup for dev/source runs
+        }
+        for (Path candidate : new Path[]{
+                Path.of("THIRD-PARTY-NOTICES.txt"),
+                Path.of("..", "THIRD-PARTY-NOTICES.txt")}) {
+            if (Files.isRegularFile(candidate)) {
+                try {
+                    return Files.readAllBytes(candidate);
+                } catch (IOException ignored) {
+                    return null;
+                }
+            }
+        }
+        return null;
     }
 
     private static String sanitizeSlug(String raw) {

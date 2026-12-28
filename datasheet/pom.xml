@@ -163,6 +163,23 @@
                 <directory>${project.build.directory}/generated-resources/code-sdk</directory>
                 <filtering>false</filtering>
             </resource>
+            <resource>
+                <directory>${project.basedir}/..</directory>
+                <targetPath>META-INF</targetPath>
+                <filtering>false</filtering>
+                <includes>
+                    <include>THIRD-PARTY-NOTICES.txt</include>
+                </includes>
+            </resource>
+            <resource>
+                <directory>${project.basedir}/../licenses</directory>
+                <targetPath>META-INF</targetPath>
+                <filtering>false</filtering>
+                <includes>
+                    <include>LICENSE-EPL-2.0.txt</include>
+                    <include>LICENSE-MPL-2.0.txt</include>
+                </includes>
+            </resource>
         </resources>
         <plugins>
             <plugin>

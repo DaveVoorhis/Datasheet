@@ -99,9 +99,14 @@ The Datasheet is licensed under the Apache License, Version 2.0 and contains
 no pure GPL or AGPL dependencies. Applications built with The Datasheet are
 not obligated to be GPL-licensed.
 
-- Engine JAR (lib/datasheet-*-all.jar): bundles LGPL-2.1-or-later reporting
-  libraries (jfreechart and openhtmltopdf); license notices are included under
-  META-INF/LICENSE-LGPL-*.txt inside the JAR.
+- Engine JAR (lib/datasheet-*-all.jar) and embedded JVM worker JAR: bundle
+  LGPL-2.1-or-later reporting libraries (jfreechart and openhtmltopdf) and
+  dual-licensed components — logback (EPL-2.0 / LGPL-2.1-only, elected under
+  EPL-2.0, in both engine and worker JARs), h2 (MPL-2.0 / EPL-1.0, elected
+  under MPL-2.0), and jaxb-api (CDDL-1.1 / GPL-2.0 with the Classpath
+  Exception, elected under CDDL-1.1, transitive via Liquibase). Full
+  attributions and license texts are provided in THIRD-PARTY-NOTICES.txt,
+  doc/licenses/, and META-INF/LICENSE-*.txt inside the JARs.
 - Bundled JRE (jre/): OpenJDK runtime licensed under GPL-2.0 with the
   Classpath Exception; notices are preserved under jre/legal/.
 - External JDBC drivers added to lib/: third-party drivers carry their own

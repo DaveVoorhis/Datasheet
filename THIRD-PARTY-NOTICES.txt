@@ -1,0 +1,179 @@
+Third-Party Notices for The Datasheet
+==============================================================================
+
+The Datasheet Site Engine (`datasheet-*-all.jar`), Datasheet Site Worker
+(`datasheet-worker-*-all.jar`), and Datasheet SDK (`datasheet-sdk-*.jar`) are
+licensed under the Apache License, Version 2.0 (see `LICENSE`).
+
+Copyright 2026 Dave Voorhis (reldb.org) — The Datasheet
+
+User applications, schemas, and data packaged under `lib/seed-data/` (or built
+against `datasheet-sdk`) are not obligated to be GPL-, LGPL-, or Apache-licensed.
+
+Full copies of third-party license texts are included in:
+  - Source repository: `licenses/`
+  - Native desktop/server packages: `doc/licenses/`
+  - Shaded JAR archives: `META-INF/LICENSE*` and `META-INF/NOTICE*`
+
+==============================================================================
+1. Weak-Copyleft and Exception-Licensed Components Shaded into Runtime JARs
+==============================================================================
+
+OpenHTMLtoPDF
+  Artifacts:  io.github.openhtmltopdf:openhtmltopdf-core
+              io.github.openhtmltopdf:openhtmltopdf-pdfbox
+              io.github.openhtmltopdf:openhtmltopdf-slf4j
+  Bundled in: datasheet-*-all.jar
+  License:    GNU Lesser General Public License (LGPL), Version 2.1 or later
+              (W3C CSS test/reference resources under W3C Document License)
+  Copyright:  Copyright (C) 2016 Patrick Wright and others
+  Upstream:   https://github.com/openhtmltopdf/openhtmltopdf
+  Texts:      META-INF/LICENSE-LGPL-2.1.txt, META-INF/LICENSE-LGPL-3.txt,
+              META-INF/LICENSE-W3C-TEST (doc/licenses/LICENSE-LGPL-2.1.txt)
+
+JFreeChart
+  Artifact:   org.jfree:jfreechart
+  Bundled in: datasheet-*-all.jar
+  License:    GNU Lesser General Public License (LGPL), Version 2.1 or later
+  Copyright:  Copyright (C) 2000-present JFree.org / Object Refinery Limited
+              and contributors
+  Upstream:   https://github.com/jfree/jfreechart
+  Texts:      META-INF/LICENSE-LGPL-2.1.txt (doc/licenses/LICENSE-LGPL-2.1.txt)
+
+Logback
+  Artifacts:  ch.qos.logback:logback-classic
+              ch.qos.logback:logback-core
+  Bundled in: datasheet-*-all.jar, datasheet-worker-*-all.jar
+  License:    Dual-licensed under EPL-2.0 OR LGPL-2.1-only.
+              The Datasheet elects EPL-2.0.
+  Copyright:  Copyright (C) 1999-present QOS.ch Sarl (Switzerland)
+  Upstream:   https://github.com/qos-ch/logback
+  Texts:      META-INF/LICENSE-EPL-2.0.txt (doc/licenses/LICENSE-EPL-2.0.txt);
+              LGPL-2.1 text also provided in LICENSE-LGPL-2.1.txt
+
+H2 Database Engine
+  Artifact:   com.h2database:h2
+  Bundled in: datasheet-*-all.jar
+  License:    Dual-licensed under MPL-2.0 OR EPL-1.0.
+              The Datasheet elects MPL-2.0.
+  Copyright:  Copyright (C) 2004-present H2 Group
+  Upstream:   https://github.com/h2database/h2database
+  Texts:      META-INF/LICENSE-MPL-2.0.txt (doc/licenses/LICENSE-MPL-2.0.txt)
+
+JAXB API (transitive via Liquibase)
+  Artifact:   javax.xml.bind:jaxb-api
+  Bundled in: datasheet-*-all.jar
+  License:    Dual-licensed under CDDL-1.1 OR GPL-2.0 with the Classpath
+              Exception. The Datasheet elects CDDL-1.1.
+  Copyright:  Copyright (c) 2017-2018 Oracle and/or its affiliates
+  Upstream:   https://github.com/javaee/jaxb-spec
+  Texts:      META-INF/LICENSE.txt (contains the full CDDL-1.1 and GPL-2.0
+              with Classpath Exception text)
+
+==============================================================================
+2. Dual-Licensed Components Elected Under Permissive Terms
+==============================================================================
+
+Eclipse Vert.x
+  Artifacts:  io.vertx:vertx-core, vertx-web, vertx-web-common,
+              vertx-auth-common, vertx-bridge-common
+  Bundled in: datasheet-*-all.jar
+  License:    Dual-licensed under Apache-2.0 OR EPL-1.0/EPL-2.0.
+              The Datasheet elects Apache-2.0.
+  Upstream:   https://vertx.io/
+  Texts:      META-INF/LICENSE
+
+==============================================================================
+3. Permissive Third-Party Runtime and Frontend Libraries
+==============================================================================
+
+CodeMirror 6 and Lezer
+  Bundle:     webroot/vendor/codemirror/codemirror6.bundle.js
+  License:    MIT License
+  Copyright:  Copyright (C) 2018-2026 by Marijn Haverbeke and others
+  Texts:      webroot/vendor/codemirror/LICENSE.txt
+
+Plotly.js
+  Artifact:   org.webjars.npm:plotly.js-dist-min
+  Bundled in: datasheet-*-all.jar
+  License:    MIT License
+  Copyright:  Copyright (c) 2016-2024 Plotly Technologies Inc.
+  Upstream:   https://github.com/plotly/plotly.js
+  Texts:      META-INF/resources/webjars/plotly.js-dist-min/*/LICENSE
+
+Eclipse JGit
+  Artifact:   org.eclipse.jgit:org.eclipse.jgit
+  Bundled in: datasheet-*-all.jar
+  License:    Eclipse Distribution License v1.0 (BSD-3-Clause)
+  Upstream:   https://www.eclipse.org/jgit/
+
+SLF4J
+  Artifacts:  org.slf4j:slf4j-api (MIT License),
+              org.slf4j:jcl-over-slf4j (Apache-2.0)
+  Bundled in: datasheet-*-all.jar, datasheet-worker-*-all.jar (slf4j-api)
+  Copyright:  Copyright (c) 2004-2022 QOS.ch Sarl (Switzerland)
+  Upstream:   https://www.slf4j.org/
+  Texts:      META-INF/LICENSE.txt
+
+Xerial SQLite-JDBC
+  Artifact:   org.xerial:sqlite-jdbc
+  Bundled in: datasheet-*-all.jar
+  License:    Apache-2.0 (includes Zentus JDBC driver under BSD-2-Clause,
+              Copyright (c) 2006, David Crawshaw; SQLite is Public Domain)
+  Upstream:   https://github.com/xerial/sqlite-jdbc
+  Texts:      META-INF/maven/org.xerial/sqlite-jdbc/LICENSE,
+              META-INF/maven/org.xerial/sqlite-jdbc/LICENSE.zentus
+
+Curvesapi
+  Artifact:   com.github.virtuald:curvesapi
+  Bundled in: datasheet-*-all.jar
+  License:    BSD-3-Clause
+
+Apache-2.0 Licensed Runtime Libraries
+  Bundled in: datasheet-*-all.jar (and Jackson in datasheet-worker-*-all.jar
+              and datasheet-sdk-*.jar)
+  Components: Jackson (jackson-annotations, jackson-core [includes
+              FastDoubleParser and Schubfach under MIT License],
+              jackson-databind, jackson-dataformat-cbor,
+              jackson-dataformat-yaml, jackson-datatype-jsr310), Netty,
+              HikariCP, Liquibase, OpenCSV, Apache POI (poi, poi-ooxml,
+              poi-ooxml-lite), Apache XMLBeans, Apache PDFBox (pdfbox,
+              pdfbox-io, fontbox, xmpbox), Apache Commons (beanutils, codec,
+              collections, collections4, compress, io, lang3, math3, text),
+              Apache Log4j (log4j-api, log4j-to-slf4j),
+              de.rototor.pdfbox:graphics2d, JavaEWAH, SparseBitSet,
+              SnakeYAML, and Nimbus JOSE+JWT.
+  Texts:      META-INF/LICENSE, META-INF/LICENSE.txt, META-INF/NOTICE,
+              META-INF/NOTICE.txt, META-INF/FastDoubleParser-LICENSE,
+              META-INF/FastDoubleParser-ThirdParty-LICENSE,
+              META-INF/Schubfach-LICENSE
+
+==============================================================================
+4. Native Package and Container Runtime Components
+==============================================================================
+
+When distributed as native desktop or standalone server packages built with
+`deploy/buildProduct.sh`, the archive additionally contains:
+
+OpenJDK Custom JRE (`jre/`)
+  Source:     Eclipse Temurin or Azul Zulu Community JDK (assembled via jlink)
+  License:    GPL-2.0 with the Classpath Exception
+  Texts:      Per-module license and copyright files preserved under `jre/legal/`
+
+Windows MinGW Native Launcher (`Datasheet.exe`)
+  Notes:      Cross-compiled with MinGW-w64, statically linking GCC runtime
+              libraries (`libgcc`, `libstdc++`).
+  License:    GPL-3.0 with the GCC Runtime Library Exception 3.1
+
+==============================================================================
+5. Source Availability and LGPL Relinking Note
+==============================================================================
+
+Unmodified source code for OpenHTMLtoPDF, JFreeChart, Logback, H2, and JAXB
+API is available from the upstream URLs listed above and from Maven Central.
+
+The Datasheet's Apache-2.0 source code and Maven build
+(https://github.com/DaveVoorhis/Datasheet) allow recipients to rebuild,
+modify, or replace/relink LGPL libraries (including excluding them from
+shading and placing replacement JARs separately in `lib/`, as generated
+launchers invoke Java with `-cp "lib/*"`).

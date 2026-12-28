@@ -206,6 +206,10 @@ class SplashSupportTest {
             assertTrue(saEntries.containsKey(prefix + "lib/splash.png"));
             assertTrue(saEntries.containsKey(prefix + "lib/splash@2x.png"));
             assertTrue(saEntries.containsKey(prefix + "lib/seed-data/splash.png"));
+            assertTrue(saEntries.containsKey(prefix + "THIRD-PARTY-NOTICES.txt"));
+
+            String readme = new String(saEntries.get(prefix + "README.txt"), StandardCharsets.UTF_8);
+            assertTrue(readme.contains("THIRD-PARTY-NOTICES.txt"));
 
             String runSh = new String(saEntries.get(prefix + "run.sh"), StandardCharsets.UTF_8);
             String runServerSh = new String(saEntries.get(prefix + "run-server.sh"), StandardCharsets.UTF_8);

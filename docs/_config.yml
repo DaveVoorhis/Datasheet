@@ -2,6 +2,7 @@ remote_theme: just-the-docs/just-the-docs@v0.12.0
 title: The Datasheet
 description: A distributed, database-agnostic data workbench and multi-language programming platform for building live editable grids, APIs, reports, and standalone applications.
 url: https://thedatasheet.org
+favicon_ico: "/favicon.ico"
 
 plugins:
   - jekyll-remote-theme

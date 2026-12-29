@@ -24,7 +24,7 @@ By default, opening the UI starts the server and closing the browser shuts it ba
 
 ## Starting Clean vs. Pre-Seeding
 
-Use `--data-dir`, `--no-bootstrap`, and `--seed-dir` to control what your local Site starts with:
+When `--data-dir` is empty, The Datasheet seeds the instructional demo datasheet (a sample inventory, finance, and fulfillment workspace provided for demonstration only — not a core product) by default. Use `--data-dir`, `--no-bootstrap` (or `DATASHEET_BOOTSTRAP_DEMO=false`), and `--seed-dir` to start clean for your own domain or control what your local Site starts with:
 
 ```bash
 # Separate clean workspace directory with no demo data

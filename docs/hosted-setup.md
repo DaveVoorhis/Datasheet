@@ -33,6 +33,7 @@ DATASHEET_SITE_ID=ops-prod-site
 DATASHEET_HOST=127.0.0.1
 DATASHEET_PORT=8080
 DATASHEET_DATA_DIR=/var/lib/datasheet
+# Skip seeding the instructional demo datasheet on hosted servers
 DATASHEET_BOOTSTRAP_DEMO=false
 DATASHEET_SPLASH=false
 DATASHEET_OPEN_BROWSER=false

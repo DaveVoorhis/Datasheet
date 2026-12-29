@@ -8,6 +8,8 @@ nav_order: 6
 
 The Datasheet lets you attach real, version-controlled code — in **Java**, **Python**, or **Node.js** — directly to tables, forms, reports, custom column types, programmatic datasources, and hosted REST endpoints.
 
+> **Note on examples:** Code and endpoint examples on this page (such as `PriceGuardPlugin` and `InventoryQuotePlugin`) are drawn from the built-in instructional demo datasheet (a sample inventory, finance, and fulfillment workspace provided for demonstration only). You can write plugins, hooks, and endpoints for any domain.
+
 ---
 
 ## Everything Lives in `code/` (`git:code`)

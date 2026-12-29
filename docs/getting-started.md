@@ -6,7 +6,7 @@ nav_order: 2
 
 # Getting Started and First Tour
 
-This guide walks you through installing or building **The Datasheet**, launching your first local **Site**, and exploring the built-in demo workspace so you can see how tables, Views, Updates, Forms, Reports, Applications, live code, and hosted APIs fit together.
+This guide walks you through installing or building **The Datasheet**, launching your first local **Site**, and exploring the built-in demo datasheet — an instructional example workspace included to show how tables, Views, Updates, Forms, Reports, Applications, live code, and hosted APIs fit together.
 
 ---
 
@@ -91,7 +91,7 @@ When launched from the JAR, workspaces are stored under `./.datasheet-data` unle
 On default startup, The Datasheet:
 
 1. Displays a native splash screen and an early startup progress page (disable with `--no-splash` or `DATASHEET_SPLASH=false`).
-2. Seeds a rich demo workspace on first launch when `--data-dir` is empty (disable with `--no-bootstrap`).
+2. Seeds an instructional demo datasheet (a sample inventory, finance, and fulfillment workspace provided for demonstration only) on first launch when `--data-dir` is empty (disable with `--no-bootstrap` or `DATASHEET_BOOTSTRAP_DEMO=false`).
 3. Binds the HTTP server to **`127.0.0.1:8080`** and opens **http://localhost:8080/** in your default browser (disable with `--noopen`).
 4. Shuts down cleanly when the browser frontend closes (keep it running headless with `--noopen --daemon`).
 
@@ -152,6 +152,8 @@ When viewing a table or View, the toolbar adapts to the active resource (showing
 ---
 
 ## Step 3 - Hands-On Tour of the Seeded Demo Workspace
+
+> **Demonstration Only — Not a Core Product:** The Datasheet is a **general-purpose platform**, not an inventory, finance, or fulfillment product. The `default` demo datasheet is seeded by default solely for **instructional purposes** — to demonstrate what The Datasheet can do and help you learn how to use it. To start your own project, create a blank Datasheet via **+ New** in the sidebar, or disable demo seeding with `--no-bootstrap` (or `DATASHEET_BOOTSTRAP_DEMO=false`).
 
 On first launch, The Datasheet creates the `default` workspace populated with realistic sample resources. Work through these five short stops to get a feel for the platform.
 

@@ -14,7 +14,7 @@ Make sure you have a running local Site first (see [Getting Started and First To
 
 ## Step 1 - Create a Fresh Datasheet Workspace
 
-Keeping each project in its own **Datasheet** workspace makes it easy to export, back up, or turn into a standalone app without mixing in the demo tables.
+While first launch seeds an instructional inventory, finance, and fulfillment demo workspace, The Datasheet is a general-purpose platform — keeping each real project in its own **Datasheet** workspace makes it easy to export, back up, or turn into a standalone app without mixing in the demo examples.
 
 1. In the **Datasheet** panel at the top of the left sidebar, click **+ New**.
 2. Create a blank workspace named **`equipment-lab`**.
@@ -246,7 +246,7 @@ The Datasheet and `datasheet-sdk` are licensed under the **Apache License, Versi
 
 ## Learning from the Built-In Demo Applications
 
-Switch back to the `default` workspace at any time to study the six seeded demo applications:
+Switch back to the `default` demo datasheet at any time to study the six seeded applications. They are instructional examples built around a sample inventory, finance, and fulfillment domain — not core products:
 
 | Application ID | What It Demonstrates |
 | --- | --- |

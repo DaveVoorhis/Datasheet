@@ -19,7 +19,7 @@ Whether you want to edit a SQLite or PostgreSQL table like a spreadsheet, genera
 
 ![The Datasheet workbench showing the Inventory SQL table](assets/screenshots/workbench-grid.png)
 
-*The Datasheet workbench: uniform `ds://` location bar, multi-source sidebar, attached validation hook banner, and live editable SQL grid.*
+*The Datasheet workbench showing the built-in demo datasheet (a sample inventory, finance, and fulfillment workspace provided for demonstration): uniform `ds://` location bar, multi-source sidebar, attached validation hook banner, and live editable SQL grid.*
 
 ## Documentation Guides
 
@@ -38,6 +38,7 @@ Whether you want to edit a SQLite or PostgreSQL table like a spreadsheet, genera
 - [What You Can Build](#what-you-can-build)
 - [Quick Taste](#quick-taste)
 - [Get The Datasheet](#get-the-datasheet)
+- [Authorship](#authorship)
 - [License](#license)
 
 ---
@@ -52,6 +53,8 @@ Most data-backed tools force you to choose between two worlds:
 The Datasheet collapses that gap. You start directly with your data — SQL databases (SQLite, PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, and Sybase), CSV/text/Excel files, external REST APIs, or custom code — and layer on Views, Updates, Forms, Summary Reports, validation hooks, hosted REST endpoints, and deployable Applications as you need them.
 
 Everything runs identically in every deployment, whether on an individual workstation or shared server, and every change passes through the same schema checks, permission policies, and plugin hooks whether it comes from the browser Grid UI, a Form, a REST endpoint, or an AI assistant via MCP.
+
+> **About the built-in demo datasheet:** The Datasheet is a **general-purpose platform**, not an inventory, finance, or fulfillment product. An inventory and finance system is just one example of what you can build with it. The sample workspace shown in these screenshots and seeded by default on first launch is provided purely for **instructional and demonstration purposes** — to illustrate what The Datasheet can do and help you learn how to use it. You can create blank Datasheets for your own domain at any time, or disable demo seeding with `--no-bootstrap` (or `DATASHEET_BOOTSTRAP_DEMO=false`).
 
 ## Three Core Ideas
 
@@ -103,7 +106,7 @@ Edit in the built-in Code Workbench or open the workspace directly in your own I
 | **Datasheet Code** | Version-controlled executable code within a Datasheet — such as validation hooks, dynamic lookups, custom data types, programmatic datasources, form and report code-behind, and hosted API handlers. |
 | **`ds://` URI** | A location-transparent address that uniquely identifies any Datasheet or resource hosted by a local or remote Site. |
 
-Examples of `ds://` URIs you can paste straight into the location bar:
+Examples of `ds://` URIs (drawn from the built-in instructional demo datasheet) that you can paste straight into the location bar:
 
 - `ds://local-site/datasheets/default` — open a Datasheet workspace
 - `ds://local-site/datasheets/default/inventory/Inventory` — browse a SQL table grid
@@ -163,7 +166,7 @@ Download a pre-built release for your platform from [GitHub Releases (Latest)](h
 - **Linux (x86_64 / ARM64):** Extract the `.tar.gz` archive and run `./Datasheet`.
 - **Windows (x86_64 / ARM64):** Extract the `.zip` archive and run `Datasheet.exe`.
 
-On first launch, The Datasheet automatically seeds a full demo workspace and opens your browser to **http://localhost:8080/**.
+On first launch, The Datasheet opens your browser to **http://localhost:8080/** and automatically seeds an instructional demo datasheet (a sample inventory, finance, and fulfillment workspace) so you can explore a working example right away. The demo is for illustration and learning, not a core product — when you are ready to build for your own domain, create a new blank Datasheet from the sidebar or launch with `--no-bootstrap` (or `DATASHEET_BOOTSTRAP_DEMO=false`).
 
 Ready for a guided tour — or looking for `SHA256SUMS.txt` verification, macOS/Windows first-launch notes, server/CLI packages, or building from source? Continue to [Getting Started and First Tour](getting-started.md).
 
@@ -172,6 +175,10 @@ Ready for a guided tour — or looking for `SHA256SUMS.txt` verification, macOS/
 - **Pre-Built Releases (macOS, Linux, Windows):** [GitHub Releases (Latest)](https://github.com/DaveVoorhis/Datasheet/releases/latest)
 - **Source Code:** [github.com/DaveVoorhis/Datasheet](https://github.com/DaveVoorhis/Datasheet)
 - **Packaging and Installers:** See `deploy/buildProduct.sh` in the repository for building macOS `.dmg`, Linux `.tar.gz`, Windows `.zip`, and `StandAloneServer` packages with bundled custom JREs.
+
+## Authorship
+
+The Datasheet is produced by **Dave Voorhis**, with code and documentation co-authored by **Google Gemini**.
 
 ## License
 

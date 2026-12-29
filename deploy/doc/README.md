@@ -23,6 +23,13 @@ The Datasheet -- Distributed, database-agnostic data workbench and multi-languag
    User workspaces are persisted under ~/.datasheet-data unless overridden
    with --data-dir or DATASHEET_DATA_DIR.
 
+   On first launch with an empty data directory, The Datasheet seeds an
+   instructional demo datasheet (a sample inventory, finance, and
+   fulfillment workspace) to demonstrate what the platform can do and help
+   users learn how to use it. The Datasheet is a general-purpose platform,
+   not an inventory or finance product; create a blank Datasheet in the
+   sidebar for your own domain or pass --no-bootstrap to start empty.
+
 3. Command-line flags supported by the launcher and server scripts:
 
    Core & Standalone:
@@ -92,6 +99,11 @@ the StandAloneServer archive:
 
 Drop additional JDBC driver JARs into the lib/ directory to make them
 available on the Site Engine classpath automatically.
+
+*** AUTHORSHIP ***
+
+The Datasheet is produced by Dave Voorhis, with code and documentation
+co-authored by Google Gemini.
 
 *** LICENSING NOTES ***
 

@@ -25,7 +25,7 @@ All options accepted by `Datasheet` (and the `StandAloneServer` launcher scripts
 | `--port <port>` | HTTP listen port (default: `8080`; `DATASHEET_PORT`). |
 | `--site-id <id>` | Unique Site identifier (default: `local-site`; `DATASHEET_SITE_ID`; legacy alias: `--cell-id`). |
 | `--cors-origins <list>` | Comma-separated allowed CORS and MCP HTTP origins (`DATASHEET_CORS_ORIGINS`). |
-| `--bootstrap` / `--no-bootstrap` | Enable or disable seeding the demo workspace when empty (default: enabled). |
+| `--bootstrap` / `--no-bootstrap` | Enable or disable seeding the instructional demo datasheet (a sample workspace provided for demonstration only — not a core product) when empty (default: enabled). |
 | `--noopen, --no-open` / `--open` | Disable or force opening the default browser on startup. |
 | `--no-splash, --nosplash` | Disable the native JVM splash screen and early startup progress page. |
 | `--daemon` / `--no-daemon` | Keep the backend running after the frontend closes (or shut down automatically). |
@@ -76,7 +76,7 @@ All options accepted by `Datasheet` (and the `StandAloneServer` launcher scripts
 | `DATASHEET_HOST` | `127.0.0.1` | HTTP bind address (`0.0.0.0` for remote access). |
 | `DATASHEET_PORT` | `8080` | HTTP listen port (`0` ephemeral in `--mcp-stdio` when unset). |
 | `DATASHEET_DATA_DIR` | `.datasheet-data` | Root data directory (`~/.datasheet-data` for packaged desktop apps). |
-| `DATASHEET_BOOTSTRAP_DEMO` | `true` | Seed the demo workspace when empty. |
+| `DATASHEET_BOOTSTRAP_DEMO` | `true` | Seed the instructional demo datasheet (a sample workspace provided for demonstration only — not a core product) when empty. |
 | `DATASHEET_SEED_DIR` | *(empty)* | Seed directory or `.dsapp.zip` copied when `--data-dir` is empty. |
 | `DATASHEET_STANDALONE_APP` | *(empty)* | Form-only standalone application ID served at `/`. |
 | `DATASHEET_STANDALONE_DATASHEET` | *(empty)* | Target datasheet for standalone app mode or `--deploy-app`. |
@@ -139,7 +139,7 @@ All options accepted by `Datasheet` (and the `StandAloneServer` launcher scripts
 
 ## `ds://` URI Reference
 
-Paste any `ds://` URI directly into the workbench location bar (or pass it to `SiteUri` / `SiteContext` / MCP tools):
+Paste any `ds://` URI directly into the workbench location bar (or pass it to `SiteUri` / `SiteContext` / MCP tools). The examples below reference resources from the built-in instructional demo datasheet:
 
 | Resource | Pattern / Example |
 | --- | --- |

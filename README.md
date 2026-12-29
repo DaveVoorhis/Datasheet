@@ -44,7 +44,7 @@ Run headless without opening a browser using `--noopen --daemon`. Set `DATASHEET
 | **Summary Report** | A structured analytical report over one or more datasources or Views, supporting grouped sections, summaries and subtotals, narrative text, charts, and multi-format export. |
 | **Application** | A versioned, deployable end-user package built from a Datasheet's Forms and Summary Reports, presented as a focused application without exposing workbench or administration tools. |
 
-Examples of `ds://` URIs:
+Examples of `ds://` URIs (illustrated using resources from the built-in instructional demo datasheet):
 
 - `ds://local-site/datasheets/default`
 - `ds://local-site/datasheets/default/inventory/Inventory` and `ds://local-site/datasheets/default/inventory/sql`
@@ -116,7 +116,7 @@ mvn -pl datasheet test -Dtest=WebUiPlaywrightTest
 
 ## Run Locally
 
-Start a local Site Engine (auto-seeding demo resources when `--data-dir` is empty):
+Start a local Site Engine (auto-seeding the instructional demo datasheet when `--data-dir` is empty; pass `--no-bootstrap` to start clean):
 
 ```bash
 java -jar datasheet/target/datasheet-<version>-all.jar
@@ -132,6 +132,8 @@ By default, `Datasheet`:
 For building standalone distributable archives and packaged applications (custom JREs and native launchers for Linux, macOS, and Windows), see [deploy/README.md](deploy/README.md).
 
 ### Seeded Demo Workspace
+
+> **Demonstration Only — Not a Core Product:** The Datasheet is a **general-purpose platform**, not an inventory, finance, or fulfillment system. An inventory and finance system is simply one example of what The Datasheet can be used to build. When `--data-dir` is empty, the Site Engine seeds the `default` demo datasheet below purely for **instructional purposes**—to demonstrate what The Datasheet can do and help users understand how to use it. Create a blank Datasheet in the sidebar for your own domain, or disable demo seeding with `--no-bootstrap` (or `DATASHEET_BOOTSTRAP_DEMO=false`).
 
 | Area | Seeded Examples |
 | --- | --- |
@@ -201,6 +203,8 @@ For building standalone distributable archives and packaged applications (custom
 - **Distributed 2PC / XA:** Coordinate multi-branch transactions (`X-Datasheet-Tx`) across local `XADataSource` / JDBC connections and remote peer Sites with automatic Phase 1 abort rollback, a durable CRC32-verified Write-Ahead Recovery Log (`<dataDir>/tx-wal/2pc-wal.log`), automatic startup and periodic in-doubt recovery (`XAResource.recover()` replay and presumed abort across coordinator and participant crashes), and WAL inspection/recovery/compaction endpoints (`/api/v1/transactions/wal`, `/api/v1/transactions/recover`, `/api/v1/transactions/wal/compact`).
 
 ## Example `curl` Commands
+
+The examples below target the seeded `default` demo datasheet (an example inventory, finance, and fulfillment workspace provided for instruction):
 
 ```bash
 # Site version, identity, default/loaded datasheets, and datasheet-scoped info
@@ -438,7 +442,7 @@ DATASHEET_JS_WORKER_URL=http://localhost:9092 \
 | `DATASHEET_HOST` | `127.0.0.1` | HTTP bind address (set `0.0.0.0` explicitly for remote access). |
 | `DATASHEET_PORT` | `8080` | HTTP listen port (`0` ephemeral in `--mcp-stdio` mode when unset). |
 | `DATASHEET_DATA_DIR` | `.datasheet-data` | Root data directory storing `datasheets/<id>/`, `datasheets/registry.json`, `iam-policies.json`, `tx-wal/`, and artifact caches. |
-| `DATASHEET_BOOTSTRAP_DEMO` | `true` | Seed the demo workspace (`inventory`, `finance`, managed H2 `fulfillment`, 3 file datasources, REST/`ds://`/`prog:*`, 6 Views, 4 Updates, 13 Forms, 6 Applications, 9 Reports, `git:code`, `git:ops-policies`, and 9 endpoints) when empty. |
+| `DATASHEET_BOOTSTRAP_DEMO` | `true` | Seed the instructional demo datasheet (a sample inventory, finance, and fulfillment workspace provided for demonstration only—not a core product) when empty: `inventory`, `finance`, managed H2 `fulfillment`, 3 file datasources, REST/`ds://`/`prog:*`, 6 Views, 4 Updates, 13 Forms, 6 Applications, 9 Reports, `git:code`, `git:ops-policies`, and 9 endpoints. Disable with `false` or `--no-bootstrap`. |
 | `DATASHEET_SEED_DIR` | *(empty)* | Bundled seed directory, extracted app bundle, or `.dsapp.zip` copied when `--data-dir` is empty (`--seed-dir`). |
 | `DATASHEET_STANDALONE_APP` | *(empty)* | Lock the engine into form-only standalone mode for `<appId>` at `/` (`--app` / `--standalone-app`). |
 | `DATASHEET_STANDALONE_DATASHEET` | *(default datasheet)* | Datasheet ID hosting the standalone `--app` bundle when serving multiple datasheets. |
@@ -577,6 +581,10 @@ All executable datasheet code (hooks, `endpoints.json`, endpoint handlers, progr
 | **Datasource Renaming** | `DatasheetManager`, `DatasourceRenameSupport` | Atomic cascading renames across all 7 datasource kinds with transitive rename history returning HTTP `410 Gone`. |
 | **MCP Server** | `McpServerService`, `McpHttpTransport`, `McpStdioTransport`, `McpToolRegistry` | Transport-agnostic JSON-RPC 2.0 over HTTP/SSE/stdio; 61 tools across 10 `McpToolModule`s, `McpResourceProvider`, and `McpPromptProvider`. |
 | **Modular Web Frontend** | `webroot/{shared,app,forms}/*`, `theme-init.js`, `txt-editor-tools.js` | Native ES modules, bundled CodeMirror (`datasheet/tools/codemirror-bundle/`), Light/Dark theming, and inline workspace panels. |
+
+## Authorship
+
+The Datasheet is produced by **Dave Voorhis**, with code and documentation co-authored by **Google Gemini**.
 
 ## License
 

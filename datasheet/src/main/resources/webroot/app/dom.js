@@ -1422,7 +1422,21 @@ export const els = {
     iamAdminModal: document.getElementById("iam-admin-modal"),
     iamAdminClose: document.getElementById("iam-admin-close"),
     iamAdminRefreshBtn: document.getElementById("iam-admin-refresh-btn"),
-    iamAdminStatus: document.getElementById("iam-admin-status")
+    iamAdminStatus: document.getElementById("iam-admin-status"),
+    pendingChangesBtn: document.getElementById("pending-changes-btn"),
+    pendingChangesCount: document.getElementById("pending-changes-count"),
+    pendingChangesModal: document.getElementById("pending-changes-modal"),
+    pendingChangesClose: document.getElementById("pending-changes-close"),
+    pendingChangesCloseBtn: document.getElementById("pending-changes-close-btn"),
+    pendingChangesRefreshBtn: document.getElementById("pending-changes-refresh-btn"),
+    pendingFilterPendingBtn: document.getElementById("pending-filter-pending-btn"),
+    pendingFilterAllBtn: document.getElementById("pending-filter-all-btn"),
+    pendingChangesList: document.getElementById("pending-changes-list"),
+    pendingChangesDetail: document.getElementById("pending-changes-detail"),
+    pendingRejectReason: document.getElementById("pending-reject-reason"),
+    pendingRejectBtn: document.getElementById("pending-reject-btn"),
+    pendingApproveBtn: document.getElementById("pending-approve-btn"),
+    pendingChangesStatus: document.getElementById("pending-changes-status")
 };
 
 export function getWorkspacePanels() {

@@ -48,9 +48,12 @@ import org.reldb.datasheet.iam.IamService;
 import org.reldb.datasheet.lookup.ColumnLookupConfig;
 import org.reldb.datasheet.lookup.LookupRegistry;
 import org.reldb.datasheet.lookup.LookupService;
+import org.reldb.datasheet.mcp.McpAccessPolicy;
+import org.reldb.datasheet.mcp.McpPolicyConfig;
 import org.reldb.datasheet.migration.LiquibaseMigrationService;
 import org.reldb.datasheet.migrator.DatabaseMigratorService;
 import org.reldb.datasheet.peer.SiteRegistry;
+import org.reldb.datasheet.pending.PendingChangeService;
 import org.reldb.datasheet.peer.PeerSiteClient;
 import org.reldb.datasheet.programmatic.ProgrammaticDataService;
 import org.reldb.datasheet.programmatic.ProgrammaticDatasourceCatalog;
@@ -174,6 +177,8 @@ public final class DatasheetRuntime implements AutoCloseable {
     @Getter
     private final UpdateService updateService;
     @Getter
+    private final PendingChangeService pendingChangeService;
+    @Getter
     private final ProgrammaticDataService programmaticDataService;
     @Getter
     private final FileDataService fileDataService;
@@ -237,6 +242,8 @@ public final class DatasheetRuntime implements AutoCloseable {
     private volatile String description;
     private volatile String defaultDatasourceId;
     private volatile String codeDir;
+    @Getter
+    private volatile McpPolicyConfig mcpPolicy;
     @Getter
     private volatile String createdAt = Instant.now().toString();
     @Getter
@@ -306,7 +313,7 @@ public final class DatasheetRuntime implements AutoCloseable {
         this.siteRegistry = new SiteRegistry();
         this.externalDsDataService = new ExternalDsDataService(externalDsCatalog, siteRegistry, hookRegistry);
 
-        this.providerRegistry = new DataProviderRegistry();
+        this.providerRegistry = new DataProviderRegistry(config.coreOnly());
         this.derivedDataService = new DerivedDataService(
                 derivedCatalog, providerRegistry, hookRegistry, this.dataDir.resolve("derived"));
         this.derivedDataService.setIamService(iamService);
@@ -347,10 +354,12 @@ public final class DatasheetRuntime implements AutoCloseable {
         providerRegistry.register(new ProgrammaticGridDataProvider(programmaticCatalog, programmaticDataService));
         this.fileDataService = new FileDataService(fileCatalog, hookRegistry);
         providerRegistry.register(new FileGridDataProvider(fileCatalog, fileDataService));
-        providerRegistry.register(new FormGridDataProvider(formService));
-        providerRegistry.register(new ApplicationGridDataProvider(applicationService));
         this.reportService.setProviderRegistry(providerRegistry);
-        providerRegistry.register(new ReportGridDataProvider(reportService));
+        if (!config.coreOnly()) {
+            providerRegistry.register(new FormGridDataProvider(formService));
+            providerRegistry.register(new ApplicationGridDataProvider(applicationService));
+            providerRegistry.register(new ReportGridDataProvider(reportService));
+        }
 
         this.reportExecutionEngine = new ReportExecutionEngine(providerRegistry, derivedDataService);
         this.reportExecutionEngine.setIamService(iamService);
@@ -403,6 +412,8 @@ public final class DatasheetRuntime implements AutoCloseable {
                 mutationService, dataService, catalog, txBranchManager);
         this.updateService.setIamService(iamService);
         this.updateService.setEventBus(eventBus);
+        this.pendingChangeService = new PendingChangeService(
+                id, this.dataDir, mutationService, updateService, iamService, eventBus, this::persist);
         this.databaseMigratorService.setUpdateCatalog(updateCatalog);
         this.typeService.setMutationService(mutationService);
         this.programmaticDataService.setMutationService(mutationService);
@@ -473,6 +484,9 @@ public final class DatasheetRuntime implements AutoCloseable {
         sysProvider.setApplicationCatalog(applicationCatalog);
         sysProvider.setReportCatalog(reportCatalog);
         sysProvider.setTypeService(typeService);
+        sysProvider.setIamService(iamService);
+        sysProvider.setPendingChangeService(pendingChangeService);
+        sysProvider.setDatasheetId(this.id);
         this.providerRegistry.register(sysProvider);
 
         applyDatasheetPaths(this.dataDir);
@@ -497,6 +511,8 @@ public final class DatasheetRuntime implements AutoCloseable {
         this.description = manifest.description();
         this.defaultDatasourceId = manifest.defaultDatasourceId();
         this.codeDir = manifest.codeDir();
+        this.mcpPolicy = (manifest.mcpPolicy() == null || manifest.mcpPolicy().isEmpty()) ? null : manifest.mcpPolicy();
+        McpAccessPolicy.validateConfiguredToolNames(this.mcpPolicy, "datasheet '" + id + "' manifest");
         this.createdAt = manifest.createdAt();
         this.updatedAt = (manifest.updatedAt() != null && !manifest.updatedAt().isBlank())
                 ? manifest.updatedAt()
@@ -667,6 +683,7 @@ public final class DatasheetRuntime implements AutoCloseable {
         this.createdAt = now;
         this.updatedAt = now;
         this.codeDir = null;
+        this.mcpPolicy = null;
 
         if (bootstrapDemo) {
             codeWorkspaceManager.activateWorkspace(id, getCodeDir(), null);
@@ -780,6 +797,7 @@ public final class DatasheetRuntime implements AutoCloseable {
         derivedDataService.setStorageDir(dsDir.resolve("derived"));
         fileCatalog.setBaseDir(dsDir);
         migrationService.setMigrationsRoot(dsDir.resolve("migrations"));
+        pendingChangeService.setDataDir(dsDir);
     }
 
     private void registerCanonicalCodeGitRepo() {
@@ -891,7 +909,8 @@ public final class DatasheetRuntime implements AutoCloseable {
                 applicationCatalog.listApplications(),
                 reportCatalog.listReports(),
                 codeDir,
-                updateCatalog.listConfigs());
+                updateCatalog.listConfigs(),
+                mcpPolicy);
     }
 
     public synchronized DatasheetManifest getManifest() {
@@ -943,11 +962,21 @@ public final class DatasheetRuntime implements AutoCloseable {
         return m;
     }
 
-    public synchronized DatasheetManifest updateMetadata(
+    public synchronized void updateMetadata(
             String newName,
             String newDescription,
             String newCodeDir,
             boolean updateCodeDir) {
+        updateMetadata(newName, newDescription, newCodeDir, updateCodeDir, null, false);
+    }
+
+    public synchronized DatasheetManifest updateMetadata(
+            String newName,
+            String newDescription,
+            String newCodeDir,
+            boolean updateCodeDir,
+            McpPolicyConfig newMcpPolicy,
+            boolean updateMcpPolicy) {
         if (newName != null && !newName.isBlank()) {
             this.name = newName.trim();
         }
@@ -961,6 +990,11 @@ public final class DatasheetRuntime implements AutoCloseable {
             codeWorkspaceManager.activateWorkspace(id, nextDir, cleanCodeDir);
             registerCanonicalCodeGitRepo();
             refreshWorkspaceSchemaStubs();
+        }
+        if (updateMcpPolicy) {
+            McpPolicyConfig normalized = (newMcpPolicy == null || newMcpPolicy.isEmpty()) ? null : newMcpPolicy;
+            McpAccessPolicy.validateConfiguredToolNames(normalized, "datasheet '" + id + "' manifest");
+            this.mcpPolicy = normalized;
         }
         return persist();
     }
@@ -1173,6 +1207,10 @@ public final class DatasheetRuntime implements AutoCloseable {
             if (overwrite || !updateCatalog.contains(update.id())) {
                 updateCatalog.register(update);
             }
+        }
+        if (incoming.mcpPolicy() != null && !incoming.mcpPolicy().isEmpty()
+                && (this.mcpPolicy == null || overwrite)) {
+            this.mcpPolicy = incoming.mcpPolicy();
         }
 
         Set<String> existingHookIds = hookRegistry.listAll().stream()

@@ -6,6 +6,7 @@ import { state } from "./state.js";
 import { copyText, escapeHtml, showBanner } from "./utils.js";
 import { apiJson, dsUrl, getCurrentDatasheetId } from "./api.js";
 import { updateSiteBadgeConnectionState } from "./connection.js";
+import { updatePendingChangesBadge } from "./pending-changes.js";
 import {
     resetPendingChanges,
     resetViewGridState,
@@ -358,6 +359,8 @@ export async function loadSiteInfo(options = {}) {
         toggleCap(els.addAppBtn, caps.canCreateApplication);
     }
     renderEngineVersionBadge(data);
+    updatePendingChangesBadge(data?.pendingChangesCount ?? 0);
+    els.appShell?.classList.toggle("is-core-only", Boolean(data?.coreOnly));
     updateSiteBadgeConnectionState();
     await renderSidebar(data);
     if (els.sqlSessionPanel && !els.sqlSessionPanel.classList.contains("hidden")) {

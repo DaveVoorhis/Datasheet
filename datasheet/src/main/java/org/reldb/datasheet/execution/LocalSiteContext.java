@@ -1,7 +1,6 @@
 package org.reldb.datasheet.execution;
 
 import lombok.Getter;
-import lombok.RequiredArgsConstructor;
 import org.reldb.datasheet.server.EngineVersion;
 import org.reldb.datasheet.catalog.JdbcDataService;
 import org.reldb.datasheet.peer.PeerSiteClient;
@@ -13,15 +12,16 @@ import org.reldb.datasheet.sdk.SemanticVersion;
 import org.reldb.datasheet.sdk.SiteContext;
 import org.reldb.datasheet.sdk.SiteResponse;
 import org.reldb.datasheet.sdk.TableMetadata;
+import org.reldb.datasheet.util.SqlReadOnlyGuard;
 
 import java.sql.SQLException;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
 /**
  * In-process {@link SiteContext} implementation backed directly by the host Site's services.
  */
-@RequiredArgsConstructor
 public class LocalSiteContext implements SiteContext {
 
     @Getter
@@ -32,7 +32,39 @@ public class LocalSiteContext implements SiteContext {
     private final DataProviderRegistry providerRegistry;
     private final GuardedMutationService mutationService;
     private final PeerSiteClient peerClient;
+    private final boolean dryRun;
     private volatile String activeTransactionId;
+
+    public LocalSiteContext(
+            String siteId,
+            String defaultDatasourceId,
+            JdbcDataService dataService,
+            ExternalDsDataService externalDsDataService,
+            DataProviderRegistry providerRegistry,
+            GuardedMutationService mutationService,
+            PeerSiteClient peerClient) {
+        this(siteId, defaultDatasourceId, dataService, externalDsDataService, providerRegistry,
+                mutationService, peerClient, false);
+    }
+
+    public LocalSiteContext(
+            String siteId,
+            String defaultDatasourceId,
+            JdbcDataService dataService,
+            ExternalDsDataService externalDsDataService,
+            DataProviderRegistry providerRegistry,
+            GuardedMutationService mutationService,
+            PeerSiteClient peerClient,
+            boolean dryRun) {
+        this.siteId = siteId;
+        this.defaultDatasourceId = defaultDatasourceId;
+        this.dataService = dataService;
+        this.externalDsDataService = externalDsDataService;
+        this.providerRegistry = providerRegistry;
+        this.mutationService = mutationService;
+        this.peerClient = peerClient;
+        this.dryRun = dryRun;
+    }
 
     @Override
     public Optional<SemanticVersion> getEngineVersion() {
@@ -46,6 +78,9 @@ public class LocalSiteContext implements SiteContext {
 
     @Override
     public QueryResult executeQuery(String datasourceId, String sql, Object... params) {
+        if (dryRun) {
+            SqlReadOnlyGuard.assertReadOnly(sql, "Dry-run hooks only permit read-only SQL queries");
+        }
         if (datasourceId != null && datasourceId.toLowerCase().startsWith("ds:") && externalDsDataService != null) {
             return externalDsDataService.executeQuery(datasourceId, sql, params);
         }
@@ -85,6 +120,9 @@ public class LocalSiteContext implements SiteContext {
 
     @Override
     public ActionResponse insertRow(String datasourceId, String tableName, Map<String, Object> values) {
+        if (dryRun) {
+            return ActionResponse.reject("Dry-run mode prohibits side-effect mutations inside hooks");
+        }
         try {
             GuardedMutationService.MutationResult result =
                     mutationService.insertRow(datasourceId, tableName, values, activeTransactionId);
@@ -101,6 +139,9 @@ public class LocalSiteContext implements SiteContext {
 
     @Override
     public ActionResponse updateRow(String datasourceId, String tableName, String rowKey, Map<String, Object> updates) {
+        if (dryRun) {
+            return ActionResponse.reject("Dry-run mode prohibits side-effect mutations inside hooks");
+        }
         try {
             GuardedMutationService.MutationResult result =
                     mutationService.updateRow(datasourceId, tableName, rowKey, updates, null, activeTransactionId);
@@ -117,6 +158,9 @@ public class LocalSiteContext implements SiteContext {
 
     @Override
     public ActionResponse deleteRow(String datasourceId, String tableName, String rowKey) {
+        if (dryRun) {
+            return ActionResponse.reject("Dry-run mode prohibits side-effect mutations inside hooks");
+        }
         try {
             GuardedMutationService.MutationResult result =
                     mutationService.deleteRow(datasourceId, tableName, rowKey, activeTransactionId);
@@ -128,11 +172,17 @@ public class LocalSiteContext implements SiteContext {
 
     @Override
     public SiteResponse callRemoteSite(String siteUri, String function, Object payload) {
+        if (dryRun) {
+            return SiteResponse.failure(403, "Dry-run mode prohibits mutating remote calls");
+        }
         return peerClient.invokeFunction(siteUri, function, payload);
     }
 
     @Override
     public SiteResponse callEndpoint(String method, String siteUri, Map<String, String> queryParams, Object payload) {
+        if (dryRun && isMutatingMethod(method)) {
+            return SiteResponse.failure(403, "Dry-run mode prohibits non-GET remote endpoint calls");
+        }
         return peerClient.callEndpoint(method, siteUri, queryParams, null, payload, activeTransactionId);
     }
 
@@ -143,7 +193,23 @@ public class LocalSiteContext implements SiteContext {
             Map<String, String> queryParams,
             Map<String, String> headers,
             Object payload) {
+        if (dryRun && isMutatingMethod(method)) {
+            return SiteResponse.failure(403, "Dry-run mode prohibits non-GET remote endpoint calls");
+        }
         return peerClient.callEndpoint(method, siteUri, queryParams, headers, payload, activeTransactionId);
+    }
+
+    private static boolean isMutatingMethod(String method) {
+        if (method == null) {
+            return true;
+        }
+        String m = method.trim().toUpperCase(Locale.ROOT);
+        return !"GET".equals(m) && !"HEAD".equals(m);
+    }
+
+    @Override
+    public boolean isDryRun() {
+        return dryRun;
     }
 
     @Override

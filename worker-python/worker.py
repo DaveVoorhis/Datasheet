@@ -1632,7 +1632,8 @@ def make_handler(state: WorkerState):
                     auth = os.environ.get("DATASHEET_AUTH_TOKEN")
                 else:
                     auth = None
-            ctx = RestSiteContext(state.site_id, api_url, datasource_id, auth)
+            dry_run = (self.headers.get("X-Datasheet-Dry-Run") or "").strip().lower() == "true"
+            ctx = RestSiteContext(state.site_id, api_url, datasource_id, auth, dry_run=dry_run)
             if tx_id:
                 ctx.join_transaction(tx_id)
             return ctx

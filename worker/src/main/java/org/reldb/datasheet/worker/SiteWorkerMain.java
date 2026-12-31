@@ -258,6 +258,7 @@ public final class SiteWorkerMain {
                 String apiUrl = resolveSiteApiUrl(exchange, siteApiUrl);
                 String authToken = resolveBearerToken(exchange, apiUrl, configuredOrigin);
                 RestSiteContext ctx = new RestSiteContext(siteId, apiUrl, event.getDatasourceId(), authToken);
+                ctx.setDryRun("true".equalsIgnoreCase(exchange.getRequestHeaders().getFirst("X-Datasheet-Dry-Run")));
                 if (event.getTransactionId() != null) {
                     ctx.joinTransaction(event.getTransactionId());
                 }
@@ -294,6 +295,7 @@ public final class SiteWorkerMain {
                 String apiUrl = resolveSiteApiUrl(exchange, siteApiUrl);
                 String authToken = resolveBearerToken(exchange, apiUrl, configuredOrigin);
                 RestSiteContext ctx = new RestSiteContext(siteId, apiUrl, request.getDatasourceId(), authToken);
+                ctx.setDryRun("true".equalsIgnoreCase(exchange.getRequestHeaders().getFirst("X-Datasheet-Dry-Run")));
                 if (request.getTransactionId() != null) {
                     ctx.joinTransaction(request.getTransactionId());
                 }
@@ -332,6 +334,7 @@ public final class SiteWorkerMain {
                 String apiUrl = resolveSiteApiUrl(exchange, siteApiUrl);
                 String authToken = resolveBearerToken(exchange, apiUrl, configuredOrigin);
                 RestSiteContext ctx = new RestSiteContext(siteId, apiUrl, request.getDatasourceId(), authToken);
+                ctx.setDryRun("true".equalsIgnoreCase(exchange.getRequestHeaders().getFirst("X-Datasheet-Dry-Run")));
                 if (request.getTransactionId() != null) {
                     ctx.joinTransaction(request.getTransactionId());
                 }
@@ -385,6 +388,7 @@ public final class SiteWorkerMain {
                 String apiUrl = resolveSiteApiUrl(exchange, siteApiUrl);
                 String authToken = resolveBearerToken(exchange, apiUrl, configuredOrigin);
                 RestSiteContext ctx = new RestSiteContext(siteId, apiUrl, request.getDatasourceId(), authToken);
+                ctx.setDryRun("true".equalsIgnoreCase(exchange.getRequestHeaders().getFirst("X-Datasheet-Dry-Run")));
                 DatasheetTypeResponse response = withPluginContext(pluginContexts, typePlugin, ctx,
                         () -> typePlugin.handleType(request));
                 if (response == null) {
@@ -423,6 +427,7 @@ public final class SiteWorkerMain {
                 String apiUrl = resolveSiteApiUrl(exchange, siteApiUrl);
                 String authToken = resolveBearerToken(exchange, apiUrl, configuredOrigin);
                 RestSiteContext ctx = new RestSiteContext(siteId, apiUrl, request.getDatasourceId(), authToken);
+                ctx.setDryRun("true".equalsIgnoreCase(exchange.getRequestHeaders().getFirst("X-Datasheet-Dry-Run")));
                 if (request.getTransactionId() != null) {
                     ctx.joinTransaction(request.getTransactionId());
                 }
@@ -464,6 +469,7 @@ public final class SiteWorkerMain {
                 String apiUrl = resolveSiteApiUrl(exchange, siteApiUrl);
                 String authToken = resolveBearerToken(exchange, apiUrl, configuredOrigin);
                 RestSiteContext ctx = new RestSiteContext(siteId, apiUrl, request.getDatasourceId(), authToken);
+                ctx.setDryRun("true".equalsIgnoreCase(exchange.getRequestHeaders().getFirst("X-Datasheet-Dry-Run")));
                 if (request.getTransactionId() != null) {
                     ctx.joinTransaction(request.getTransactionId());
                 }
@@ -781,6 +787,7 @@ public final class SiteWorkerMain {
         @Override public ActionResponse deleteRow(String ds, String tableName, String rowKey) { return current().deleteRow(ds, tableName, rowKey); }
         @Override public SiteResponse callRemoteSite(String siteUri, String function, Object payload) { return current().callRemoteSite(siteUri, function, payload); }
         @Override public SiteResponse callEndpoint(String method, String siteUri, Map<String, String> queryParams, Object payload) { return current().callEndpoint(method, siteUri, queryParams, payload); }
+        @Override public boolean isDryRun() { return current().isDryRun(); }
         @Override public void joinTransaction(String txId) { current().joinTransaction(txId); }
         @Override public Optional<String> getActiveTransactionId() { return current().getActiveTransactionId(); }
     }

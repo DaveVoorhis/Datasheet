@@ -30,6 +30,8 @@ public final class SystemSchemas {
     public static final String TABLE_PEERS = "Peers";
     public static final String TABLE_TRANSACTIONS = "Transactions";
     public static final String TABLE_TYPES = "Types";
+    public static final String TABLE_MCP_AUDIT = "Mcp_Audit";
+    public static final String TABLE_PENDING_CHANGES = "Pending_Changes";
 
     public static List<String> virtualTables() {
         return List.of(
@@ -42,7 +44,9 @@ public final class SystemSchemas {
                 TABLE_EXPOSED_RESOURCES,
                 TABLE_PEERS,
                 TABLE_TRANSACTIONS,
-                TABLE_TYPES);
+                TABLE_TYPES,
+                TABLE_MCP_AUDIT,
+                TABLE_PENDING_CHANGES);
     }
 
     public static String canonicalizeTableName(String tableName) {
@@ -64,7 +68,9 @@ public final class SystemSchemas {
                 || TABLE_DATASOURCES.equals(canonical)
                 || TABLE_REST_OPERATIONS.equals(canonical)
                 || TABLE_TRANSACTIONS.equals(canonical)
-                || TABLE_TYPES.equals(canonical);
+                || TABLE_TYPES.equals(canonical)
+                || TABLE_MCP_AUDIT.equals(canonical)
+                || TABLE_PENDING_CHANGES.equals(canonical);
     }
 
     public static TableMetadata schemaFor(String tableName, List<PluginMetadata> attachedPlugins) {
@@ -216,6 +222,51 @@ public final class SystemSchemas {
                             new ColumnMetadata("sourceSiteId", "STRING", DatasheetType.STRING, true, false, false, 128, null),
                             new ColumnMetadata("sourceUri", "STRING", DatasheetType.STRING, true, false, false, 255, null),
                             new ColumnMetadata("description", "STRING", DatasheetType.STRING, true, false, false, 255, null)),
+                    plugins,
+                    false);
+            case TABLE_MCP_AUDIT -> new TableMetadata(
+                    SYSTEM_DATASOURCE_ID,
+                    TABLE_MCP_AUDIT,
+                    "SYSTEM_VIRTUAL",
+                    List.of("event_id"),
+                    List.of(
+                            new ColumnMetadata("event_id", "STRING", DatasheetType.STRING, false, true, false, 64, null),
+                            new ColumnMetadata("timestamp_utc", "STRING", DatasheetType.STRING, false, false, false, 64, null),
+                            new ColumnMetadata("transport", "ENUM", DatasheetType.STRING, false, false, false, 16, null),
+                            new ColumnMetadata("site_id", "STRING", DatasheetType.STRING, true, false, false, 128, null),
+                            new ColumnMetadata("datasheet_id", "STRING", DatasheetType.STRING, true, false, false, 128, null),
+                            new ColumnMetadata("principal", "STRING", DatasheetType.STRING, true, false, false, 255, null),
+                            new ColumnMetadata("client_name", "STRING", DatasheetType.STRING, true, false, false, 255, null),
+                            new ColumnMetadata("tool_name", "STRING", DatasheetType.STRING, false, false, false, 128, null),
+                            new ColumnMetadata("target_uri", "STRING", DatasheetType.STRING, true, false, false, 1024, null),
+                            new ColumnMetadata("arguments_redacted", "STRING", DatasheetType.STRING, true, false, false, 4096, null),
+                            new ColumnMetadata("hook_status", "ENUM", DatasheetType.STRING, false, false, false, 32, null),
+                            new ColumnMetadata("hook_message", "STRING", DatasheetType.STRING, true, false, false, 2048, null),
+                            new ColumnMetadata("outcome", "ENUM", DatasheetType.STRING, false, false, false, 32, null),
+                            new ColumnMetadata("duration_ms", "INTEGER", DatasheetType.INTEGER, false, false, false, null, null)),
+                    plugins,
+                    false);
+            case TABLE_PENDING_CHANGES -> new TableMetadata(
+                    SYSTEM_DATASOURCE_ID,
+                    TABLE_PENDING_CHANGES,
+                    "SYSTEM_VIRTUAL",
+                    List.of("change_id"),
+                    List.of(
+                            new ColumnMetadata("change_id", "STRING", DatasheetType.STRING, false, true, false, 64, null),
+                            new ColumnMetadata("status", "ENUM", DatasheetType.STRING, false, false, false, 32, null),
+                            new ColumnMetadata("created_at", "STRING", DatasheetType.STRING, false, false, false, 64, null),
+                            new ColumnMetadata("expires_at", "STRING", DatasheetType.STRING, true, false, false, 64, null),
+                            new ColumnMetadata("proposed_by", "STRING", DatasheetType.STRING, true, false, false, 255, null),
+                            new ColumnMetadata("client_name", "STRING", DatasheetType.STRING, true, false, false, 255, null),
+                            new ColumnMetadata("transport", "ENUM", DatasheetType.STRING, true, false, false, 16, null),
+                            new ColumnMetadata("target_uri", "STRING", DatasheetType.STRING, true, false, false, 1024, null),
+                            new ColumnMetadata("operation_count", "INTEGER", DatasheetType.INTEGER, false, false, false, null, null),
+                            new ColumnMetadata("summary", "STRING", DatasheetType.STRING, true, false, false, 1024, null),
+                            new ColumnMetadata("hook_status", "ENUM", DatasheetType.STRING, true, false, false, 32, null),
+                            new ColumnMetadata("hook_message", "STRING", DatasheetType.STRING, true, false, false, 2048, null),
+                            new ColumnMetadata("reviewed_by", "STRING", DatasheetType.STRING, true, false, false, 255, null),
+                            new ColumnMetadata("reviewed_at", "STRING", DatasheetType.STRING, true, false, false, 64, null),
+                            new ColumnMetadata("review_reason", "STRING", DatasheetType.STRING, true, false, false, 1024, null)),
                     plugins,
                     false);
             default -> new TableMetadata(

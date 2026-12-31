@@ -90,11 +90,11 @@ public class DatasheetAndSiteTools implements McpToolModule {
         registrar.accept(new ToolSpec(
                 "switch_datasheet",
                 "Switch Active Datasheet",
-                "Persist the current Datasheet and switch the Cell workspace to another persisted Datasheet ID.",
+                "Switch the active MCP session to another persisted Datasheet ID.",
                 schema(Map.of(
                         "id", prop("string", "Target Datasheet ID to activate")
                 ), List.of("id")),
-                writeHints(false),
+                readOnlyHints(),
                 this::handleSwitchDatasheet));
 
         registrar.accept(new ToolSpec(
@@ -232,6 +232,10 @@ public class DatasheetAndSiteTools implements McpToolModule {
         if (!ctx.getDatasheetManager().exists(id)) {
             throw new IllegalArgumentException("Datasheet not found: " + id);
         }
+        if (ctx.isAuthEnabled() && !ctx.getIamService().hasAnyDatasheetReadAccess(
+                ctx.getIamService().currentPrincipalOrDefault(), id)) {
+            throw new SecurityException("Forbidden: missing read access to datasheet '" + id + "'");
+        }
         ctx.setSessionDatasheetId(id);
         DatasheetManifest target = ctx.getDatasheetManager().getOrLoadRuntime(id).getManifest();
         return Map.of(
@@ -268,13 +272,14 @@ public class DatasheetAndSiteTools implements McpToolModule {
                 ctx.getProgrammaticCatalog() != null ? ctx.getProgrammaticCatalog().listSummaries() : List.of());
         info.put("fileDatasources",
                 ctx.getFileCatalog() != null ? ctx.getFileCatalog().listSummaries() : List.of());
-        if (ctx.getFormService() != null) {
+        boolean coreOnly = config.coreOnly();
+        if (!coreOnly && ctx.getFormService() != null) {
             info.put("forms", ctx.getFormService().listForms());
         }
-        if (ctx.getApplicationService() != null) {
+        if (!coreOnly && ctx.getApplicationService() != null) {
             info.put("applications", ctx.getApplicationService().listApplications());
         }
-        if (ctx.getReportService() != null) {
+        if (!coreOnly && ctx.getReportService() != null) {
             info.put("reports", ctx.getReportService().listReports());
         }
         if (config.standaloneAppId() != null) {
@@ -446,7 +451,8 @@ public class DatasheetAndSiteTools implements McpToolModule {
             }
         }
 
-        if (ctx.getFormService() != null) {
+        boolean coreOnly = ctx.getConfig() != null && ctx.getConfig().coreOnly();
+        if (!coreOnly && ctx.getFormService() != null) {
             List<FormDefinition> forms = ctx.getFormService().listForms();
             Map<String, Object> formsItem = new LinkedHashMap<>();
             formsItem.put("id", FormSchemas.FORMS_DATASOURCE_ID);
@@ -480,7 +486,7 @@ public class DatasheetAndSiteTools implements McpToolModule {
             }
         }
 
-        if (ctx.getApplicationService() != null) {
+        if (!coreOnly && ctx.getApplicationService() != null) {
             List<ApplicationDefinition> apps = ctx.getApplicationService().listApplications();
             Map<String, Object> appsItem = new LinkedHashMap<>();
             appsItem.put("id", ApplicationSchemas.APPLICATIONS_DATASOURCE_ID);
@@ -514,7 +520,7 @@ public class DatasheetAndSiteTools implements McpToolModule {
             }
         }
 
-        if (ctx.getReportService() != null) {
+        if (!coreOnly && ctx.getReportService() != null) {
             List<ReportDefinition> reports = ctx.getReportService().listReports();
             Map<String, Object> reportsItem = new LinkedHashMap<>();
             reportsItem.put("id", ReportSchemas.REPORTS_DATASOURCE_ID);
@@ -571,7 +577,7 @@ public class DatasheetAndSiteTools implements McpToolModule {
         out.put("siteId", siteId);
         out.put("datasheetId", dsId);
         out.put("datasources", items);
-        if (ctx.getFormService() != null) {
+        if (!coreOnly && ctx.getFormService() != null) {
             List<Map<String, Object>> formSummaries = ctx.getFormService().listForms().stream().map(f -> {
                 Map<String, Object> m = new LinkedHashMap<>();
                 m.put("id", f.id());

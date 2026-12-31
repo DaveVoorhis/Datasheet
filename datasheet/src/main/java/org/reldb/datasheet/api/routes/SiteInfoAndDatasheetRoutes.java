@@ -10,6 +10,8 @@ import org.reldb.datasheet.catalog.DatasourceConfig;
 import org.reldb.datasheet.form.FormDefinition;
 import org.reldb.datasheet.iam.IamPrincipal;
 import org.reldb.datasheet.iam.IamResourceType;
+import org.reldb.datasheet.mcp.McpPolicyConfig;
+import org.reldb.datasheet.mcp.McpServerContext;
 import org.reldb.datasheet.mcp.McpServerService;
 import org.reldb.datasheet.sdk.SdkVersion;
 import org.reldb.datasheet.server.EngineVersion;
@@ -85,10 +87,20 @@ public class SiteInfoAndDatasheetRoutes implements RouteModule {
         info.put("authEnabled", s.iamService.isAuthEnabled());
         info.put("iam", s.iamService.statusSummary(principal));
         info.put("workers", s.workerPool.listAll());
-        info.put("mcp", Map.of(
-                "streamableHttp", "/mcp",
-                "sse", "/mcp/sse",
-                "protocolVersion", McpServerService.PROTOCOL_VERSION));
+        Map<String, Object> mcpInfo = new LinkedHashMap<>();
+        mcpInfo.put("streamableHttp", "/mcp");
+        mcpInfo.put("sse", "/mcp/sse");
+        mcpInfo.put("protocolVersion", McpServerService.PROTOCOL_VERSION);
+        mcpInfo.put("profile", s.config.mcpPolicy().profile() != null
+                ? s.config.mcpPolicy().profile().wireName() : "auto");
+        if (!s.config.mcpPolicy().allowTools().isEmpty()) {
+            mcpInfo.put("allowTools", s.config.mcpPolicy().allowTools());
+        }
+        if (!s.config.mcpPolicy().denyTools().isEmpty()) {
+            mcpInfo.put("denyTools", s.config.mcpPolicy().denyTools());
+        }
+        info.put("mcp", mcpInfo);
+        info.put("coreOnly", s.config.coreOnly());
         JsonSupport.sendJsonWithEtag(ctx, 200, info, "no-cache", "Authorization");
     }
 
@@ -145,12 +157,18 @@ public class SiteInfoAndDatasheetRoutes implements RouteModule {
                 .filter(d -> s.canReadDatasource(String.valueOf(d.get("datasourceId")))).toList();
         List<Map<String, Object>> filteredFiles = fileSummaries.stream()
                 .filter(d -> s.canReadDatasource(String.valueOf(d.get("datasourceId")))).toList();
-        List<FormDefinition> visibleForms = rt.getFormCatalog().listForms().stream()
-                .filter(f -> s.canReadResource(IamResourceType.FORM, f.id())).toList();
-        List<Map<String, Object>> visibleApps = s.buildApplicationSummaries(rt).stream()
-                .filter(a -> s.canReadResource(IamResourceType.APPLICATION, String.valueOf(a.get("id")))).toList();
-        List<Map<String, Object>> visibleReports = s.buildReportSummaries(rt).stream()
-                .filter(r -> s.canReadResource(IamResourceType.REPORT, String.valueOf(r.get("id")))).toList();
+        List<FormDefinition> visibleForms = s.config.coreOnly()
+                ? List.of()
+                : rt.getFormCatalog().listForms().stream()
+                        .filter(f -> s.canReadResource(IamResourceType.FORM, f.id())).toList();
+        List<Map<String, Object>> visibleApps = s.config.coreOnly()
+                ? List.of()
+                : s.buildApplicationSummaries(rt).stream()
+                        .filter(a -> s.canReadResource(IamResourceType.APPLICATION, String.valueOf(a.get("id")))).toList();
+        List<Map<String, Object>> visibleReports = s.config.coreOnly()
+                ? List.of()
+                : s.buildReportSummaries(rt).stream()
+                        .filter(r -> s.canReadResource(IamResourceType.REPORT, String.valueOf(r.get("id")))).toList();
 
         info.put("datasources", sqlDs);
         info.put("restDatasources", restDs);
@@ -182,10 +200,18 @@ public class SiteInfoAndDatasheetRoutes implements RouteModule {
         info.put("datasourceRenames", rt.listDatasourceRenames());
         info.put("endpoints", rt.getEndpointRegistry().listAll());
         info.put("openapiUrl", dsBasePath + "/api/v1/endpoints/openapi.json");
-        info.put("mcp", Map.of(
-                "streamableHttp", dsBasePath + "/mcp",
-                "sse", dsBasePath + "/mcp/sse",
-                "protocolVersion", McpServerService.PROTOCOL_VERSION));
+        Map<String, Object> mcpInfo = new LinkedHashMap<>();
+        mcpInfo.put("streamableHttp", dsBasePath + "/mcp");
+        mcpInfo.put("sse", dsBasePath + "/mcp/sse");
+        mcpInfo.put("protocolVersion", McpServerService.PROTOCOL_VERSION);
+        mcpInfo.put("effectiveProfile", s.mcpService.resolvePolicyForDatasheet(
+                rt.getId(), McpServerContext.TransportKind.HTTP, true).effectiveProfile().wireName());
+        if (rt.getMcpPolicy() != null && !rt.getMcpPolicy().isEmpty()) {
+            mcpInfo.put("mcpPolicy", rt.getMcpPolicy().toSummaryMap());
+        }
+        info.put("mcp", mcpInfo);
+        info.put("coreOnly", s.config.coreOnly());
+        info.put("pendingChangesCount", rt.getPendingChangeService().countPending());
         info.put("streaming", Map.of(
                 "sse", dsBasePath + "/stream/events",
                 "websocket", dsBasePath + "/ws/grid",
@@ -317,7 +343,17 @@ public class SiteInfoAndDatasheetRoutes implements RouteModule {
             String description = body.has("description") ? body.get("description").asText("") : null;
             boolean hasCodeDir = body.has("codeDir");
             String codeDir = hasCodeDir ? (body.get("codeDir").isNull() ? null : body.get("codeDir").asText("")) : null;
-            DatasheetManifest updated = s.datasheetManager.updateMetadata(id, name, description, codeDir, hasCodeDir);
+            boolean hasMcpPolicy = body.has("mcpPolicy");
+            McpPolicyConfig mcpPolicy = null;
+            if (hasMcpPolicy && !body.get("mcpPolicy").isNull()) {
+                if (!body.get("mcpPolicy").isObject()) {
+                    JsonSupport.sendError(ctx, 400, "mcpPolicy must be a JSON object or null");
+                    return;
+                }
+                mcpPolicy = JsonSupport.MAPPER.treeToValue(body.get("mcpPolicy"), McpPolicyConfig.class);
+            }
+            DatasheetManifest updated = s.datasheetManager.updateMetadata(
+                    id, name, description, codeDir, hasCodeDir, mcpPolicy, hasMcpPolicy);
             JsonSupport.sendJson(ctx, 200, Map.of("status", "updated", "datasheet", updated.redactedCopy()));
         } catch (DatasheetNotFoundException e) {
             JsonSupport.sendError(ctx, 404, e.getMessage());

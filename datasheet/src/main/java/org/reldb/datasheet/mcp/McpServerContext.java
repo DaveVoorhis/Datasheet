@@ -38,6 +38,7 @@ import org.reldb.datasheet.lookup.LookupService;
 import org.reldb.datasheet.migration.LiquibaseMigrationService;
 import org.reldb.datasheet.migrator.DatabaseMigratorService;
 import org.reldb.datasheet.peer.SiteRegistry;
+import org.reldb.datasheet.pending.PendingChangeService;
 import org.reldb.datasheet.programmatic.ProgrammaticDataService;
 import org.reldb.datasheet.programmatic.ProgrammaticDatasourceCatalog;
 import org.reldb.datasheet.provider.DataProviderRegistry;
@@ -89,10 +90,30 @@ public class McpServerContext {
         }
     }
 
-    public record SessionState(AtomicReference<String> selectedDatasheetId, boolean fixedDatasheet) {
+    public enum TransportKind {
+        STDIO,
+        HTTP,
+        SSE
+    }
+
+    public record SessionState(
+            AtomicReference<String> selectedDatasheetId,
+            boolean fixedDatasheet,
+            TransportKind transport,
+            AtomicReference<String> clientName) {
+
+        public SessionState {
+            transport = transport == null ? TransportKind.HTTP : transport;
+            clientName = clientName == null ? new AtomicReference<>() : clientName;
+        }
+
         public String currentDatasheetId(DatasheetManager dm) {
             String sel = selectedDatasheetId == null ? null : selectedDatasheetId.get();
             return (sel != null && !sel.isBlank()) ? sel : dm.getDefaultDatasheetId();
+        }
+
+        public String currentClientName() {
+            return clientName == null ? null : clientName.get();
         }
     }
 
@@ -200,6 +221,33 @@ public class McpServerContext {
     public ReportCodeBehindService getReportCodeBehindService() { return getRuntime().getReportCodeBehindService(); }
     public UpdateCatalog getUpdateCatalog() { return getRuntime().getUpdateCatalog(); }
     public UpdateService getUpdateService() { return getRuntime().getUpdateService(); }
+    public PendingChangeService getPendingChangeService() { return getRuntime().getPendingChangeService(); }
+
+    public boolean isApprovalRequired() {
+        boolean authEnabled = isAuthEnabled();
+        java.util.Set<String> roles = java.util.Set.of();
+        if (authEnabled && iamService != null) {
+            roles = iamService.resolveEffectiveRoles(iamService.currentPrincipalOrDefault());
+        }
+        McpPolicyConfig sitePolicy = config != null ? config.mcpPolicy() : null;
+        if (sitePolicy != null && sitePolicy.isApprovalRequired(authEnabled, roles)) {
+            return true;
+        }
+        McpPolicyConfig dsPolicy = getRuntime().getMcpPolicy();
+        return dsPolicy != null && dsPolicy.isApprovalRequired(authEnabled, roles);
+    }
+
+    public String currentPrincipalSubject() {
+        if (iamService == null) {
+            return "anonymous";
+        }
+        try {
+            var p = iamService.currentPrincipalOrDefault();
+            return (p == null || p.subject() == null || p.subject().isBlank()) ? "anonymous" : p.subject();
+        } catch (Exception e) {
+            return "anonymous";
+        }
+    }
 
     public void requireAdmin() {
         if (iamService != null) {
@@ -245,7 +293,7 @@ public class McpServerContext {
         try {
             GridDataProvider provider = getProviderRegistry().resolve(dsId);
             return provider.canonicalizeDatasourceId(dsId);
-        } catch (Exception ignored) {
+        } catch (IllegalArgumentException ignored) {
             return dsId;
         }
     }

@@ -713,7 +713,8 @@ function startWorker() {
         if (!auth && configuredOrigin && originOf(apiUrl) === configuredOrigin) {
             auth = process.env.DATASHEET_AUTH_TOKEN || null;
         }
-        const ctx = new RestSiteContext(siteId, apiUrl, datasourceId, auth || null);
+        const dryRun = String(req.headers["x-datasheet-dry-run"] || "").toLowerCase() === "true";
+        const ctx = new RestSiteContext(siteId, apiUrl, datasourceId, auth || null, dryRun);
         if (txId) {
             ctx.joinTransaction(txId);
         }

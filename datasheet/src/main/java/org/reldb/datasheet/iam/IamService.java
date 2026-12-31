@@ -635,6 +635,10 @@ public class IamService implements AutoCloseable {
         if (principal.admin()) {
             return true;
         }
+        // site:system/Mcp_Audit requires explicit TABLE:site:system:Mcp_Audit:<action> for non-admins.
+        if (isMcpAuditTable(ds, tbl)) {
+            return hasExplicitMcpAuditPermission(principal, act);
+        }
         // System/control-plane datasources cannot be mutated via wildcard policies by non-admins.
         if (isSystemControlPlaneDatasource(ds) && isWriteAction(act)) {
             return false;
@@ -645,6 +649,55 @@ public class IamService implements AutoCloseable {
         // 2. Check embedded JWT permissions/scopes: table:<ds>:<table>:<action> or datasource:<ds>:<action>
         return matchesClaimPermission(principal, "table", target, act)
                 || matchesClaimPermission(principal, "datasource", ds, dsMappedAction);
+    }
+
+    public void recordMcpAudit(org.reldb.datasheet.mcp.McpAuditRecord record) {
+        if (repository != null && record != null) {
+            repository.recordMcpAuditSync(record);
+        }
+    }
+
+    private static boolean isMcpAuditTable(String ds, String tbl) {
+        return ("site:system".equalsIgnoreCase(ds) || "cell:system".equalsIgnoreCase(ds))
+                && "Mcp_Audit".equalsIgnoreCase(tbl);
+    }
+
+    private boolean hasExplicitMcpAuditPermission(IamPrincipal principal, String action) {
+        PolicySnapshot snap = currentSnapshot();
+        long now = System.currentTimeMillis();
+        String activeDs = safeActiveDatasheetId();
+        boolean allowed = false;
+        for (IamPermission perm : snap.permissions()) {
+            if (perm.isExpired(now)) {
+                continue;
+            }
+            if (!"*".equals(perm.datasheetId()) && !perm.datasheetId().equalsIgnoreCase(activeDs)) {
+                continue;
+            }
+            if (perm.resourceType() != IamResourceType.TABLE) {
+                continue;
+            }
+            String rid = perm.resourceId();
+            if (rid == null
+                    || (!"site:system:Mcp_Audit".equalsIgnoreCase(rid.trim())
+                        && !"cell:system:Mcp_Audit".equalsIgnoreCase(rid.trim()))) {
+                continue;
+            }
+            if (!matchesPrincipal(principal, perm, snap)) {
+                continue;
+            }
+            if (!matchesAction(perm.actions(), action, true)) {
+                continue;
+            }
+            if (perm.effect() == IamPermission.Effect.DENY) {
+                return false;
+            }
+            allowed = true;
+        }
+        return allowed
+                || principal.permissions().stream().anyMatch(raw ->
+                        raw != null && (raw.equalsIgnoreCase("table:site:system:Mcp_Audit:" + action)
+                                || raw.equalsIgnoreCase("table:cell:system:Mcp_Audit:" + action)));
     }
 
     private static String mapTableActionToDatasourceAction(String tableAction) {
@@ -740,6 +793,729 @@ public class IamService implements AutoCloseable {
             return true;
         }
         return matchesClaimPermission(principal, "plugin", name, act);
+    }
+
+    public record PrincipalAccessSummary(
+            boolean authenticated,
+            boolean admin,
+            boolean canReadAnyDatasheet,
+            boolean canReadAnyData,
+            boolean canInsertAnyData,
+            boolean canUpdateAnyData,
+            boolean canDeleteAnyData,
+            boolean canAlterAnySchema,
+            boolean canDeleteAnyDatasource,
+            boolean canReadAnyView,
+            boolean canWriteAnyView,
+            boolean canAlterAnyView,
+            boolean canReadAnyUpdate,
+            boolean canExecuteAnyUpdate,
+            boolean canAlterAnyUpdate,
+            boolean canReadAnyForm,
+            boolean canWriteAnyForm,
+            boolean canAlterAnyForm,
+            boolean canReadAnyReport,
+            boolean canAlterAnyReport,
+            boolean canReadAnyApp,
+            boolean canAlterAnyApp,
+            boolean canInvokeAnyEndpoint,
+            boolean canReadAnyGit) {
+
+        public boolean canWriteAnyData() {
+            return canInsertAnyData || canUpdateAnyData || canDeleteAnyData;
+        }
+
+        public static final PrincipalAccessSummary FULL_ADMIN = new PrincipalAccessSummary(
+                true, true, true, true, true, true, true, true, true, true, true, true,
+                true, true, true, true, true, true, true, true, true, true, true, true);
+
+        public static final PrincipalAccessSummary UNAUTHENTICATED = new PrincipalAccessSummary(
+                false, false, false, false, false, false, false, false, false, false, false, false,
+                false, false, false, false, false, false, false, false, false, false, false, false);
+    }
+
+    /**
+     * Summarizes a principal's effective RBAC capabilities within {@code datasheetId} without
+     * emitting {@code ACCESS_DENIED} audit events. Honors explicit {@code DENY} rules over {@code ALLOW}.
+     */
+    public Set<String> resolveEffectiveRoles(IamPrincipal principal) {
+        Set<String> resolved = new LinkedHashSet<>();
+        if (principal == null) {
+            return resolved;
+        }
+        PolicySnapshot snap = currentSnapshot();
+        if (principal.roles() != null) {
+            for (String rawRole : principal.roles()) {
+                if (rawRole == null || rawRole.isBlank()) {
+                    continue;
+                }
+                String clean = rawRole.trim();
+                if (clean.startsWith("role:")) {
+                    clean = clean.substring("role:".length()).trim();
+                }
+                if (!clean.isEmpty()) {
+                    resolved.add(clean);
+                }
+            }
+        }
+        if (!"api-token".equals(principal.authMethod())) {
+            String matchedUserId = null;
+            if (principal.userId() != null && snap.usersById().containsKey(principal.userId())) {
+                matchedUserId = principal.userId();
+            } else {
+                String subject = principal.subject();
+                String email = principal.email();
+                for (IamUser user : snap.usersById().values()) {
+                    if (user.status() != IamUser.Status.ACTIVE) {
+                        continue;
+                    }
+                    boolean matchSubject = subject != null && !subject.isBlank()
+                            && user.username() != null && user.username().equalsIgnoreCase(subject.trim());
+                    boolean matchEmail = email != null && !email.isBlank()
+                            && user.email() != null && user.email().equalsIgnoreCase(email.trim());
+                    if (matchSubject || matchEmail) {
+                        matchedUserId = user.id();
+                        break;
+                    }
+                }
+            }
+            if (matchedUserId != null) {
+                IamUser tracked = snap.usersById().get(matchedUserId);
+                if (tracked == null || tracked.status() == IamUser.Status.ACTIVE) {
+                    Set<String> dbRoles = snap.activeRoleNamesByUserId().get(matchedUserId);
+                    if (dbRoles != null) {
+                        resolved.addAll(dbRoles);
+                    }
+                }
+            }
+        }
+        // Add bidirectional role ID <-> role name mappings from snapshot
+        Set<String> expanded = new LinkedHashSet<>(resolved);
+        for (String role : resolved) {
+            String mappedName = snap.roleNameById().get(role);
+            if (mappedName != null && !mappedName.isBlank()) {
+                expanded.add(mappedName);
+            }
+            for (Map.Entry<String, String> e : snap.roleNameById().entrySet()) {
+                if (e.getValue() != null && e.getValue().equalsIgnoreCase(role)) {
+                    expanded.add(e.getKey());
+                }
+            }
+        }
+        return Collections.unmodifiableSet(expanded);
+    }
+
+    public PrincipalAccessSummary summarizePrincipalAccess(IamPrincipal principal, String datasheetId) {
+        if (!authEnabled || isAdmin(principal)) {
+            return PrincipalAccessSummary.FULL_ADMIN;
+        }
+        if (principal == null || !principal.authenticated() || isUserInactiveIfTracked(principal)) {
+            return PrincipalAccessSummary.UNAUTHENTICATED;
+        }
+        String dsScope = (datasheetId == null || datasheetId.isBlank()) ? safeActiveDatasheetId() : datasheetId.trim();
+        return DatasheetContext.withDatasheetId(dsScope, () -> {
+            PolicySnapshot snap = currentSnapshot();
+            long now = System.currentTimeMillis();
+
+            boolean canReadAnyDatasheet = hasAnyDatasheetReadAccess(principal, dsScope);
+            boolean canReadAnyData = false;
+            boolean canInsertAnyData = false;
+            boolean canUpdateAnyData = false;
+            boolean canDeleteAnyData = false;
+            boolean canAlterAnySchema = false;
+            boolean canDeleteAnyDatasource = false;
+            boolean canReadAnyView = false;
+            boolean canWriteAnyView = false;
+            boolean canAlterAnyView = false;
+            boolean canReadAnyUpdate = false;
+            boolean canExecuteAnyUpdate = false;
+            boolean canAlterAnyUpdate = false;
+            boolean canReadAnyForm = false;
+            boolean canWriteAnyForm = false;
+            boolean canAlterAnyForm = false;
+            boolean canReadAnyReport = false;
+            boolean canAlterAnyReport = false;
+            boolean canReadAnyApp = false;
+            boolean canAlterAnyApp = false;
+            boolean canInvokeAnyEndpoint = false;
+            boolean canReadAnyGit = false;
+
+            Set<String> deniedTargets = new LinkedHashSet<>();
+            List<IamPermission> allowRules = new ArrayList<>();
+            for (IamPermission perm : snap.permissions()) {
+                if (perm.isExpired(now)) {
+                    continue;
+                }
+                if (!"*".equals(perm.datasheetId()) && !perm.datasheetId().equalsIgnoreCase(dsScope)) {
+                    continue;
+                }
+                if (!matchesPrincipal(principal, perm, snap)) {
+                    continue;
+                }
+                if (perm.effect() == IamPermission.Effect.DENY) {
+                    if (perm.resourceType() == IamResourceType.ALL && "*".equals(perm.resourceId())) {
+                        for (String act : perm.actions()) {
+                            deniedTargets.add("*:*:" + act.toLowerCase(Locale.ROOT));
+                        }
+                    } else {
+                        for (String act : perm.actions()) {
+                            deniedTargets.add(perm.resourceType().name() + ":" + perm.resourceId().toLowerCase(Locale.ROOT)
+                                    + ":" + act.toLowerCase(Locale.ROOT));
+                        }
+                    }
+                } else {
+                    allowRules.add(perm);
+                }
+            }
+
+            boolean globalDenyRead = isExplicitlyDenied(deniedTargets, IamResourceType.DATASOURCE, "*", "read")
+                    || deniedTargets.contains("*:*:read") || deniedTargets.contains("*:*:*");
+
+            for (IamPermission perm : allowRules) {
+                IamResourceType rt = perm.resourceType();
+                String rid = perm.resourceId() == null ? "*" : perm.resourceId().trim();
+                String ridLower = rid.toLowerCase(Locale.ROOT);
+                Set<String> acts = perm.actions();
+
+                boolean allowRead = matchesAction(acts, "read", false);
+                boolean allowInsert = matchesAction(acts, "insert", false);
+                boolean allowUpdate = matchesAction(acts, "update", false);
+                boolean allowDeleteTable = matchesAction(acts, "delete", true);
+                boolean allowDeleteResource = matchesAction(acts, "delete", false);
+                boolean allowWrite = matchesAction(acts, "write", false);
+                boolean allowAlter = matchesAction(acts, "alter", false);
+                boolean allowInvoke = matchesAction(acts, "invoke", false);
+
+                if (rt == IamResourceType.ALL || rt == IamResourceType.DATASOURCE) {
+                    if (allowRead && !isExplicitlyDenied(deniedTargets, rt, rid, "read")
+                            && !isExplicitlyDenied(deniedTargets, IamResourceType.DATASOURCE, rid, "read")
+                            && !globalDenyRead) {
+                        canReadAnyData = true;
+                        canReadAnyDatasheet = true;
+                        if (ridLower.startsWith("git:") || "*".equals(ridLower)) {
+                            canReadAnyGit = true;
+                        }
+                    }
+                    if (!isSystemControlPlaneDatasource(rid)) {
+                        String tableGlobForDs = "*".equals(rid) ? "*" : (rid + ":*");
+                        if ((allowInsert || allowWrite) && !isExplicitlyDenied(deniedTargets, rt, rid, "insert")
+                                && !isExplicitlyDenied(deniedTargets, IamResourceType.DATASOURCE, rid, "write")) {
+                            canInsertAnyData = true;
+                        }
+                        if ((allowUpdate || allowWrite) && !isExplicitlyDenied(deniedTargets, rt, rid, "update")
+                                && !isExplicitlyDenied(deniedTargets, IamResourceType.DATASOURCE, rid, "write")) {
+                            canUpdateAnyData = true;
+                        }
+                        if (rt == IamResourceType.DATASOURCE) {
+                            if (allowWrite && !isExplicitlyDenied(deniedTargets, IamResourceType.DATASOURCE, rid, "write")
+                                    && !isExplicitlyDenied(deniedTargets, IamResourceType.TABLE, tableGlobForDs, "delete")) {
+                                canDeleteAnyData = true;
+                            }
+                        } else {
+                            if ((allowDeleteTable || allowWrite)
+                                    && !isExplicitlyDenied(deniedTargets, IamResourceType.TABLE, "*", "delete")
+                                    && !isExplicitlyDenied(deniedTargets, IamResourceType.DATASOURCE, rid, "write")) {
+                                canDeleteAnyData = true;
+                            }
+                        }
+                        if (allowAlter && !isExplicitlyDenied(deniedTargets, rt, rid, "alter")) {
+                            canAlterAnySchema = true;
+                        }
+                        if (allowDeleteResource && !isExplicitlyDenied(deniedTargets, rt, rid, "delete")) {
+                            canDeleteAnyDatasource = true;
+                        }
+                    }
+                }
+                if (rt == IamResourceType.ALL || rt == IamResourceType.TABLE) {
+                    int dsColon = ridLower.lastIndexOf(':');
+                    String dsPart = dsColon >= 0 ? ridLower.substring(0, dsColon) : "*";
+                    if (allowRead && !isExplicitlyDenied(deniedTargets, IamResourceType.TABLE, rid, "read")
+                            && !isExplicitlyDenied(deniedTargets, IamResourceType.DATASOURCE, dsPart, "read")
+                            && !globalDenyRead) {
+                        canReadAnyData = true;
+                        canReadAnyDatasheet = true;
+                        if (dsPart.startsWith("git:") || "*".equals(dsPart)) {
+                            canReadAnyGit = true;
+                        }
+                    }
+                    if (!isSystemControlPlaneDatasource(dsPart)) {
+                        if (allowInsert && !isExplicitlyDenied(deniedTargets, IamResourceType.TABLE, rid, "insert")
+                                && !isExplicitlyDenied(deniedTargets, IamResourceType.DATASOURCE, dsPart, "write")) {
+                            canInsertAnyData = true;
+                        }
+                        if (allowUpdate && !isExplicitlyDenied(deniedTargets, IamResourceType.TABLE, rid, "update")
+                                && !isExplicitlyDenied(deniedTargets, IamResourceType.DATASOURCE, dsPart, "write")) {
+                            canUpdateAnyData = true;
+                        }
+                        if (allowDeleteTable && !isExplicitlyDenied(deniedTargets, IamResourceType.TABLE, rid, "delete")
+                                && !isExplicitlyDenied(deniedTargets, IamResourceType.DATASOURCE, dsPart, "write")) {
+                            canDeleteAnyData = true;
+                        }
+                        if (allowAlter && !isExplicitlyDenied(deniedTargets, IamResourceType.TABLE, rid, "alter")) {
+                            canAlterAnySchema = true;
+                        }
+                    }
+                    if ("views".equals(dsPart) || "*".equals(dsPart)) {
+                        if (allowRead && !isExplicitlyDenied(deniedTargets, IamResourceType.TABLE, rid, "read")) {
+                            canReadAnyView = true;
+                        }
+                        if (allowWrite && !isExplicitlyDenied(deniedTargets, IamResourceType.TABLE, rid, "write")) {
+                            canWriteAnyView = true;
+                        }
+                    }
+                }
+                if (rt == IamResourceType.ALL || rt == IamResourceType.VIEW) {
+                    if (allowRead && !isExplicitlyDenied(deniedTargets, IamResourceType.VIEW, rid, "read")) {
+                        canReadAnyView = true;
+                        canReadAnyDatasheet = true;
+                    }
+                    if (allowWrite && !isExplicitlyDenied(deniedTargets, IamResourceType.VIEW, rid, "write")) {
+                        canWriteAnyView = true;
+                    }
+                    if ((allowAlter || allowDeleteResource) && !isExplicitlyDenied(deniedTargets, IamResourceType.VIEW, rid, "alter")) {
+                        canAlterAnyView = true;
+                    }
+                }
+                if (rt == IamResourceType.ALL || rt == IamResourceType.UPDATE) {
+                    if (allowRead && !isExplicitlyDenied(deniedTargets, IamResourceType.UPDATE, rid, "read")) {
+                        canReadAnyUpdate = true;
+                        canReadAnyDatasheet = true;
+                    }
+                    if (allowWrite && !isExplicitlyDenied(deniedTargets, IamResourceType.UPDATE, rid, "write")) {
+                        canExecuteAnyUpdate = true;
+                    }
+                    if ((allowAlter || allowDeleteResource) && !isExplicitlyDenied(deniedTargets, IamResourceType.UPDATE, rid, "alter")) {
+                        canAlterAnyUpdate = true;
+                    }
+                }
+                if (rt == IamResourceType.ALL || rt == IamResourceType.FORM) {
+                    if (allowRead && !isExplicitlyDenied(deniedTargets, IamResourceType.FORM, rid, "read")) {
+                        canReadAnyForm = true;
+                        canReadAnyDatasheet = true;
+                    }
+                    if (allowWrite && !isExplicitlyDenied(deniedTargets, IamResourceType.FORM, rid, "write")) {
+                        canWriteAnyForm = true;
+                    }
+                    if ((allowAlter || allowDeleteResource) && !isExplicitlyDenied(deniedTargets, IamResourceType.FORM, rid, "alter")) {
+                        canAlterAnyForm = true;
+                    }
+                }
+                if (rt == IamResourceType.ALL || rt == IamResourceType.REPORT) {
+                    if (allowRead && !isExplicitlyDenied(deniedTargets, IamResourceType.REPORT, rid, "read")) {
+                        canReadAnyReport = true;
+                        canReadAnyDatasheet = true;
+                    }
+                    if ((allowAlter || allowDeleteResource) && !isExplicitlyDenied(deniedTargets, IamResourceType.REPORT, rid, "alter")) {
+                        canAlterAnyReport = true;
+                    }
+                }
+                if (rt == IamResourceType.ALL || rt == IamResourceType.APPLICATION) {
+                    if (allowRead && !isExplicitlyDenied(deniedTargets, IamResourceType.APPLICATION, rid, "read")) {
+                        canReadAnyApp = true;
+                        canReadAnyDatasheet = true;
+                    }
+                    if ((allowAlter || allowDeleteResource) && !isExplicitlyDenied(deniedTargets, IamResourceType.APPLICATION, rid, "alter")) {
+                        canAlterAnyApp = true;
+                    }
+                }
+                if (rt == IamResourceType.ALL || rt == IamResourceType.ENDPOINT) {
+                    if (allowInvoke && !isExplicitlyDenied(deniedTargets, IamResourceType.ENDPOINT, rid, "invoke")) {
+                        canInvokeAnyEndpoint = true;
+                        canReadAnyDatasheet = true;
+                    }
+                }
+            }
+
+            // Include legacy JWT claim permissions/scopes
+            boolean jwtGrantedDataRead = false;
+            List<String> claims = new ArrayList<>();
+            claims.addAll(principal.permissions());
+            claims.addAll(principal.scopes());
+            for (String perm : claims) {
+                if ("*".equals(perm)) {
+                    if (deniedTargets.isEmpty()) {
+                        return PrincipalAccessSummary.FULL_ADMIN;
+                    }
+                    if (!globalDenyRead) {
+                        canReadAnyData = true;
+                        canReadAnyDatasheet = true;
+                        jwtGrantedDataRead = true;
+                        if (!isExplicitlyDenied(deniedTargets, IamResourceType.DATASOURCE, "git:*", "read")) {
+                            canReadAnyGit = true;
+                        }
+                    }
+                    if (!isExplicitlyDenied(deniedTargets, IamResourceType.TABLE, "*", "insert")
+                            && !isExplicitlyDenied(deniedTargets, IamResourceType.DATASOURCE, "*", "write")) {
+                        canInsertAnyData = true;
+                    }
+                    if (!isExplicitlyDenied(deniedTargets, IamResourceType.TABLE, "*", "update")
+                            && !isExplicitlyDenied(deniedTargets, IamResourceType.DATASOURCE, "*", "write")) {
+                        canUpdateAnyData = true;
+                    }
+                    if (!isExplicitlyDenied(deniedTargets, IamResourceType.TABLE, "*", "delete")
+                            && !isExplicitlyDenied(deniedTargets, IamResourceType.DATASOURCE, "*", "write")) {
+                        canDeleteAnyData = true;
+                    }
+                    if (!isExplicitlyDenied(deniedTargets, IamResourceType.DATASOURCE, "*", "alter")) {
+                        canAlterAnySchema = true;
+                    }
+                    if (!isExplicitlyDenied(deniedTargets, IamResourceType.DATASOURCE, "*", "delete")) {
+                        canDeleteAnyDatasource = true;
+                    }
+                    if (!isExplicitlyDenied(deniedTargets, IamResourceType.VIEW, "*", "read")) {
+                        canReadAnyView = true;
+                        canReadAnyDatasheet = true;
+                    }
+                    if (!isExplicitlyDenied(deniedTargets, IamResourceType.VIEW, "*", "write")) {
+                        canWriteAnyView = true;
+                    }
+                    if (!isExplicitlyDenied(deniedTargets, IamResourceType.VIEW, "*", "alter")) {
+                        canAlterAnyView = true;
+                    }
+                    if (!isExplicitlyDenied(deniedTargets, IamResourceType.UPDATE, "*", "read")) {
+                        canReadAnyUpdate = true;
+                        canReadAnyDatasheet = true;
+                    }
+                    if (!isExplicitlyDenied(deniedTargets, IamResourceType.UPDATE, "*", "write")) {
+                        canExecuteAnyUpdate = true;
+                    }
+                    if (!isExplicitlyDenied(deniedTargets, IamResourceType.UPDATE, "*", "alter")) {
+                        canAlterAnyUpdate = true;
+                    }
+                    if (!isExplicitlyDenied(deniedTargets, IamResourceType.FORM, "*", "read")) {
+                        canReadAnyForm = true;
+                        canReadAnyDatasheet = true;
+                    }
+                    if (!isExplicitlyDenied(deniedTargets, IamResourceType.FORM, "*", "write")) {
+                        canWriteAnyForm = true;
+                    }
+                    if (!isExplicitlyDenied(deniedTargets, IamResourceType.FORM, "*", "alter")) {
+                        canAlterAnyForm = true;
+                    }
+                    if (!isExplicitlyDenied(deniedTargets, IamResourceType.REPORT, "*", "read")) {
+                        canReadAnyReport = true;
+                        canReadAnyDatasheet = true;
+                    }
+                    if (!isExplicitlyDenied(deniedTargets, IamResourceType.REPORT, "*", "alter")) {
+                        canAlterAnyReport = true;
+                    }
+                    if (!isExplicitlyDenied(deniedTargets, IamResourceType.APPLICATION, "*", "read")) {
+                        canReadAnyApp = true;
+                        canReadAnyDatasheet = true;
+                    }
+                    if (!isExplicitlyDenied(deniedTargets, IamResourceType.APPLICATION, "*", "alter")) {
+                        canAlterAnyApp = true;
+                    }
+                    if (!isExplicitlyDenied(deniedTargets, IamResourceType.ENDPOINT, "*", "invoke")) {
+                        canInvokeAnyEndpoint = true;
+                        canReadAnyDatasheet = true;
+                    }
+                    continue;
+                }
+                String lower = perm.toLowerCase(Locale.ROOT);
+                if (lower.startsWith("table:")) {
+                    String rest = lower.substring("table:".length());
+                    int lc = rest.lastIndexOf(':');
+                    String target = lc >= 0 ? rest.substring(0, lc) : rest;
+                    String act = lc >= 0 ? rest.substring(lc + 1) : "read";
+                    int dsColon = target.lastIndexOf(':');
+                    String dsPart = dsColon >= 0 ? target.substring(0, dsColon) : "*";
+                    if (actionMatches(act, "read", false)
+                            && !isExplicitlyDenied(deniedTargets, IamResourceType.TABLE, target, "read")
+                            && !isExplicitlyDenied(deniedTargets, IamResourceType.DATASOURCE, dsPart, "read")
+                            && !globalDenyRead) {
+                        canReadAnyData = true;
+                        canReadAnyDatasheet = true;
+                        jwtGrantedDataRead = true;
+                        if (dsPart.startsWith("git:") || "*".equals(dsPart)) canReadAnyGit = true;
+                    }
+                    if (!isSystemControlPlaneDatasource(dsPart)) {
+                        if (actionMatches(act, "insert", false)
+                                && !isExplicitlyDenied(deniedTargets, IamResourceType.TABLE, target, "insert")
+                                && !isExplicitlyDenied(deniedTargets, IamResourceType.DATASOURCE, dsPart, "write")) {
+                            canInsertAnyData = true;
+                        }
+                        if (actionMatches(act, "update", false)
+                                && !isExplicitlyDenied(deniedTargets, IamResourceType.TABLE, target, "update")
+                                && !isExplicitlyDenied(deniedTargets, IamResourceType.DATASOURCE, dsPart, "write")) {
+                            canUpdateAnyData = true;
+                        }
+                        if (actionMatches(act, "delete", true)
+                                && !isExplicitlyDenied(deniedTargets, IamResourceType.TABLE, target, "delete")
+                                && !isExplicitlyDenied(deniedTargets, IamResourceType.DATASOURCE, dsPart, "write")) {
+                            canDeleteAnyData = true;
+                        }
+                        if (actionMatches(act, "alter", false)
+                                && !isExplicitlyDenied(deniedTargets, IamResourceType.TABLE, target, "alter")
+                                && !isExplicitlyDenied(deniedTargets, IamResourceType.DATASOURCE, dsPart, "alter")) {
+                            canAlterAnySchema = true;
+                        }
+                    }
+                    if ("views".equals(dsPart) || "*".equals(dsPart)) {
+                        if (actionMatches(act, "read", false)
+                                && !isExplicitlyDenied(deniedTargets, IamResourceType.TABLE, target, "read")
+                                && !isExplicitlyDenied(deniedTargets, IamResourceType.DATASOURCE, dsPart, "read")
+                                && !globalDenyRead) {
+                            canReadAnyView = true;
+                        }
+                        if (actionMatches(act, "write", false)
+                                && !isExplicitlyDenied(deniedTargets, IamResourceType.TABLE, target, "write")
+                                && !isExplicitlyDenied(deniedTargets, IamResourceType.DATASOURCE, dsPart, "write")) {
+                            canWriteAnyView = true;
+                        }
+                    }
+                } else if (lower.startsWith("datasource:")) {
+                    String rest = lower.substring("datasource:".length());
+                    int lc = rest.lastIndexOf(':');
+                    String target = lc >= 0 ? rest.substring(0, lc) : rest;
+                    String act = lc >= 0 ? rest.substring(lc + 1) : "read";
+                    String tableGlobForDs = "*".equals(target) ? "*" : (target + ":*");
+                    if (actionMatches(act, "read", false)
+                            && !isExplicitlyDenied(deniedTargets, IamResourceType.DATASOURCE, target, "read")
+                            && !globalDenyRead) {
+                        canReadAnyData = true;
+                        canReadAnyDatasheet = true;
+                        jwtGrantedDataRead = true;
+                        if (target.startsWith("git:") || "*".equals(target)) canReadAnyGit = true;
+                    }
+                    if (!isSystemControlPlaneDatasource(target)) {
+                        if (actionMatches(act, "write", false)
+                                && !isExplicitlyDenied(deniedTargets, IamResourceType.DATASOURCE, target, "write")) {
+                            if (!isExplicitlyDenied(deniedTargets, IamResourceType.TABLE, tableGlobForDs, "insert")) {
+                                canInsertAnyData = true;
+                            }
+                            if (!isExplicitlyDenied(deniedTargets, IamResourceType.TABLE, tableGlobForDs, "update")) {
+                                canUpdateAnyData = true;
+                            }
+                            if (!isExplicitlyDenied(deniedTargets, IamResourceType.TABLE, tableGlobForDs, "delete")) {
+                                canDeleteAnyData = true;
+                            }
+                        }
+                        if (actionMatches(act, "alter", false)
+                                && !isExplicitlyDenied(deniedTargets, IamResourceType.DATASOURCE, target, "alter")) {
+                            canAlterAnySchema = true;
+                        }
+                        if (actionMatches(act, "delete", false)
+                                && !isExplicitlyDenied(deniedTargets, IamResourceType.DATASOURCE, target, "delete")) {
+                            canDeleteAnyDatasource = true;
+                        }
+                    }
+                } else if (lower.startsWith("view:")) {
+                    String rest = lower.substring("view:".length());
+                    int lc = rest.lastIndexOf(':');
+                    String target = lc >= 0 ? rest.substring(0, lc) : rest;
+                    String act = lc >= 0 ? rest.substring(lc + 1) : "*";
+                    if (actionMatches(act, "read", false) && !isExplicitlyDenied(deniedTargets, IamResourceType.VIEW, target, "read")) {
+                        canReadAnyView = true;
+                        canReadAnyDatasheet = true;
+                    }
+                    if (actionMatches(act, "write", false) && !isExplicitlyDenied(deniedTargets, IamResourceType.VIEW, target, "write")) {
+                        canWriteAnyView = true;
+                    }
+                    if ((actionMatches(act, "alter", false) || actionMatches(act, "delete", false))
+                            && !isExplicitlyDenied(deniedTargets, IamResourceType.VIEW, target, "alter")) {
+                        canAlterAnyView = true;
+                    }
+                } else if (lower.startsWith("update:")) {
+                    String rest = lower.substring("update:".length());
+                    int lc = rest.lastIndexOf(':');
+                    String target = lc >= 0 ? rest.substring(0, lc) : rest;
+                    String act = lc >= 0 ? rest.substring(lc + 1) : "*";
+                    if (actionMatches(act, "read", false) && !isExplicitlyDenied(deniedTargets, IamResourceType.UPDATE, target, "read")) {
+                        canReadAnyUpdate = true;
+                        canReadAnyDatasheet = true;
+                    }
+                    if (actionMatches(act, "write", false) && !isExplicitlyDenied(deniedTargets, IamResourceType.UPDATE, target, "write")) {
+                        canExecuteAnyUpdate = true;
+                    }
+                    if ((actionMatches(act, "alter", false) || actionMatches(act, "delete", false))
+                            && !isExplicitlyDenied(deniedTargets, IamResourceType.UPDATE, target, "alter")) {
+                        canAlterAnyUpdate = true;
+                    }
+                } else if (lower.startsWith("form:")) {
+                    String rest = lower.substring("form:".length());
+                    int lc = rest.lastIndexOf(':');
+                    String target = lc >= 0 ? rest.substring(0, lc) : rest;
+                    String act = lc >= 0 ? rest.substring(lc + 1) : "*";
+                    if (actionMatches(act, "read", false) && !isExplicitlyDenied(deniedTargets, IamResourceType.FORM, target, "read")) {
+                        canReadAnyForm = true;
+                        canReadAnyDatasheet = true;
+                    }
+                    if (actionMatches(act, "write", false) && !isExplicitlyDenied(deniedTargets, IamResourceType.FORM, target, "write")) {
+                        canWriteAnyForm = true;
+                    }
+                    if ((actionMatches(act, "alter", false) || actionMatches(act, "delete", false))
+                            && !isExplicitlyDenied(deniedTargets, IamResourceType.FORM, target, "alter")) {
+                        canAlterAnyForm = true;
+                    }
+                } else if (lower.startsWith("report:")) {
+                    String rest = lower.substring("report:".length());
+                    int lc = rest.lastIndexOf(':');
+                    String target = lc >= 0 ? rest.substring(0, lc) : rest;
+                    String act = lc >= 0 ? rest.substring(lc + 1) : "*";
+                    if (actionMatches(act, "read", false) && !isExplicitlyDenied(deniedTargets, IamResourceType.REPORT, target, "read")) {
+                        canReadAnyReport = true;
+                        canReadAnyDatasheet = true;
+                    }
+                    if ((actionMatches(act, "alter", false) || actionMatches(act, "delete", false))
+                            && !isExplicitlyDenied(deniedTargets, IamResourceType.REPORT, target, "alter")) {
+                        canAlterAnyReport = true;
+                    }
+                } else if (lower.startsWith("application:")) {
+                    String rest = lower.substring("application:".length());
+                    int lc = rest.lastIndexOf(':');
+                    String target = lc >= 0 ? rest.substring(0, lc) : rest;
+                    String act = lc >= 0 ? rest.substring(lc + 1) : "*";
+                    if (actionMatches(act, "read", false) && !isExplicitlyDenied(deniedTargets, IamResourceType.APPLICATION, target, "read")) {
+                        canReadAnyApp = true;
+                        canReadAnyDatasheet = true;
+                    }
+                    if ((actionMatches(act, "alter", false) || actionMatches(act, "delete", false))
+                            && !isExplicitlyDenied(deniedTargets, IamResourceType.APPLICATION, target, "alter")) {
+                        canAlterAnyApp = true;
+                    }
+                } else if (lower.startsWith("endpoint:")) {
+                    String rest = lower.substring("endpoint:".length());
+                    String target = rest;
+                    String act = "invoke";
+                    if (rest.endsWith(":invoke")) {
+                        target = rest.substring(0, rest.length() - ":invoke".length());
+                        act = "invoke";
+                    } else if (rest.endsWith(":*")) {
+                        target = rest.substring(0, rest.length() - ":*".length());
+                        act = "*";
+                    }
+                    if (actionMatches(act, "invoke", false)
+                            && !isExplicitlyDenied(deniedTargets, IamResourceType.ENDPOINT, target, "invoke")) {
+                        canInvokeAnyEndpoint = true;
+                        canReadAnyDatasheet = true;
+                    }
+                }
+            }
+
+            // Apply explicit wildcard DENY overrides
+            if (isExplicitlyDenied(deniedTargets, IamResourceType.UPDATE, "*", "read")) {
+                canReadAnyUpdate = false;
+            }
+            if (isExplicitlyDenied(deniedTargets, IamResourceType.UPDATE, "*", "write")) {
+                canExecuteAnyUpdate = false;
+            }
+            if (isExplicitlyDenied(deniedTargets, IamResourceType.UPDATE, "*", "alter")) {
+                canAlterAnyUpdate = false;
+            }
+            if (isExplicitlyDenied(deniedTargets, IamResourceType.VIEW, "*", "read")) {
+                canReadAnyView = false;
+            }
+            if (isExplicitlyDenied(deniedTargets, IamResourceType.VIEW, "*", "write")) {
+                canWriteAnyView = false;
+            }
+            if (isExplicitlyDenied(deniedTargets, IamResourceType.VIEW, "*", "alter")) {
+                canAlterAnyView = false;
+            }
+            if (isExplicitlyDenied(deniedTargets, IamResourceType.REPORT, "*", "read")) {
+                canReadAnyReport = false;
+            }
+            if (isExplicitlyDenied(deniedTargets, IamResourceType.REPORT, "*", "alter")) {
+                canAlterAnyReport = false;
+            }
+            if (isExplicitlyDenied(deniedTargets, IamResourceType.FORM, "*", "read")) {
+                canReadAnyForm = false;
+            }
+            if (isExplicitlyDenied(deniedTargets, IamResourceType.FORM, "*", "write")) {
+                canWriteAnyForm = false;
+            }
+            if (isExplicitlyDenied(deniedTargets, IamResourceType.FORM, "*", "alter")) {
+                canAlterAnyForm = false;
+            }
+            if (isExplicitlyDenied(deniedTargets, IamResourceType.APPLICATION, "*", "read")) {
+                canReadAnyApp = false;
+            }
+            if (isExplicitlyDenied(deniedTargets, IamResourceType.APPLICATION, "*", "alter")) {
+                canAlterAnyApp = false;
+            }
+            if (isExplicitlyDenied(deniedTargets, IamResourceType.ENDPOINT, "*", "invoke")) {
+                canInvokeAnyEndpoint = false;
+            }
+            if (isExplicitlyDenied(deniedTargets, IamResourceType.DATASOURCE, "*", "read") || deniedTargets.contains("*:*:read")) {
+                canReadAnyData = false;
+            }
+            if (isExplicitlyDenied(deniedTargets, IamResourceType.DATASOURCE, "*", "write")) {
+                canInsertAnyData = false;
+                canUpdateAnyData = false;
+                canDeleteAnyData = false;
+            }
+            if (isExplicitlyDenied(deniedTargets, IamResourceType.TABLE, "*", "insert")) {
+                canInsertAnyData = false;
+            }
+            if (isExplicitlyDenied(deniedTargets, IamResourceType.TABLE, "*", "update")) {
+                canUpdateAnyData = false;
+            }
+            if (isExplicitlyDenied(deniedTargets, IamResourceType.TABLE, "*", "delete")) {
+                canDeleteAnyData = false;
+            }
+            if (isExplicitlyDenied(deniedTargets, IamResourceType.DATASOURCE, "*", "alter")) {
+                canAlterAnySchema = false;
+            }
+            if (isExplicitlyDenied(deniedTargets, IamResourceType.DATASOURCE, "*", "delete")) {
+                canDeleteAnyDatasource = false;
+            }
+
+            // An explicit DENY on a table/datasource matching an ALLOW should not leave canReadAnyData true if no other table is allowed
+            if (canReadAnyData && !jwtGrantedDataRead && !allowRules.isEmpty() && !deniedTargets.isEmpty()) {
+                boolean anyRemainingDataRead = false;
+                for (IamPermission perm : allowRules) {
+                    if ((perm.resourceType() == IamResourceType.DATASOURCE || perm.resourceType() == IamResourceType.TABLE
+                            || perm.resourceType() == IamResourceType.ALL)
+                            && matchesAction(perm.actions(), "read", false)) {
+                        String rid = perm.resourceId() == null ? "*" : perm.resourceId().trim();
+                        if (!isExplicitlyDenied(deniedTargets, perm.resourceType(), rid, "read")) {
+                            anyRemainingDataRead = true;
+                            break;
+                        }
+                    }
+                }
+                if (!anyRemainingDataRead) {
+                    canReadAnyData = false;
+                }
+            }
+
+            return new PrincipalAccessSummary(
+                    true, false, canReadAnyDatasheet, canReadAnyData, canInsertAnyData, canUpdateAnyData,
+                    canDeleteAnyData, canAlterAnySchema, canDeleteAnyDatasource, canReadAnyView, canWriteAnyView,
+                    canAlterAnyView, canReadAnyUpdate, canExecuteAnyUpdate, canAlterAnyUpdate,
+                    canReadAnyForm, canWriteAnyForm, canAlterAnyForm, canReadAnyReport, canAlterAnyReport,
+                    canReadAnyApp, canAlterAnyApp, canInvokeAnyEndpoint, canReadAnyGit);
+        });
+    }
+
+    private static boolean isExplicitlyDenied(
+            Set<String> deniedTargets, IamResourceType type, String resourceId, String action) {
+        String rid = (resourceId == null ? "*" : resourceId.trim()).toLowerCase(Locale.ROOT);
+        String act = action == null ? "read" : action.toLowerCase(Locale.ROOT);
+        if (deniedTargets.contains("*:*:*") || deniedTargets.contains("*:*:" + act)) {
+            return true;
+        }
+        String typeKey = type.name();
+        for (String entry : deniedTargets) {
+            int firstColon = entry.indexOf(':');
+            int lastColon = entry.lastIndexOf(':');
+            if (firstColon < 0 || lastColon <= firstColon) {
+                continue;
+            }
+            String dType = entry.substring(0, firstColon);
+            String dRid = entry.substring(firstColon + 1, lastColon);
+            String dAct = entry.substring(lastColon + 1);
+            if (!"*".equals(dType) && !dType.equalsIgnoreCase(typeKey)) {
+                continue;
+            }
+            if (!actionMatches(dAct, act, type == IamResourceType.TABLE)) {
+                continue;
+            }
+            if (matchesGlob(dRid, rid)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public Map<String, Object> computeCapabilities(

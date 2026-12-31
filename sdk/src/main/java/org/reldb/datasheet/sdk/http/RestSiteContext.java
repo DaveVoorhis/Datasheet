@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import lombok.Getter;
+import lombok.Setter;
 import org.reldb.datasheet.sdk.ActionResponse;
 import org.reldb.datasheet.sdk.QueryResult;
 import org.reldb.datasheet.sdk.SemanticVersion;
@@ -61,6 +62,8 @@ public class RestSiteContext implements SiteContext {
     };
     private volatile String activeTransactionId;
     private volatile String authToken;
+    @Setter
+    private volatile boolean dryRun;
     private volatile SemanticVersion cachedEngineVersion;
 
     public RestSiteContext(String siteId, String siteApiBaseUrl, String defaultDatasourceId) {
@@ -82,6 +85,11 @@ public class RestSiteContext implements SiteContext {
 
     public Optional<String> getAuthToken() {
         return Optional.ofNullable(authToken);
+    }
+
+    @Override
+    public boolean isDryRun() {
+        return dryRun;
     }
 
     @Override
@@ -148,6 +156,7 @@ public class RestSiteContext implements SiteContext {
                     .POST(HttpRequest.BodyPublishers.ofString(json));
             applyTxHeader(req);
             applyAuthHeader(req);
+            applyDryRunHeader(req);
             HttpResponse<String> response = httpClient.send(req.build(), HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() >= 400) {
                 throw new RuntimeException("Site API query failed (" + response.statusCode() + "): " + response.body());
@@ -268,6 +277,9 @@ public class RestSiteContext implements SiteContext {
 
     @Override
     public SiteResponse callRemoteSite(String siteUri, String function, Object payload) {
+        if (dryRun) {
+            return SiteResponse.failure(403, "Dry-run mode prohibits mutating remote calls");
+        }
         try {
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("siteUri", siteUri);
@@ -284,6 +296,7 @@ public class RestSiteContext implements SiteContext {
                     .POST(HttpRequest.BodyPublishers.ofString(json));
             applyTxHeader(req);
             applyAuthHeader(req);
+            applyDryRunHeader(req);
             HttpResponse<String> response = httpClient.send(req.build(), HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() >= 400) {
                 return SiteResponse.failure(response.statusCode(), response.body());
@@ -309,9 +322,13 @@ public class RestSiteContext implements SiteContext {
             Map<String, String> queryParams,
             Map<String, String> headers,
             Object payload) {
+        String normalizedMethod = method == null ? "GET" : method.trim().toUpperCase(Locale.ROOT);
+        if (dryRun && !"GET".equals(normalizedMethod) && !"HEAD".equals(normalizedMethod)) {
+            return SiteResponse.failure(403, "Dry-run mode prohibits non-GET remote endpoint calls");
+        }
         try {
             Map<String, Object> body = new LinkedHashMap<>();
-            body.put("method", method == null ? "GET" : method.toUpperCase(Locale.ROOT));
+            body.put("method", normalizedMethod);
             body.put("siteUri", siteUri);
             if (queryParams != null && !queryParams.isEmpty()) {
                 body.put("queryParams", queryParams);
@@ -333,6 +350,7 @@ public class RestSiteContext implements SiteContext {
                     .POST(HttpRequest.BodyPublishers.ofString(json));
             applyTxHeader(req);
             applyAuthHeader(req);
+            applyDryRunHeader(req);
             HttpResponse<String> response = httpClient.send(req.build(), HttpResponse.BodyHandlers.ofString());
             Map<String, String> respHeaders = extractSafeHeaders(response.headers());
             if (response.statusCode() == 304) {
@@ -433,11 +451,15 @@ public class RestSiteContext implements SiteContext {
     }
 
     private ActionResponse sendGuardedMutation(String method, String url, Map<String, Object> payload) {
+        if (dryRun) {
+            return ActionResponse.reject("Dry-run mode prohibits side-effect mutations inside hooks");
+        }
         try {
             HttpRequest.Builder req = HttpRequest.newBuilder(URI.create(url))
                     .timeout(Duration.ofSeconds(15));
             applyTxHeader(req);
             applyAuthHeader(req);
+            applyDryRunHeader(req);
             if (payload != null) {
                 req.header("Content-Type", "application/json");
                 String json = objectMapper.writeValueAsString(payload);
@@ -510,6 +532,12 @@ public class RestSiteContext implements SiteContext {
         String token = authToken;
         if (token != null && !token.isBlank()) {
             builder.header("Authorization", "Bearer " + token);
+        }
+    }
+
+    private void applyDryRunHeader(HttpRequest.Builder builder) {
+        if (dryRun) {
+            builder.header("X-Datasheet-Dry-Run", "true");
         }
     }
 

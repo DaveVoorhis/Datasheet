@@ -4,16 +4,25 @@
  * REST/HTTP-backed SiteContext membrane client for JavaScript Datasheet Logic plugins (ds-runtime-js).
  */
 class RestSiteContext {
-    constructor(siteId, siteApiBaseUrl, defaultDatasourceId = null, authToken = undefined) {
+    constructor(siteId, siteApiBaseUrl, defaultDatasourceId = null, authToken = undefined, dryRun = false) {
         this.siteId = siteId;
         this.siteApiBaseUrl = String(siteApiBaseUrl).replace(/\/+$/, "");
         this.defaultDatasourceId = defaultDatasourceId;
         this.authToken = authToken === undefined
             ? (process.env.DATASHEET_AUTH_TOKEN || null)
             : (authToken || null);
+        this.dryRun = Boolean(dryRun);
         this.activeTransactionId = null;
         this._etagCache = new Map();
         this._maxCacheEntries = 256;
+    }
+
+    setDryRun(dryRun) {
+        this.dryRun = Boolean(dryRun);
+    }
+
+    isDryRun() {
+        return this.dryRun;
     }
 
     getSiteId() {
@@ -117,6 +126,9 @@ class RestSiteContext {
     }
 
     async callRemoteSite(siteUri, functionName, payload = null) {
+        if (this.dryRun) {
+            return { statusCode: 403, success: false, error: "Dry-run mode prohibits mutating remote calls" };
+        }
         const body = { siteUri, function: functionName, payload };
         if (this.activeTransactionId) {
             body.transactionId = this.activeTransactionId;
@@ -130,8 +142,12 @@ class RestSiteContext {
     }
 
     async callEndpoint(method, siteUri, queryParams = null, payload = null, headers = null) {
+        const normMethod = (method || "GET").toUpperCase();
+        if (this.dryRun && normMethod !== "GET" && normMethod !== "HEAD") {
+            return { statusCode: 403, success: false, error: "Dry-run mode prohibits non-GET remote endpoint calls" };
+        }
         const body = {
-            method: (method || "GET").toUpperCase(),
+            method: normMethod,
             siteUri
         };
         if (queryParams && Object.keys(queryParams).length > 0) {
@@ -154,6 +170,12 @@ class RestSiteContext {
     }
 
     async _sendGuardedMutation(method, path, payload = null) {
+        if (this.dryRun) {
+            return {
+                status: "REJECTED",
+                reason: "Dry-run mode prohibits side-effect mutations inside hooks"
+            };
+        }
         const { status, data } = await this._request(method, path, payload);
         const parsed = (data && typeof data === "object") ? data : { raw: data };
         if (status === 422 || String(parsed.status || "").toUpperCase() === "REJECTED") {
@@ -230,6 +252,9 @@ class RestSiteContext {
         }
         if (this.authToken) {
             headers.Authorization = `Bearer ${this.authToken}`;
+        }
+        if (this.dryRun) {
+            headers["X-Datasheet-Dry-Run"] = "true";
         }
         if (extraHeaders && typeof extraHeaders === "object") {
             for (const [k, v] of Object.entries(extraHeaders)) {

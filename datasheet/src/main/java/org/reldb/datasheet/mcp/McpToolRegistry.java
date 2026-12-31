@@ -23,10 +23,12 @@ import org.reldb.datasheet.store.DatasourceRenameRecord;
 import org.reldb.datasheet.store.DatasourceRenamedException;
 import org.reldb.datasheet.tx.TransactionCoordinator;
 
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.reldb.datasheet.mcp.McpArgs.optText;
 
@@ -95,16 +97,42 @@ public class McpToolRegistry {
         }
     }
 
+    public static String canonicalizeToolName(String name) {
+        if (name == null) {
+            return null;
+        }
+        return TOOL_ALIASES.getOrDefault(name, name);
+    }
+
+    public String canonicalToolName(String name) {
+        return canonicalizeToolName(name);
+    }
+
+    public Set<String> registeredToolNames() {
+        return Collections.unmodifiableSet(tools.keySet());
+    }
+
     public List<Map<String, Object>> listToolDescriptors() {
         return tools.values().stream().map(ToolSpec::toProtocolMap).toList();
+    }
+
+    public List<Map<String, Object>> listToolDescriptors(
+            McpAccessPolicy accessPolicy,
+            McpAccessPolicy.ResolvedPolicy resolved) {
+        if (accessPolicy == null || resolved == null) {
+            return listToolDescriptors();
+        }
+        return tools.values().stream()
+                .filter(spec -> accessPolicy.isToolVisible(spec.name(), resolved))
+                .map(spec -> accessPolicy.projectToolDescriptor(spec, resolved))
+                .toList();
     }
 
     public boolean hasTool(String name) {
         if (name == null) {
             return false;
         }
-        String canonical = TOOL_ALIASES.getOrDefault(name, name);
-        return tools.containsKey(canonical);
+        return tools.containsKey(canonicalizeToolName(name));
     }
 
     public Map<String, Object> callTool(String name, JsonNode arguments) {

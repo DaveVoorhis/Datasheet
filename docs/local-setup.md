@@ -148,15 +148,15 @@ Click **Runtimes** in the sidebar's **Code** section to inspect active workers, 
 
 Every Site Engine includes a built-in **Model Context Protocol (MCP)** server with:
 
-- **61 MCP Tools** spanning workspaces/backup/transfer, datasources, Views, Updates, schemas/migrations/lookups/types, datastore/view migrations (`migrate_database_or_table`), SQL views & stored procedures (`manage_sql_views`, `manage_stored_procedures`), hook-guarded CRUD and SQL queries, `ds://` sharing and endpoints (including `PROCEDURE`), code workspace/Git/workers/2PC, Forms, Applications, and Summary Reports.
+- **63 MCP Tools** filtered by **MCP Tool Profiles** (`readonly` 11/10, `analyst` 18/17, `operator` 27/26, `admin` 63/62) spanning workspaces/backup/transfer, datasources, Views, Updates, schemas/migrations/lookups/types, datastore/view migrations (`migrate_database_or_table`), SQL views & stored procedures (`manage_sql_views`, `manage_stored_procedures`), hook-guarded CRUD with `dryRun`/`stage` and `list_pending_changes`/`get_pending_change`, SQL queries (enforcing `SqlReadOnlyGuard`), `ds://` sharing and endpoints (including `PROCEDURE`), code workspace/Git/workers/2PC, and optional Tier 3 Forms, Applications, and Summary Reports (omitted under `--core-only`).
 - **`ds://` MCP Resources & Templates** (`info`, `datasheets/{datasheetId}`, `datasheets/{datasheetId}/endpoints/openapi.json`, table/View schemas and rows, `updates/{updateId}`, reports, and Git files; fixed-datasheet MCP endpoints are served at `/datasheets/:dsId/mcp`).
 - **3 Workflow Prompts:** `design-datasheet`, `analyze-datasheet`, and `expose-datasheet-api`.
 
-All MCP writes pass through the same validation hooks and IAM access policies as the web UI and REST API.
+All MCP writes pass through the same validation hooks, column types, and IAM access policies as the web UI and REST API, and every invocation (plus failed `resources/read` calls) is recorded immediately with redacted arguments in `site:system/Mcp_Audit`.
 
 ### Option A: Local Stdio (Claude Desktop, Cursor, Local IDEs)
 
-Use `--mcp-stdio` (all logs are routed strictly to `stderr` so `stdout` carries pure JSON-RPC 2.0). If using the `StandAloneServer` archive, you can also point at `DatasheetMcp.sh` / `DatasheetMcp.cmd`.
+Use `--mcp-stdio` (all logs and a single startup notice naming the active profile and `--mcp-profile readonly` override are routed strictly to `stderr` so `stdout` carries pure JSON-RPC 2.0). Unauthenticated `--mcp-stdio` defaults to `operator` (blocks DDL, code, and admin tools while keeping hook-guarded CRUD working). Pass `--mcp-profile readonly` for read-only exploration, or configure per-Datasheet `mcpPolicy` (`profile`, `allowTools`, `denyTools`, `requireApproval`, `requireApprovalRoles`) in `manifest.json` — manifest policies can only narrow, never widen, the active Site ceiling.
 
 ```json
 {
@@ -166,7 +166,9 @@ Use `--mcp-stdio` (all logs are routed strictly to `stderr` so `stdout` carries 
       "args": [
         "-jar",
         "/path/to/Datasheet/datasheet/target/datasheet-<version>-all.jar",
-        "--mcp-stdio"
+        "--mcp-stdio",
+        "--mcp-profile",
+        "operator"
       ],
       "env": {
         "DATASHEET_DATA_DIR": "/path/to/your/.datasheet-data"
@@ -175,6 +177,12 @@ Use `--mcp-stdio` (all logs are routed strictly to `stderr` so `stdout` carries 
   }
 }
 ```
+
+### Dry-Run, Staged Changesets & Human-in-the-Loop Approval
+
+- Pass `"dryRun": true` on `insert_row`, `update_row`, `delete_row`, or `execute_update` to validate RBAC, custom types, optimistic concurrency preconditions, and `SitePlugin` hooks (with a read-only `SiteContext`) without mutating live data.
+- Pass `"stage": true` (or set `mcpPolicy.requireApproval: true` / `requireApprovalRoles`) to queue validated writes into `site:system/Pending_Changes` (`pending-changes.json`).
+- Open the **Pending** badge in the Operator Workbench header to inspect before/after diffs and click **Approve & Commit** (re-runs hooks + ETag conflict check, returning HTTP `409 CONFLICT` on concurrent edits) or **Reject** with a reason.
 
 ### Option B: Streamable HTTP (When Your Local Site Is Already Running)
 

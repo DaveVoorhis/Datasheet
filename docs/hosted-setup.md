@@ -177,7 +177,15 @@ For example: `https://datasheet.example.com/api/v1/auth/callback/keycloak`.
 
 Use **`allowedDomains`** to restrict sign-ins to your organization, **`APPROVAL_REQUIRED`** when admins should approve new users before granting access, and **`rolesClaim`** (such as `realm_access.roles`, `roles`, or `groups`) to map external roles.
 
-### Service Automation and Offline JWT Verification
+### Service Automation, OAuth 2.1 MCP Discovery & Offline JWT Verification
+
+When `DATASHEET_AUTH_ENABLED=true`, `/mcp` and `/datasheets/:dsId/mcp` emit **RFC 9728** `WWW-Authenticate: Bearer resource_metadata="<url>"` headers on HTTP `401` responses, pointing at:
+
+- `GET /.well-known/oauth-protected-resource`
+- `GET /.well-known/oauth-protected-resource/mcp`
+- `GET /.well-known/oauth-protected-resource/datasheets/:dsId/mcp`
+
+Each metadata document returns `resource`, `authorization_servers` (from enabled OIDC providers, falling back to an HTTP(S) `DATASHEET_JWT_ISSUER`), `scopes_supported` (`["openid", "profile", "email"]`), and `bearer_methods_supported` (`["header"]`).
 
 For scripts, CI pipelines, remote Sites, and MCP clients:
 
@@ -230,7 +238,16 @@ Pass `--iam-include-sessions` to copy active sessions, or `--iam-replace` to ove
 
 ---
 
-## Step 6 - Isolate Multi-Language Workers with Docker
+## Step 6 - Run Headless (`--core-only`), GitOps Workspaces & Docker Workers
+
+For API/MCP infrastructure deployments without the optional Forms, Reports, Applications, or QBE/Graph designer pack, launch with **`--core-only`** (`DATASHEET_CORE_ONLY=true`) and point `--data-dir` directly at a single version-controlled workspace directory containing `manifest.json` (with `${ENV_VAR}` placeholders and `mcpPolicy`), `code/`, and data files. The repository includes a ready-to-run template under **`deploy/gitops-example/`**, **`deploy/Dockerfile`**, and **`deploy/docker-compose.yml`**:
+
+```bash
+# Headless Site Engine + optional isolated Python/Node.js workers
+docker compose -f deploy/docker-compose.yml --profile workers up --build
+```
+
+Tier 3 routes and MCP tools return HTTP `403 CORE_ONLY_MODE` (or JSON-RPC `-32003 CORE_ONLY_MODE`) while Tier 1 (Site Engine, REST, MCP, `ds://`, polyglot workers, IAM) and Tier 2 (Grid inspector, SQL, Code Workbench, `site:system`, `Pending_Changes` review) remain active.
 
 On shared or multi-tenant servers, run untrusted or custom Java, Python, and Node.js plugin code in isolated worker containers instead of inside the Site Engine process:
 

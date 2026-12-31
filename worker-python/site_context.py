@@ -21,14 +21,22 @@ class RestSiteContext:
         site_api_base_url: str,
         default_datasource_id: Optional[str] = None,
         auth_token: Any = _UNSET,
+        dry_run: bool = False,
     ):
         self.site_id = site_id
         self.site_api_base_url = site_api_base_url.rstrip("/")
         self.default_datasource_id = default_datasource_id
         self.auth_token = os.environ.get("DATASHEET_AUTH_TOKEN") if auth_token is _UNSET else auth_token
+        self.dry_run = bool(dry_run)
         self.active_transaction_id: Optional[str] = None
         self._etag_cache: collections.OrderedDict[str, Tuple[str, Any, Dict[str, str]]] = collections.OrderedDict()
         self._max_cache_entries = 256
+
+    def set_dry_run(self, dry_run: bool) -> None:
+        self.dry_run = bool(dry_run)
+
+    def is_dry_run(self) -> bool:
+        return self.dry_run
 
     def get_site_id(self) -> str:
         return self.site_id
@@ -143,6 +151,8 @@ class RestSiteContext:
         function_name: str,
         payload: Any = None,
     ) -> Dict[str, Any]:
+        if self.dry_run:
+            return {"statusCode": 403, "success": False, "error": "Dry-run mode prohibits mutating remote calls"}
         body: Dict[str, Any] = {
             "siteUri": site_uri,
             "function": function_name,
@@ -165,8 +175,11 @@ class RestSiteContext:
         payload: Any = None,
         headers: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
+        norm_method = (method or "GET").upper()
+        if self.dry_run and norm_method not in ("GET", "HEAD"):
+            return {"statusCode": 403, "success": False, "error": "Dry-run mode prohibits non-GET remote endpoint calls"}
         body: Dict[str, Any] = {
-            "method": (method or "GET").upper(),
+            "method": norm_method,
             "siteUri": site_uri,
         }
         if query_params:
@@ -195,6 +208,11 @@ class RestSiteContext:
         path: str,
         payload: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
+        if self.dry_run:
+            return {
+                "status": "REJECTED",
+                "reason": "Dry-run mode prohibits side-effect mutations inside hooks",
+            }
         status, parsed = self._request(method, path, payload)
         if not isinstance(parsed, dict):
             parsed = {"raw": parsed}
@@ -291,6 +309,8 @@ class RestSiteContext:
             headers["X-Datasheet-Tx"] = self.active_transaction_id
         if self.auth_token:
             headers["Authorization"] = f"Bearer {self.auth_token}"
+        if self.dry_run:
+            headers["X-Datasheet-Dry-Run"] = "true"
         if extra_headers:
             for k, v in extra_headers.items():
                 if k and v is not None:

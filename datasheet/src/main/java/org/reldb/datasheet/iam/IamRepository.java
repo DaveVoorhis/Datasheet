@@ -14,6 +14,7 @@ import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.reldb.datasheet.api.JsonSupport;
 import org.reldb.datasheet.config.EnvPlaceholderResolver;
+import org.reldb.datasheet.mcp.McpAuditRecord;
 import org.reldb.datasheet.migrator.DbmsDialect;
 
 import java.nio.file.Files;
@@ -39,6 +40,7 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Portable JDBC repository backing Datasheet's IAM subsystem.
@@ -56,6 +58,8 @@ public final class IamRepository implements AutoCloseable {
     public static final String LEGACY_ADMIN_ROLE_NAME = "cell-admin";
     private static final long SESSION_TOUCH_INTERVAL_MS = 60_000L;
     private static final int AUDIT_QUEUE_CAPACITY = 2_048;
+    public static final int MAX_MCP_AUDIT_ROWS = 10_000;
+    private static final int MCP_AUDIT_PRUNE_INTERVAL = 100;
 
     @Getter
     private final HikariDataSource dataSource;
@@ -71,6 +75,7 @@ public final class IamRepository implements AutoCloseable {
     private final BlockingQueue<IamAuditEvent> auditQueue = new ArrayBlockingQueue<>(AUDIT_QUEUE_CAPACITY);
     private final ScheduledExecutorService maintenanceExecutor;
     private final Object sqliteWriteLock = new Object();
+    private final AtomicLong mcpAuditInsertsSincePrune = new AtomicLong(0);
 
     public IamRepository(Path dataDir, IamStorageConfig storageConfig) {
         this.dataDir = dataDir.toAbsolutePath().normalize();
@@ -105,6 +110,7 @@ public final class IamRepository implements AutoCloseable {
         });
         this.maintenanceExecutor.scheduleWithFixedDelay(this::flushAuditQueueInternal, 2, 2, TimeUnit.SECONDS);
         this.maintenanceExecutor.scheduleWithFixedDelay(this::pruneExpiredSessionsQuietly, 300, 300, TimeUnit.SECONDS);
+        this.maintenanceExecutor.scheduleWithFixedDelay(this::pruneMcpAuditQuietly, 300, 300, TimeUnit.SECONDS);
         log.info("Initialized IAM database ({} {}, dialect={}, url={})",
                 databaseProduct, databaseVersion, dialect, redactJdbcUrl(rawUrl));
     }
@@ -1680,6 +1686,153 @@ public final class IamRepository implements AutoCloseable {
             }
             return out;
         });
+    }
+
+    // ==================== MCP Audit Log (Immediate Sync) ====================
+
+    public void recordMcpAuditSync(McpAuditRecord rec) {
+        if (rec == null) {
+            return;
+        }
+        String id = (rec.eventId() == null || rec.eventId().isBlank())
+                ? "mcpa_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16)
+                : rec.eventId();
+        long eventTimeMs = rec.eventTimeMs() > 0 ? rec.eventTimeMs() : System.currentTimeMillis();
+        String timestampUtc = (rec.timestampUtc() == null || rec.timestampUtc().isBlank())
+                ? java.time.Instant.ofEpochMilli(eventTimeMs).toString()
+                : rec.timestampUtc();
+        runWrite(conn -> {
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "INSERT INTO mcp_audit_log ("
+                            + "event_id, event_time_ms, timestamp_utc, transport, site_id, datasheet_id, "
+                            + "principal, client_name, tool_name, target_uri, arguments_redacted, "
+                            + "hook_status, hook_message, outcome, duration_ms"
+                            + ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")) {
+                ps.setString(1, truncate(id, 64));
+                ps.setLong(2, eventTimeMs);
+                ps.setString(3, truncate(timestampUtc, 64));
+                ps.setString(4, truncate(rec.transport() == null ? "HTTP" : rec.transport(), 16));
+                setNullableString(ps, 5, truncate(rec.siteId(), 128));
+                setNullableString(ps, 6, truncate(rec.datasheetId(), 128));
+                setNullableString(ps, 7, truncate(rec.principal(), 255));
+                setNullableString(ps, 8, truncate(rec.clientName(), 255));
+                ps.setString(9, truncate(rec.toolName() == null ? "unknown" : rec.toolName(), 128));
+                setNullableString(ps, 10, truncate(rec.targetUri(), 1024));
+                setNullableString(ps, 11, rec.argumentsRedacted());
+                ps.setString(12, truncate(rec.hookStatus() == null ? McpAuditRecord.HOOK_NONE : rec.hookStatus(), 32));
+                setNullableString(ps, 13, truncate(rec.hookMessage(), 2048));
+                ps.setString(14, truncate(rec.outcome() == null ? McpAuditRecord.OUTCOME_OK : rec.outcome(), 32));
+                ps.setLong(15, Math.max(0L, rec.durationMs()));
+                ps.executeUpdate();
+            }
+            if (mcpAuditInsertsSincePrune.incrementAndGet() % MCP_AUDIT_PRUNE_INTERVAL == 0) {
+                pruneMcpAuditIfNeeded(conn);
+            }
+            return null;
+        });
+    }
+
+    private void pruneMcpAuditQuietly() {
+        try {
+            runWrite(conn -> {
+                pruneMcpAuditIfNeeded(conn);
+                return null;
+            });
+        } catch (Exception e) {
+            log.debug("Periodic MCP audit pruning failed: {}", e.getMessage());
+        }
+    }
+
+    private void pruneMcpAuditIfNeeded(Connection conn) throws SQLException {
+        long count = queryLong(conn, "SELECT COUNT(*) FROM mcp_audit_log");
+        if (count <= MAX_MCP_AUDIT_ROWS) {
+            return;
+        }
+        int excess = (int) Math.min(count - MAX_MCP_AUDIT_ROWS, 1000L);
+        String sql = (dialect == DbmsDialect.SQLSERVER || dialect == DbmsDialect.ORACLE)
+                ? "SELECT event_id FROM mcp_audit_log ORDER BY event_time_ms ASC, event_id ASC OFFSET 0 ROWS FETCH NEXT ? ROWS ONLY"
+                : "SELECT event_id FROM mcp_audit_log ORDER BY event_time_ms ASC, event_id ASC LIMIT ?";
+        List<String> idsToDelete = new ArrayList<>(excess);
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, excess);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    idsToDelete.add(rs.getString(1));
+                }
+            }
+        }
+        if (idsToDelete.isEmpty()) {
+            return;
+        }
+        try (PreparedStatement del = conn.prepareStatement("DELETE FROM mcp_audit_log WHERE event_id = ?")) {
+            for (String evId : idsToDelete) {
+                del.setString(1, evId);
+                del.addBatch();
+            }
+            del.executeBatch();
+        }
+    }
+
+    public List<McpAuditRecord> listMcpAuditRecords(int limit) {
+        int clampedLimit = Math.clamp(limit, 1, MAX_MCP_AUDIT_ROWS);
+        String sql = (dialect == DbmsDialect.SQLSERVER || dialect == DbmsDialect.ORACLE)
+                ? "SELECT * FROM mcp_audit_log ORDER BY event_time_ms DESC, event_id DESC OFFSET 0 ROWS FETCH NEXT ? ROWS ONLY"
+                : "SELECT * FROM mcp_audit_log ORDER BY event_time_ms DESC, event_id DESC LIMIT ?";
+        return runRead(conn -> {
+            List<McpAuditRecord> out = new ArrayList<>();
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setInt(1, clampedLimit);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        out.add(readMcpAuditRow(rs));
+                    }
+                }
+            }
+            return out;
+        });
+    }
+
+    public List<McpAuditRecord> listMcpAuditRecordsForDatasheet(String datasheetId, int limit) {
+        if (datasheetId == null || datasheetId.isBlank()) {
+            return List.of();
+        }
+        String dsFilter = datasheetId.trim();
+        int clampedLimit = Math.clamp(limit, 1, MAX_MCP_AUDIT_ROWS);
+        String sql = (dialect == DbmsDialect.SQLSERVER || dialect == DbmsDialect.ORACLE)
+                ? "SELECT * FROM mcp_audit_log WHERE LOWER(datasheet_id) = LOWER(?) ORDER BY event_time_ms DESC, event_id DESC OFFSET 0 ROWS FETCH NEXT ? ROWS ONLY"
+                : "SELECT * FROM mcp_audit_log WHERE LOWER(datasheet_id) = LOWER(?) ORDER BY event_time_ms DESC, event_id DESC LIMIT ?";
+        return runRead(conn -> {
+            List<McpAuditRecord> out = new ArrayList<>();
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setString(1, dsFilter);
+                ps.setInt(2, clampedLimit);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        out.add(readMcpAuditRow(rs));
+                    }
+                }
+            }
+            return out;
+        });
+    }
+
+    private static McpAuditRecord readMcpAuditRow(ResultSet rs) throws SQLException {
+        return new McpAuditRecord(
+                rs.getString("event_id"),
+                rs.getLong("event_time_ms"),
+                rs.getString("timestamp_utc"),
+                rs.getString("transport"),
+                rs.getString("site_id"),
+                rs.getString("datasheet_id"),
+                rs.getString("principal"),
+                rs.getString("client_name"),
+                rs.getString("tool_name"),
+                rs.getString("target_uri"),
+                rs.getString("arguments_redacted"),
+                rs.getString("hook_status"),
+                rs.getString("hook_message"),
+                rs.getString("outcome"),
+                rs.getLong("duration_ms"));
     }
 
     // ==================== Snapshot Import Support ====================

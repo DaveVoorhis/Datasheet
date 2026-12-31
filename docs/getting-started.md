@@ -6,7 +6,30 @@ nav_order: 2
 
 # Getting Started and First Tour
 
-This guide walks you through installing or building **The Datasheet**, launching your first local **Site**, and exploring the built-in demo datasheet — an instructional example workspace included to show how tables, Views, Updates, Forms, Reports, Applications, live code, and hosted APIs fit together.
+Start with the **60-Second AI Governance Quickstart** below to mount a Git-checked-in workspace with scoped MCP access, hook enforcement, staged approvals, and audit logging — or jump straight to [Step 1](#step-1---install-or-build-the-datasheet) for the desktop installer and full `--demo` workspace tour.
+
+---
+
+## 60-Second AI Governance Quickstart
+
+This path uses the minimal single-directory workspace in `deploy/gitops-example/` (separate from the larger `--demo` ERP tour):
+
+1. **Inspect the workspace:** `deploy/gitops-example/` contains:
+   - `manifest.json` — mounts SQLite (`${DATASHEET_PRODUCTS_DB_URL:jdbc:sqlite:data/products.db}`), writable `data/products.csv`, `StockGuardPlugin` hooks, and `mcpPolicy.profile = "operator"`.
+   - `code/java/src/main/java/example/StockGuardPlugin.java` — ~30 lines blocking negative stock, negative prices, and `>20%` price jumps.
+2. **Launch headless with scoped MCP over stdio** (or run HTTP with `--core-only --noopen --no-splash --daemon`):
+   ```bash
+   java -jar datasheet/target/datasheet-0.15.0-all.jar \
+     --data-dir ./deploy/gitops-example \
+     --core-only \
+     --mcp-stdio --mcp-profile operator
+   ```
+   A single notice on `stderr` confirms the active MCP profile and `--mcp-profile readonly` override while `stdout` carries pure JSON-RPC 2.0.
+3. **Exercise uniform governance:**
+   - **Valid write** (`update_row` with a small price change) returns `status: "APPROVED"` and commits through `StockGuardPlugin`.
+   - **Hook-rejected write** (`update_row` with a `>20%` price jump or `stock < 0`) is rejected with exact hook feedback (`dryRun: true` previews the same rejection without mutating SQLite).
+   - **Staged write** (`update_row` with `stage: true`, or enforced automatically via `mcpPolicy.requireApproval: true`) queues a `PENDING` row in `site:system/Pending_Changes` — open the **Pending** badge in the Grid UI to inspect the before/after diff and click **Approve & Commit** (or **Reject**).
+4. **Audit every call:** Query `GET /datasheets/gitops-products/api/v1/system/tables/Mcp_Audit/rows` (or open `site:system → Mcp_Audit` in the Grid UI) to see principal, `client_name`, transport, redacted arguments, `hook_status`, `outcome`, and `duration_ms`.
 
 ---
 

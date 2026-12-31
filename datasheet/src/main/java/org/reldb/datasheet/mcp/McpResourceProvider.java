@@ -14,6 +14,7 @@ import org.reldb.datasheet.iam.IamPrincipal;
 import org.reldb.datasheet.iam.IamResourceType;
 import org.reldb.datasheet.iam.IamService;
 import org.reldb.datasheet.programmatic.ProgrammaticDatasourceConfig;
+import org.reldb.datasheet.provider.DataProviderRegistry;
 import org.reldb.datasheet.provider.GridDataProvider;
 import org.reldb.datasheet.report.ReportSchemas;
 import org.reldb.datasheet.sdk.SiteUri;
@@ -151,14 +152,16 @@ public class McpResourceProvider {
         }
 
         // Forms, Applications, Reports, System
-        for (String table : FormSchemas.catalogTables()) {
-            addTableResources(resources, dsPrefix, FormSchemas.FORMS_DATASOURCE_ID, table, "FORM");
-        }
-        for (String table : org.reldb.datasheet.app.ApplicationSchemas.catalogTables()) {
-            addTableResources(resources, dsPrefix, org.reldb.datasheet.app.ApplicationSchemas.APPLICATIONS_DATASOURCE_ID, table, "APPLICATION");
-        }
-        for (String table : ReportSchemas.catalogTables()) {
-            addTableResources(resources, dsPrefix, ReportSchemas.REPORTS_DATASOURCE_ID, table, "REPORT");
+        if (!config.coreOnly()) {
+            for (String table : FormSchemas.catalogTables()) {
+                addTableResources(resources, dsPrefix, FormSchemas.FORMS_DATASOURCE_ID, table, "FORM");
+            }
+            for (String table : org.reldb.datasheet.app.ApplicationSchemas.catalogTables()) {
+                addTableResources(resources, dsPrefix, org.reldb.datasheet.app.ApplicationSchemas.APPLICATIONS_DATASOURCE_ID, table, "APPLICATION");
+            }
+            for (String table : ReportSchemas.catalogTables()) {
+                addTableResources(resources, dsPrefix, ReportSchemas.REPORTS_DATASOURCE_ID, table, "REPORT");
+            }
         }
         try {
             GridDataProvider sysProvider = rt.getProviderRegistry().resolve(EndpointRegistry.SYSTEM_DATASOURCE_ID);
@@ -291,6 +294,10 @@ public class McpResourceProvider {
             rt = datasheetManager.getOrLoadRuntime(dsIdScope);
         }
         List<String> segments = parsed.getResourceSegments();
+        if (config.coreOnly() && !segments.isEmpty()
+                && DataProviderRegistry.isTier3VirtualDatasource(segments.getFirst())) {
+            throw new SecurityException("Resource URI '" + rawUri + "' is disabled in --core-only mode");
+        }
         if (segments.isEmpty()) {
             if (iamService != null && iamService.isAuthEnabled()) {
                 iamService.requireAdmin();
@@ -331,12 +338,16 @@ public class McpResourceProvider {
             info.put("fileDatasources", rt.getFileCatalog().listSummaries().stream()
                     .filter(d -> !authEnabled || iamService.hasAnyDatasourceReadAccess(principal, String.valueOf(d.get("datasourceId")), List.of()))
                     .toList());
-            info.put("applications", rt.getApplicationService().listApplications().stream()
-                    .filter(a -> !authEnabled || iamService.hasResourcePermission(principal, IamResourceType.APPLICATION, a.id(), IamAction.READ))
-                    .toList());
-            info.put("reports", rt.getReportService().listReports().stream()
-                    .filter(r -> !authEnabled || iamService.hasResourcePermission(principal, IamResourceType.REPORT, r.id(), IamAction.READ))
-                    .toList());
+            info.put("applications", config.coreOnly()
+                    ? List.of()
+                    : rt.getApplicationService().listApplications().stream()
+                            .filter(a -> !authEnabled || iamService.hasResourcePermission(principal, IamResourceType.APPLICATION, a.id(), IamAction.READ))
+                            .toList());
+            info.put("reports", config.coreOnly()
+                    ? List.of()
+                    : rt.getReportService().listReports().stream()
+                            .filter(r -> !authEnabled || iamService.hasResourcePermission(principal, IamResourceType.REPORT, r.id(), IamAction.READ))
+                            .toList());
             info.put("datasourceRenames", rt.listDatasourceRenames());
             info.put("endpoints", rt.getEndpointRegistry().listAll());
             info.put("gitRepos", rt.getGitManager().listRepositories());

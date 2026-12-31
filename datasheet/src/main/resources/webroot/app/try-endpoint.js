@@ -232,13 +232,15 @@ function syncRawIntoFormValues({ includeBody = true } = {}) {
     }
 }
 
-function setTryMode(nextMode) {
+function setTryMode(nextMode, { sync = true } = {}) {
     const mode = nextMode === "raw" ? "raw" : "form";
-    if (mode === "raw" && tryMode !== "raw") {
-        syncFormToUrlAndBody();
-    } else if (mode === "form" && tryMode !== "form") {
-        syncRawIntoFormValues({ includeBody: true });
-        renderTryForm();
+    if (sync) {
+        if (mode === "raw" && tryMode !== "raw") {
+            syncFormToUrlAndBody();
+        } else if (mode === "form" && tryMode !== "form") {
+            syncRawIntoFormValues({ includeBody: true });
+            renderTryForm();
+        }
     }
     tryMode = mode;
     els.tryModeFormBtn?.classList.toggle("active", mode === "form");
@@ -349,6 +351,21 @@ function paintTryFormErrors(errors, firstField) {
 
 function renderTryForm() {
     if (!els.tryFormPane) return;
+    let focusState = null;
+    const activeEl = document.activeElement;
+    if (activeEl instanceof HTMLElement && els.tryFormPane.contains(activeEl) && activeEl.id) {
+        let selectionStart = null;
+        let selectionEnd = null;
+        try {
+            if ("selectionStart" in activeEl && typeof activeEl.selectionStart === "number") {
+                selectionStart = activeEl.selectionStart;
+                selectionEnd = activeEl.selectionEnd;
+            }
+        } catch {
+            // Input types such as number/date throw InvalidStateError on selectionStart/selectionEnd.
+        }
+        focusState = { id: activeEl.id, selectionStart, selectionEnd };
+    }
     els.tryFormPane.innerHTML = "";
     const desc = activeDescriptor;
     if (!desc) return;
@@ -382,6 +399,22 @@ function renderTryForm() {
         }
         secEl.appendChild(grid);
         els.tryFormPane.appendChild(secEl);
+    }
+
+    if (focusState) {
+        const restoredEl = document.getElementById(focusState.id);
+        if (restoredEl instanceof HTMLElement && els.tryFormPane.contains(restoredEl)) {
+            restoredEl.focus({ preventScroll: true });
+            if (focusState.selectionStart !== null && focusState.selectionEnd !== null) {
+                try {
+                    if (typeof restoredEl.setSelectionRange === "function") {
+                        restoredEl.setSelectionRange(focusState.selectionStart, focusState.selectionEnd);
+                    }
+                } catch {
+                    // Ignore unsupported selection restoration (e.g. number/date inputs).
+                }
+            }
+        }
     }
 }
 
@@ -575,6 +608,136 @@ function updateEndpointDescription(desc) {
     els.tryEndpointDesc.classList.toggle("hidden", !text);
 }
 
+function normalizeFieldForStructure(f) {
+    return {
+        section: f?.section ?? null,
+        name: f?.name ?? null,
+        fieldName: f?.fieldName ?? null,
+        jsonPath: f?.jsonPath ?? null,
+        label: f?.label ?? null,
+        type: f?.type ?? null,
+        format: f?.format ?? null,
+        widgetType: f?.widgetType ?? null,
+        required: Boolean(f?.required),
+        description: f?.description ?? null,
+        enumValues: Array.isArray(f?.enumValues) ? f.enumValues.map(String) : null,
+        min: f?.min ?? null,
+        max: f?.max ?? null,
+        minLength: f?.minLength ?? null,
+        maxLength: f?.maxLength ?? null,
+        pattern: f?.pattern ?? null
+    };
+}
+
+function descriptorFormSignature(desc) {
+    if (!desc) return "";
+    return JSON.stringify({
+        bodyMode: desc.bodyMode || "NONE",
+        pathParams: (desc.pathParams || []).map(normalizeFieldForStructure),
+        queryParams: (desc.queryParams || []).map(normalizeFieldForStructure),
+        bodyFields: (desc.bodyFields || []).map(normalizeFieldForStructure)
+    });
+}
+
+function captureLiveTryFormDomValues() {
+    if (!els.tryFormPane || !activeDescriptor) return;
+    const allFields = [
+        ...(activeDescriptor.pathParams || []),
+        ...(activeDescriptor.queryParams || []),
+        ...(activeDescriptor.bodyFields || [])
+    ];
+    for (const f of allFields) {
+        const el = document.getElementById(`try-field-${f.fieldName}`);
+        if (!el || !els.tryFormPane.contains(el)) continue;
+        const cur = formValues[f.fieldName];
+        if (f.widgetType === "CHECKBOX" || f.type === "boolean") {
+            if (el instanceof HTMLInputElement) {
+                const curChecked = cur === true || cur === "true" || cur === "1";
+                if (el.checked !== curChecked) {
+                    formValues[f.fieldName] = el.checked;
+                    touchedFields.add(f.fieldName);
+                }
+            }
+        } else if (f.widgetType === "JSON_EDITOR") {
+            const curText = cur == null || cur === ""
+                ? ""
+                : (typeof cur === "string" ? cur : JSON.stringify(cur, null, 2));
+            if (el.value !== curText) {
+                const trimmed = el.value.trim();
+                if (!trimmed) {
+                    formValues[f.fieldName] = "";
+                } else {
+                    try {
+                        formValues[f.fieldName] = JSON.parse(trimmed);
+                    } catch {
+                        formValues[f.fieldName] = el.value;
+                    }
+                }
+                touchedFields.add(f.fieldName);
+            }
+        } else {
+            const curText = cur == null ? "" : String(cur);
+            if (el.value !== curText) {
+                formValues[f.fieldName] = el.value;
+                touchedFields.add(f.fieldName);
+            }
+        }
+    }
+}
+
+function syncUntouchedTryFormInputs(desc) {
+    if (!els.tryFormPane || !desc) return;
+    const allFields = [
+        ...(desc.pathParams || []),
+        ...(desc.queryParams || []),
+        ...(desc.bodyFields || [])
+    ];
+    for (const f of allFields) {
+        if (touchedFields.has(f.fieldName)) continue;
+        const el = document.getElementById(`try-field-${f.fieldName}`);
+        if (!el || !els.tryFormPane.contains(el) || el === document.activeElement) continue;
+        const cur = formValues[f.fieldName];
+        if (f.widgetType === "CHECKBOX" || f.type === "boolean") {
+            if (el instanceof HTMLInputElement) {
+                const checked = cur === true || cur === "true" || cur === "1";
+                el.checked = checked;
+                const labelSpan = el.parentElement?.querySelector("span");
+                if (labelSpan) labelSpan.textContent = checked ? "true" : "false";
+            }
+        } else if (f.widgetType === "JSON_EDITOR") {
+            const nextText = cur == null || cur === ""
+                ? ""
+                : (typeof cur === "string" ? cur : JSON.stringify(cur, null, 2));
+            if (el.value !== nextText) {
+                el.value = nextText;
+                const fieldWrap = el.closest(".try-form-field");
+                const status = fieldWrap?.querySelector(".form-widget-json-status");
+                if (status) {
+                    const trimmed = nextText.trim();
+                    if (!trimmed) {
+                        status.textContent = "Empty";
+                        status.className = "form-widget-json-status";
+                    } else {
+                        try {
+                            JSON.parse(trimmed);
+                            status.textContent = "Valid JSON";
+                            status.className = "form-widget-json-status is-ok";
+                        } catch {
+                            status.textContent = "Invalid JSON";
+                            status.className = "form-widget-json-status is-err";
+                        }
+                    }
+                }
+            }
+        } else {
+            const nextText = cur == null ? "" : String(cur);
+            if (el.value !== nextText) {
+                el.value = nextText;
+            }
+        }
+    }
+}
+
 async function fetchEnrichedFormSpec(url, seq) {
     const res = await apiJson(url, {
         isMutation: false,
@@ -583,13 +746,24 @@ async function fetchEnrichedFormSpec(url, seq) {
     if (seq !== specFetchSeq || !res.ok || !res.data || typeof res.data !== "object") {
         return;
     }
+    if (tryMode === "form") {
+        captureLiveTryFormDomValues();
+    }
+    const prevSignature = descriptorFormSignature(activeDescriptor);
+    const prevValuesJson = JSON.stringify(formValues);
     activeDescriptor = res.data;
     updateEndpointDescription(activeDescriptor);
     seedFormValues(activeDescriptor, { preserveTouched: true });
+    const structureChanged = descriptorFormSignature(activeDescriptor) !== prevSignature;
+    const valuesChanged = JSON.stringify(formValues) !== prevValuesJson;
     if (tryMode === "form") {
-        renderTryForm();
+        if (structureChanged) {
+            renderTryForm();
+        } else if (valuesChanged) {
+            syncUntouchedTryFormInputs(activeDescriptor);
+        }
     }
-    if (touchedFields.size === 0) {
+    if (tryMode === "form" && touchedFields.size === 0 && (structureChanged || valuesChanged)) {
         syncFormToUrlAndBody();
     }
 }
@@ -612,7 +786,7 @@ export function openHostedTryEndpoint(endpointRow) {
     seedFormValues(activeDescriptor, { preserveTouched: false });
     syncFormToUrlAndBody();
     renderTryForm();
-    setTryMode("form");
+    setTryMode("form", { sync: false });
 
     els.tryStatusBadge.textContent = "Ready";
     els.tryStatusBadge.className = "status-badge";
@@ -642,7 +816,7 @@ export function openRestProxyTryEndpoint(restId, operation) {
     seedFormValues(activeDescriptor, { preserveTouched: false });
     syncFormToUrlAndBody();
     renderTryForm();
-    setTryMode("form");
+    setTryMode("form", { sync: false });
 
     els.tryStatusBadge.textContent = `Proxy via rest:${restId}`;
     els.tryStatusBadge.className = "status-badge";

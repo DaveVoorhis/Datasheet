@@ -1,6 +1,6 @@
 remote_theme: just-the-docs/just-the-docs@v0.12.0
 title: The Datasheet
-description: A distributed, database-agnostic data workbench and multi-language programming platform for building live editable grids, APIs, reports, and standalone applications.
+description: A local-first, governed Site Engine that mounts SQL databases, files, REST APIs, Git repositories, and remote ds:// peers behind one transactional, hook-guarded MCP server, REST API, and live operator grid.
 url: https://thedatasheet.org
 favicon_ico: "/favicon.ico"
 

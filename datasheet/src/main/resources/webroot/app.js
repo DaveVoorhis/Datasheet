@@ -115,6 +115,7 @@ import {
     renderReportViewer,
     wireReportsEvents
 } from "./app/reports-panel.js";
+import { wirePendingChangesEvents } from "./app/pending-changes.js";
 import {
     openErdView,
     refreshActiveErdView,
@@ -1362,6 +1363,7 @@ wireSchemaModalEvents();
 wireLocationBarEvents();
 wireApplicationsEvents();
 wireReportsEvents();
+wirePendingChangesEvents();
 wireErdViewerEvents();
 wireErdEditorModalEvents();
 wireCodeWorkbenchEvents();

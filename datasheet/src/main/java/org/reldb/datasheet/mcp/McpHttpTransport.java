@@ -25,6 +25,7 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 
 /**
  * Vert.x HTTP transport for the Datasheet MCP Server.
@@ -44,7 +45,8 @@ public class McpHttpTransport implements AutoCloseable {
             String ownerSubject,
             Instant lastSeen,
             AtomicReference<String> selectedDatasheetId,
-            boolean fixedDatasheet) {
+            boolean fixedDatasheet,
+            AtomicReference<String> clientName) {
     }
 
     private record LegacyStream(
@@ -52,7 +54,8 @@ public class McpHttpTransport implements AutoCloseable {
             Context context,
             String ownerSubject,
             AtomicReference<String> selectedDatasheetId,
-            boolean fixedDatasheet) {
+            boolean fixedDatasheet,
+            AtomicReference<String> clientName) {
     }
 
     private static String routeDsId(RoutingContext ctx) {
@@ -68,6 +71,8 @@ public class McpHttpTransport implements AutoCloseable {
     private volatile IamService iamService;
     @Setter
     private volatile String allowedOrigins;
+    @Setter
+    private volatile Function<RoutingContext, String> baseUrlResolver;
 
     private final Map<String, SessionEntry> activeSessions = new ConcurrentHashMap<>();
     private final Map<String, Instant> terminatedSessions = new ConcurrentHashMap<>();
@@ -103,7 +108,8 @@ public class McpHttpTransport implements AutoCloseable {
                         return;
                     }
                     existing = new SessionEntry(
-                            existing.ownerSubject(), Instant.now(), existing.selectedDatasheetId(), existing.fixedDatasheet());
+                            existing.ownerSubject(), Instant.now(), existing.selectedDatasheetId(),
+                            existing.fixedDatasheet(), existing.clientName());
                     activeSessions.put(sessionId, existing);
                 }
             }
@@ -111,8 +117,12 @@ public class McpHttpTransport implements AutoCloseable {
             AtomicReference<String> selectedRef = existing != null
                     ? existing.selectedDatasheetId()
                     : new AtomicReference<>(pinnedDsId);
+            AtomicReference<String> clientNameRef = existing != null
+                    ? existing.clientName()
+                    : new AtomicReference<>();
             boolean effectiveFixed = existing != null ? existing.fixedDatasheet() : fixed;
-            McpServerContext.SessionState sessionState = new McpServerContext.SessionState(selectedRef, effectiveFixed);
+            McpServerContext.SessionState sessionState = new McpServerContext.SessionState(
+                    selectedRef, effectiveFixed, McpServerContext.TransportKind.HTTP, clientNameRef);
 
             String rawBody = ctx.body() == null ? "" : ctx.body().asString();
             McpServerService.DispatchResult result = mcpService.handleJsonRpc(rawBody, sessionState);
@@ -123,7 +133,8 @@ public class McpHttpTransport implements AutoCloseable {
                 // Always mint a fresh server-generated session ID on initialize (never trust client-supplied IDs).
                 effectiveSessionId = UUID.randomUUID().toString();
                 activeSessions.put(effectiveSessionId,
-                        new SessionEntry(currentSubject, Instant.now(), new AtomicReference<>(pinnedDsId), fixed));
+                        new SessionEntry(currentSubject, Instant.now(),
+                                new AtomicReference<>(pinnedDsId), fixed, new AtomicReference<>(clientNameRef.get())));
             }
             if (effectiveSessionId != null && !effectiveSessionId.isBlank()) {
                 ctx.response().putHeader(HEADER_SESSION_ID, effectiveSessionId);
@@ -185,8 +196,11 @@ public class McpHttpTransport implements AutoCloseable {
                 AtomicReference<String> ref = prevEntry != null
                         ? prevEntry.selectedDatasheetId()
                         : new AtomicReference<>(pinnedDsId);
+                AtomicReference<String> clientNameRef = prevEntry != null
+                        ? prevEntry.clientName()
+                        : new AtomicReference<>();
                 boolean fixed = prevEntry != null ? prevEntry.fixedDatasheet() : (pinnedDsId != null);
-                activeSessions.put(sessionId, new SessionEntry(currentSubject, Instant.now(), ref, fixed));
+                activeSessions.put(sessionId, new SessionEntry(currentSubject, Instant.now(), ref, fixed, clientNameRef));
                 HttpServerResponse prev = streamableSseStreams.put(sessionId, resp);
                 closeStreamQuietly(prev);
             }
@@ -234,7 +248,8 @@ public class McpHttpTransport implements AutoCloseable {
             Context sseCtx = ctx.vertx().getOrCreateContext();
             String currentSubject = currentSubjectOrNull();
             HttpServerResponse resp = initSseResponse(ctx);
-            LegacyStream stream = new LegacyStream(resp, sseCtx, currentSubject, new AtomicReference<>(pinnedDsId), fixed);
+            LegacyStream stream = new LegacyStream(
+                    resp, sseCtx, currentSubject, new AtomicReference<>(pinnedDsId), fixed, new AtomicReference<>());
             LegacyStream prev = legacySseStreams.put(sessionId, stream);
             if (prev != null) {
                 closeStreamQuietly(prev.response());
@@ -272,8 +287,9 @@ public class McpHttpTransport implements AutoCloseable {
             }
 
             String rawBody = ctx.body() == null ? "" : ctx.body().asString();
-            McpServerContext.SessionState sessionState =
-                    new McpServerContext.SessionState(stream.selectedDatasheetId(), stream.fixedDatasheet());
+            McpServerContext.SessionState sessionState = new McpServerContext.SessionState(
+                    stream.selectedDatasheetId(), stream.fixedDatasheet(),
+                    McpServerContext.TransportKind.SSE, stream.clientName());
             McpServerService.DispatchResult result = mcpService.handleJsonRpc(rawBody, sessionState);
             if (!result.notificationOnly()) {
                 String payload = "event: message\ndata: " + result.responseJson() + "\n\n";
@@ -322,7 +338,7 @@ public class McpHttpTransport implements AutoCloseable {
                 json = "{\"error\":\"Unauthorized\",\"status\":401}";
             }
             ctx.response().setStatusCode(401)
-                    .putHeader("WWW-Authenticate", "Bearer")
+                    .putHeader("WWW-Authenticate", buildBearerChallenge(ctx))
                     .putHeader("Content-Type", "application/json; charset=utf-8")
                     .end(json);
             return;
@@ -333,6 +349,30 @@ public class McpHttpTransport implements AutoCloseable {
         } finally {
             IamContext.clear();
         }
+    }
+
+    private String buildBearerChallenge(RoutingContext ctx) {
+        String baseUrl = null;
+        if (iamService != null && iamService.getStorageConfig() != null) {
+            String configured = iamService.getStorageConfig().publicBaseUrl();
+            if (configured != null && !configured.isBlank()) {
+                baseUrl = configured.endsWith("/") ? configured.substring(0, configured.length() - 1) : configured;
+            }
+        }
+        if (baseUrl == null && baseUrlResolver != null) {
+            baseUrl = baseUrlResolver.apply(ctx);
+        }
+        if (baseUrl == null || baseUrl.isBlank()) {
+            return "Bearer";
+        }
+        if (baseUrl.endsWith("/")) {
+            baseUrl = baseUrl.substring(0, baseUrl.length() - 1);
+        }
+        String dsId = routeDsId(ctx);
+        String metaUrl = dsId != null
+                ? baseUrl + "/.well-known/oauth-protected-resource/datasheets/" + UrlPathSupport.encodePathSegment(dsId) + "/mcp"
+                : baseUrl + "/.well-known/oauth-protected-resource/mcp";
+        return "Bearer resource_metadata=\"" + metaUrl + "\"";
     }
 
     private boolean isOriginAllowed(RoutingContext ctx) {

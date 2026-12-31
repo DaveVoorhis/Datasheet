@@ -9,8 +9,10 @@ import org.reldb.datasheet.backup.DatasheetBackupService;
 import org.reldb.datasheet.config.SiteConfig;
 import org.reldb.datasheet.execution.WorkerPoolRegistry;
 import org.reldb.datasheet.iam.IamAction;
+import org.reldb.datasheet.iam.IamPrincipal;
 import org.reldb.datasheet.iam.IamResourceType;
 import org.reldb.datasheet.iam.IamService;
+import org.reldb.datasheet.provider.DataProviderRegistry;
 import org.reldb.datasheet.sdk.SiteUri;
 import org.reldb.datasheet.server.EngineVersion;
 import org.reldb.datasheet.store.DatasheetContext;
@@ -19,12 +21,14 @@ import org.reldb.datasheet.store.DatasheetRuntime;
 import org.reldb.datasheet.tx.TransactionCoordinator;
 
 import java.io.Serial;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * Transport-agnostic Model Context Protocol (MCP) JSON-RPC 2.0 server for a Datasheet Site
@@ -51,8 +55,11 @@ public class McpServerService {
     }
 
     private final SiteConfig config;
+    @Getter
     private final DatasheetManager datasheetManager;
     private final IamService iamService;
+    @Getter
+    private final McpAccessPolicy accessPolicy = new McpAccessPolicy();
     @Getter
     private final McpToolRegistry toolRegistry;
     @Getter
@@ -74,6 +81,41 @@ public class McpServerService {
                 config, datasheetManager, datasheetBackupService, iamService, workerPool, txCoordinator);
         this.resourceProvider = new McpResourceProvider(config, datasheetManager, iamService);
         this.promptProvider = new McpPromptProvider();
+        McpAccessPolicy.validateConfiguredToolNames(config.mcpPolicy(), "Site CLI/environment");
+    }
+
+    public McpAccessPolicy.ResolvedPolicy resolvePolicyForDatasheet(
+            String datasheetId,
+            McpServerContext.TransportKind transport,
+            boolean fixedDatasheet) {
+        boolean authEnabled = iamService != null && iamService.isAuthEnabled();
+        IamService.PrincipalAccessSummary rbac;
+        if (!authEnabled) {
+            rbac = IamService.PrincipalAccessSummary.FULL_ADMIN;
+        } else {
+            IamPrincipal principal = iamService.currentPrincipalOrDefault();
+            rbac = iamService.summarizePrincipalAccess(principal, datasheetId);
+        }
+        McpPolicyConfig dsPolicy = datasheetManager != null ? datasheetManager.getMcpPolicy(datasheetId) : null;
+        return accessPolicy.resolve(
+                config.mcpPolicy(),
+                dsPolicy,
+                transport == null ? McpServerContext.TransportKind.HTTP : transport,
+                fixedDatasheet,
+                authEnabled,
+                config.coreOnly(),
+                rbac,
+                datasheetId);
+    }
+
+    public McpProfile resolveStartupProfile(
+            McpServerContext.TransportKind transport,
+            McpServerContext.SessionState sessionState) {
+        String dsId = sessionState != null
+                ? sessionState.currentDatasheetId(datasheetManager)
+                : datasheetManager.getDefaultDatasheetId();
+        boolean fixed = sessionState != null && sessionState.fixedDatasheet();
+        return resolvePolicyForDatasheet(dsId, transport, fixed).effectiveProfile();
     }
 
     public DispatchResult handleJsonRpc(String rawBody) {
@@ -157,10 +199,17 @@ public class McpServerService {
             String sessionDsId = sessionState != null
                     ? sessionState.currentDatasheetId(datasheetManager)
                     : datasheetManager.getDefaultDatasheetId();
+            McpServerContext.TransportKind transport = sessionState != null
+                    ? sessionState.transport()
+                    : McpServerContext.TransportKind.HTTP;
+            boolean fixed = sessionState != null && sessionState.fixedDatasheet();
             return switch (method) {
-                case "initialize" -> new SingleOutcome(true, resultObj(id, handleInitialize(params, sessionDsId)));
+                case "initialize" -> new SingleOutcome(true, resultObj(id, handleInitialize(params, sessionDsId, sessionState)));
                 case "ping" -> new SingleOutcome(false, resultObj(id, Map.of()));
-                case "tools/list" -> new SingleOutcome(false, resultObj(id, Map.of("tools", toolRegistry.listToolDescriptors())));
+                case "tools/list" -> {
+                    McpAccessPolicy.ResolvedPolicy resolved = resolvePolicyForDatasheet(sessionDsId, transport, fixed);
+                    yield new SingleOutcome(false, resultObj(id, Map.of("tools", toolRegistry.listToolDescriptors(accessPolicy, resolved))));
+                }
                 case "tools/call" -> new SingleOutcome(false, resultObj(id, handleToolsCall(params, sessionState)));
                 case "resources/list" -> new SingleOutcome(false, resultObj(id, Map.of("resources", resourceProvider.listResources(sessionDsId))));
                 case "resources/templates/list" -> new SingleOutcome(false, resultObj(id, Map.of("resourceTemplates", resourceProvider.listResourceTemplates())));
@@ -169,6 +218,8 @@ public class McpServerService {
                 case "prompts/get" -> new SingleOutcome(false, resultObj(id, handlePromptsGet(params)));
                 default -> new SingleOutcome(false, errorObj(id, ERR_METHOD_NOT_FOUND, "Method not found: " + method));
             };
+        } catch (McpForbiddenException e) {
+            return new SingleOutcome(false, errorObj(id, ERR_FORBIDDEN, e.getMessage(), e.data()));
         } catch (SecurityException e) {
             return new SingleOutcome(false, errorObj(id, ERR_FORBIDDEN, e.getMessage()));
         } catch (InvalidParamsException e) {
@@ -182,11 +233,26 @@ public class McpServerService {
         }
     }
 
-    private Map<String, Object> handleInitialize(JsonNode params, String sessionDsId) {
+    private Map<String, Object> handleInitialize(
+            JsonNode params,
+            String sessionDsId,
+            McpServerContext.SessionState sessionState) {
+        if (params != null && params.has("clientInfo") && params.get("clientInfo").isObject()) {
+            JsonNode nameNode = params.get("clientInfo").get("name");
+            if (nameNode != null && nameNode.isTextual() && !nameNode.asText().isBlank() && sessionState != null) {
+                sessionState.clientName().set(nameNode.asText().trim());
+            }
+        }
         String requestedVersion = params != null && params.has("protocolVersion") && params.get("protocolVersion").isTextual()
                 ? params.get("protocolVersion").asText()
                 : PROTOCOL_VERSION;
         String negotiatedVersion = SUPPORTED_VERSIONS.contains(requestedVersion) ? requestedVersion : PROTOCOL_VERSION;
+
+        McpServerContext.TransportKind transport = sessionState != null
+                ? sessionState.transport()
+                : McpServerContext.TransportKind.HTTP;
+        boolean fixed = sessionState != null && sessionState.fixedDatasheet();
+        McpAccessPolicy.ResolvedPolicy resolved = resolvePolicyForDatasheet(sessionDsId, transport, fixed);
 
         Map<String, Object> capabilities = new LinkedHashMap<>();
         capabilities.put("tools", Map.of("listChanged", false));
@@ -200,6 +266,7 @@ public class McpServerService {
 
         String instructions = "Connected to Datasheet Site '" + config.siteId()
                 + "' (session datasheet: '" + sessionDsId + "'). "
+                + "Active MCP profile: '" + resolved.effectiveProfile().wireName() + "'. "
                 + "All resource URIs use full scoped form ds://" + config.siteId() + "/datasheets/<dsId>/... "
                 + "Use `list_datasources` and `get_table_schema` to inspect SQL, REST (rest:<id>), "
                 + "Git (git:<repo>), and linked ds:// (ds:<id>) datasheets. "
@@ -214,35 +281,245 @@ public class McpServerService {
     }
 
     private Map<String, Object> handleToolsCall(JsonNode params, McpServerContext.SessionState sessionState) {
-        if (params == null || !params.isObject()) {
-            throw new InvalidParamsException("tools/call requires an object 'params'");
-        }
-        String name = params.has("name") && params.get("name").isTextual() ? params.get("name").asText() : null;
-        if (name == null || name.isBlank()) {
-            throw new InvalidParamsException("Missing tool 'name'");
-        }
-        if (!toolRegistry.hasTool(name)) {
-            throw new InvalidParamsException("Unknown tool: " + name);
-        }
-        JsonNode arguments = params.get("arguments");
-        String targetDsId = resolveToolDatasheetId(name, arguments, sessionState);
-        // Site-level tools that don't require an existing target datasheet (e.g. create/mount/restore/list_datasheets)
-        boolean skipLoad = "list_datasheets".equals(name)
-                || "create_datasheet".equals(name)
-                || "mount_datasheet".equals(name)
-                || "restore_datasheet".equals(name)
-                || "transfer_datasheet".equals(name)
-                || "switch_datasheet".equals(name);
-        if (skipLoad) {
-            return toolRegistry.callTool(name, arguments);
-        }
-        DatasheetRuntime rt = datasheetManager.getOrLoadRuntime(targetDsId);
+        long startNanos = System.nanoTime();
+        String sessionDsId = sessionState != null
+                ? sessionState.currentDatasheetId(datasheetManager)
+                : datasheetManager.getDefaultDatasheetId();
+        McpServerContext.TransportKind transport = sessionState != null
+                ? sessionState.transport()
+                : McpServerContext.TransportKind.HTTP;
+        boolean fixed = sessionState != null && sessionState.fixedDatasheet();
+        String clientName = sessionState != null ? sessionState.clientName().get() : null;
+        String principal = currentPrincipalSubject();
+        String auditToolName = "unknown";
+        String auditDsId = sessionDsId;
+        String auditTargetUri = null;
+        JsonNode auditArgs = null;
+        String auditHookStatus = McpAuditRecord.HOOK_NONE;
+        String auditHookMessage = null;
+        String auditOutcome = McpAuditRecord.OUTCOME_ERROR;
         try {
-            return DatasheetContext.withRuntime(rt, () -> toolRegistry.callTool(name, arguments));
+            if (params == null || !params.isObject()) {
+                throw new InvalidParamsException("tools/call requires an object 'params'");
+            }
+            String name = params.has("name") && params.get("name").isTextual() ? params.get("name").asText() : null;
+            if (name == null || name.isBlank()) {
+                throw new InvalidParamsException("Missing tool 'name'");
+            }
+            auditToolName = name.trim();
+            auditArgs = params.get("arguments");
+            if (!toolRegistry.hasTool(name)) {
+                throw new InvalidParamsException("Unknown tool: " + name);
+            }
+            String canonicalName = toolRegistry.canonicalToolName(name);
+            auditToolName = canonicalName;
+            String targetDsId = resolveToolDatasheetId(canonicalName, auditArgs, sessionState);
+            // Site-level tools that don't require an existing target datasheet (e.g. create/mount/restore/list_datasheets)
+            boolean skipLoad = "list_datasheets".equals(canonicalName)
+                    || "create_datasheet".equals(canonicalName)
+                    || "mount_datasheet".equals(canonicalName)
+                    || "restore_datasheet".equals(canonicalName)
+                    || "transfer_datasheet".equals(canonicalName)
+                    || "switch_datasheet".equals(canonicalName);
+            String policyDsId = skipLoad ? sessionDsId : targetDsId;
+            auditDsId = policyDsId;
+            auditTargetUri = deriveTargetUri(policyDsId, auditArgs);
+
+            McpAccessPolicy.ResolvedPolicy resolved = resolvePolicyForDatasheet(policyDsId, transport, fixed);
+            McpAccessPolicy.AuthorizationDecision decision = accessPolicy.authorizeCall(canonicalName, auditArgs, resolved);
+            if (!decision.allowed()) {
+                throw new McpForbiddenException(decision.message(), decision.data());
+            }
+
+            Map<String, Object> result;
+            if (skipLoad) {
+                result = toolRegistry.callTool(canonicalName, auditArgs);
+            } else {
+                final JsonNode callArgs = auditArgs;
+                DatasheetRuntime rt = datasheetManager.getOrLoadRuntime(targetDsId);
+                result = DatasheetContext.withRuntime(rt, () -> toolRegistry.callTool(canonicalName, callArgs));
+            }
+            AuditClassification cls = classifyToolResult(result);
+            auditOutcome = cls.outcome();
+            auditHookStatus = cls.hookStatus();
+            auditHookMessage = cls.hookMessage();
+            return result;
+        } catch (McpForbiddenException | SecurityException e) {
+            auditOutcome = McpAuditRecord.OUTCOME_DENIED;
+            auditHookMessage = e.getMessage();
+            throw e;
         } catch (RuntimeException re) {
+            auditOutcome = McpAuditRecord.OUTCOME_ERROR;
+            auditHookMessage = re.getMessage();
             throw re;
         } catch (Exception e) {
+            auditOutcome = McpAuditRecord.OUTCOME_ERROR;
+            auditHookMessage = e.getMessage();
             throw new RuntimeException(e);
+        } finally {
+            recordAuditQuietly(
+                    transport,
+                    auditDsId,
+                    principal,
+                    clientName,
+                    auditToolName,
+                    auditTargetUri,
+                    auditArgs,
+                    auditHookStatus,
+                    auditHookMessage,
+                    auditOutcome,
+                    startNanos);
+        }
+    }
+
+    private record AuditClassification(String outcome, String hookStatus, String hookMessage) {
+    }
+
+    private static AuditClassification classifyToolResult(Map<String, Object> result) {
+        if (result == null) {
+            return new AuditClassification(McpAuditRecord.OUTCOME_OK, McpAuditRecord.HOOK_NONE, null);
+        }
+        boolean isError = Boolean.TRUE.equals(result.get("isError"));
+        Object scObj = result.get("structuredContent");
+        String status = null;
+        String reason = null;
+        if (scObj instanceof Map<?, ?> sc) {
+            Object statusVal = sc.get("status");
+            if (statusVal != null) {
+                status = String.valueOf(statusVal).trim().toUpperCase(Locale.ROOT);
+            }
+            Object reasonVal = sc.get("reason");
+            if (reasonVal == null) {
+                reasonVal = sc.get("error");
+            }
+            if (reasonVal == null) {
+                reasonVal = sc.get("message");
+            }
+            if (reasonVal != null) {
+                reason = String.valueOf(reasonVal);
+            }
+            if ("DRY_RUN".equals(status)) {
+                Object approvedObj = sc.get("approved");
+                boolean ok = !Boolean.FALSE.equals(approvedObj);
+                return new AuditClassification(
+                        isError || !ok ? McpAuditRecord.OUTCOME_DENIED : McpAuditRecord.OUTCOME_OK,
+                        ok ? McpAuditRecord.HOOK_APPROVED : McpAuditRecord.HOOK_REJECTED,
+                        reason);
+            }
+            if (sc.get("rejectedCount") instanceof Number n && n.intValue() > 0) {
+                String rejMsg = reason;
+                if (rejMsg == null && sc.get("sampleOutcomes") instanceof List<?> outcomes) {
+                    for (Object item : outcomes) {
+                        if (item instanceof Map<?, ?> m && "REJECTED".equalsIgnoreCase(String.valueOf(m.get("action")))) {
+                            Object msgObj = m.get("message");
+                            if (msgObj != null && !String.valueOf(msgObj).isBlank()) {
+                                rejMsg = String.valueOf(msgObj);
+                                break;
+                            }
+                        }
+                    }
+                }
+                return new AuditClassification(McpAuditRecord.OUTCOME_DENIED, McpAuditRecord.HOOK_REJECTED, rejMsg);
+            }
+        }
+        if ("REJECTED".equals(status)) {
+            return new AuditClassification(McpAuditRecord.OUTCOME_DENIED, McpAuditRecord.HOOK_REJECTED, reason);
+        }
+        if ("APPROVED".equals(status) || "STAGED".equals(status)) {
+            return new AuditClassification(
+                    isError ? McpAuditRecord.OUTCOME_ERROR : McpAuditRecord.OUTCOME_OK,
+                    McpAuditRecord.HOOK_APPROVED,
+                    reason);
+        }
+        return new AuditClassification(
+                isError ? McpAuditRecord.OUTCOME_ERROR : McpAuditRecord.OUTCOME_OK,
+                McpAuditRecord.HOOK_NONE,
+                isError ? reason : null);
+    }
+
+    private String deriveTargetUri(String dsId, JsonNode args) {
+        if (args != null && args.isObject()) {
+            JsonNode uriNode = args.get("uri");
+            if (uriNode != null && uriNode.isTextual() && !uriNode.asText().isBlank()) {
+                return McpAuditRedactor.redactUri(uriNode.asText().trim());
+            }
+            String subDs = args.has("datasourceId") && args.get("datasourceId").isTextual()
+                    ? args.get("datasourceId").asText("").trim() : "";
+            String tbl = args.has("tableName") && args.get("tableName").isTextual()
+                    ? args.get("tableName").asText("").trim() : "";
+            String pk = args.has("primaryKey") && args.get("primaryKey").isTextual()
+                    ? args.get("primaryKey").asText("").trim() : "";
+            if (!subDs.isEmpty()) {
+                StringBuilder sb = new StringBuilder("ds://").append(config.siteId())
+                        .append("/datasheets/").append(dsId == null ? "" : dsId)
+                        .append("/").append(subDs);
+                if (!tbl.isEmpty()) {
+                    sb.append("/").append(tbl);
+                    if (!pk.isEmpty()) {
+                        sb.append("/").append(pk);
+                    }
+                }
+                return McpAuditRedactor.redactUri(sb.toString());
+            }
+        }
+        return dsId == null || dsId.isBlank()
+                ? "ds://" + config.siteId()
+                : McpAuditRedactor.redactUri("ds://" + config.siteId() + "/datasheets/" + dsId);
+    }
+
+    private String currentPrincipalSubject() {
+        if (iamService == null) {
+            return "anonymous";
+        }
+        try {
+            IamPrincipal p = iamService.currentPrincipalOrDefault();
+            if (p == null || p.subject() == null || p.subject().isBlank()) {
+                return "anonymous";
+            }
+            return p.subject();
+        } catch (Exception e) {
+            return "anonymous";
+        }
+    }
+
+    private void recordAuditQuietly(
+            McpServerContext.TransportKind transport,
+            String datasheetId,
+            String principal,
+            String clientName,
+            String toolName,
+            String targetUri,
+            JsonNode args,
+            String hookStatus,
+            String hookMessage,
+            String outcome,
+            long startNanos) {
+        if (iamService == null) {
+            return;
+        }
+        try {
+            long nowMs = System.currentTimeMillis();
+            long durationMs = Math.max(0L, (System.nanoTime() - startNanos) / 1_000_000L);
+            String id = "mcpa_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+            McpAuditRecord record = new McpAuditRecord(
+                    id,
+                    nowMs,
+                    Instant.ofEpochMilli(nowMs).toString(),
+                    transport == null ? McpServerContext.TransportKind.HTTP.name() : transport.name(),
+                    config.siteId(),
+                    datasheetId,
+                    principal,
+                    clientName,
+                    toolName,
+                    McpAuditRedactor.redactUri(targetUri),
+                    McpAuditRedactor.redactArguments(args),
+                    hookStatus,
+                    McpAuditRedactor.redactMessage(hookMessage),
+                    outcome,
+                    durationMs);
+            iamService.recordMcpAudit(record);
+        } catch (Exception auditEx) {
+            log.warn("Failed to record MCP audit entry for '{}': {}", toolName, auditEx.getMessage());
         }
     }
 
@@ -269,62 +546,95 @@ public class McpServerService {
     }
 
     private Map<String, Object> handleResourcesRead(JsonNode params, McpServerContext.SessionState sessionState) {
-        if (params == null || !params.isObject()) {
-            throw new InvalidParamsException("resources/read requires an object 'params'");
-        }
-        String uri = params.has("uri") && params.get("uri").isTextual() ? params.get("uri").asText() : null;
-        if (uri == null || uri.isBlank()) {
-            throw new InvalidParamsException("Missing resource 'uri'");
-        }
-
-        SiteUri parsed;
+        long startNanos = System.nanoTime();
+        McpServerContext.TransportKind transport = sessionState != null
+                ? sessionState.transport()
+                : McpServerContext.TransportKind.HTTP;
+        String clientName = sessionState != null ? sessionState.clientName().get() : null;
+        String principal = currentPrincipalSubject();
+        String auditUri = (params != null && params.isObject() && params.has("uri") && params.get("uri").isTextual())
+                ? params.get("uri").asText()
+                : null;
+        String auditDsId = sessionState != null
+                ? sessionState.currentDatasheetId(datasheetManager)
+                : datasheetManager.getDefaultDatasheetId();
         try {
-            parsed = SiteUri.parse(uri);
-        } catch (Exception e) {
-            throw new InvalidParamsException("Invalid ds:// URI: " + uri);
-        }
-        if (!parsed.getSiteId().equalsIgnoreCase(config.siteId())) {
-            throw new ResourceNotFoundException(
-                    "Resource URI belongs to Site '" + parsed.getSiteId() + "', but this Site is '" + config.siteId() + "'");
-        }
+            if (params == null || !params.isObject()) {
+                throw new InvalidParamsException("resources/read requires an object 'params'");
+            }
+            String uri = params.has("uri") && params.get("uri").isTextual() ? params.get("uri").asText() : null;
+            if (uri == null || uri.isBlank()) {
+                throw new InvalidParamsException("Missing resource 'uri'");
+            }
+            auditUri = uri;
 
-        List<String> rawSegs = parsed.getSegments();
-        boolean isSiteInfo = rawSegs.size() == 1 && "info".equalsIgnoreCase(rawSegs.getFirst());
-        if (isSiteInfo) {
+            SiteUri parsed;
             try {
-                return Map.of("contents", resourceProvider.readResource(uri));
+                parsed = SiteUri.parse(uri);
+            } catch (Exception e) {
+                throw new InvalidParamsException("Invalid ds:// URI: " + uri);
+            }
+            if (!parsed.getSiteId().equalsIgnoreCase(config.siteId())) {
+                throw new ResourceNotFoundException(
+                        "Resource URI belongs to Site '" + parsed.getSiteId() + "', but this Site is '" + config.siteId() + "'");
+            }
+
+            List<String> rawSegs = parsed.getSegments();
+            boolean isSiteInfo = rawSegs.size() == 1 && "info".equalsIgnoreCase(rawSegs.getFirst());
+            if (isSiteInfo) {
+                try {
+                    return Map.of("contents", resourceProvider.readResource(uri));
+                } catch (IllegalArgumentException e) {
+                    throw new ResourceNotFoundException(e.getMessage());
+                } catch (Exception e) {
+                    throw new RuntimeException(e);
+                }
+            }
+
+            if (!parsed.hasDatasheetScope()) {
+                throw new InvalidParamsException(
+                        "Resource URI must include datasheet scope (ds://<siteId>/datasheets/<dsId>/...): " + uri);
+            }
+            String targetDsId = parsed.getDatasheetId();
+            auditDsId = targetDsId;
+            if (sessionState != null && sessionState.fixedDatasheet()) {
+                String fixed = sessionState.currentDatasheetId(datasheetManager);
+                if (!fixed.equalsIgnoreCase(targetDsId)) {
+                    throw new SecurityException(
+                            "Forbidden: this MCP session is pinned to datasheet '" + fixed + "'");
+                }
+            }
+
+            DatasheetRuntime rt = datasheetManager.getOrLoadRuntime(targetDsId);
+            try {
+                return DatasheetContext.withRuntime(rt, () -> {
+                    List<String> resSegs = parsed.getResourceSegments();
+                    if (config.coreOnly() && !resSegs.isEmpty()
+                            && DataProviderRegistry.isTier3VirtualDatasource(resSegs.getFirst())) {
+                        throw new McpForbiddenException(
+                                "Resource URI '" + uri + "' is disabled in --core-only mode",
+                                Map.of("reason", "CORE_ONLY_MODE", "uri", uri));
+                    }
+                    enforceResourceReadIam(parsed);
+                    return Map.of("contents", resourceProvider.readResource(uri));
+                });
+            } catch (McpForbiddenException | SecurityException se) {
+                throw se;
             } catch (IllegalArgumentException e) {
                 throw new ResourceNotFoundException(e.getMessage());
             } catch (Exception e) {
                 throw new RuntimeException(e);
             }
-        }
-
-        if (!parsed.hasDatasheetScope()) {
-            throw new InvalidParamsException(
-                    "Resource URI must include datasheet scope (ds://<siteId>/datasheets/<dsId>/...): " + uri);
-        }
-        String targetDsId = parsed.getDatasheetId();
-        if (sessionState != null && sessionState.fixedDatasheet()) {
-            String fixed = sessionState.currentDatasheetId(datasheetManager);
-            if (!fixed.equalsIgnoreCase(targetDsId)) {
-                throw new SecurityException(
-                        "Forbidden: this MCP session is pinned to datasheet '" + fixed + "'");
-            }
-        }
-
-        DatasheetRuntime rt = datasheetManager.getOrLoadRuntime(targetDsId);
-        try {
-            return DatasheetContext.withRuntime(rt, () -> {
-                enforceResourceReadIam(parsed);
-                return Map.of("contents", resourceProvider.readResource(uri));
-            });
-        } catch (SecurityException se) {
+        } catch (McpForbiddenException | SecurityException se) {
+            recordAuditQuietly(
+                    transport, auditDsId, principal, clientName, "resources/read", auditUri, params,
+                    McpAuditRecord.HOOK_NONE, se.getMessage(), McpAuditRecord.OUTCOME_DENIED, startNanos);
             throw se;
-        } catch (IllegalArgumentException e) {
-            throw new ResourceNotFoundException(e.getMessage());
-        } catch (Exception e) {
-            throw new RuntimeException(e);
+        } catch (RuntimeException re) {
+            recordAuditQuietly(
+                    transport, auditDsId, principal, clientName, "resources/read", auditUri, params,
+                    McpAuditRecord.HOOK_NONE, re.getMessage(), McpAuditRecord.OUTCOME_ERROR, startNanos);
+            throw re;
         }
     }
 
@@ -401,9 +711,16 @@ public class McpServerService {
     }
 
     private static Map<String, Object> errorObj(Object id, int code, String message) {
+        return errorObj(id, code, message, null);
+    }
+
+    private static Map<String, Object> errorObj(Object id, int code, String message, Map<String, Object> data) {
         Map<String, Object> err = new LinkedHashMap<>();
         err.put("code", code);
         err.put("message", message == null ? "MCP error" : message);
+        if (data != null && !data.isEmpty()) {
+            err.put("data", data);
+        }
 
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("jsonrpc", "2.0");
@@ -430,5 +747,20 @@ public class McpServerService {
     private static final class ResourceNotFoundException extends RuntimeException {
         @Serial
         private static final long serialVersionUID = 1L;
+    }
+
+    private static final class McpForbiddenException extends RuntimeException {
+        @Serial
+        private static final long serialVersionUID = 1L;
+        private final transient Map<String, Object> data;
+
+        McpForbiddenException(String message, Map<String, Object> data) {
+            super(message);
+            this.data = data == null ? Map.of() : data;
+        }
+
+        Map<String, Object> data() {
+            return data;
+        }
     }
 }

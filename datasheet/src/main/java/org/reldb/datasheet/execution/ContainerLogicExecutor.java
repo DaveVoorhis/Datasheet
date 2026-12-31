@@ -93,18 +93,18 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
 
     @Override
     public ActionResponse execute(String pluginName, TriggerEvent event, SiteContext context) {
-        return invokeTrigger(defaultRuntime, pluginName, null, null, event);
+        return invokeTrigger(defaultRuntime, pluginName, null, null, event, isDryRun(context));
     }
 
     @Override
     public ActionResponse executeHook(PluginHook hook, TriggerEvent event, SiteContext context) {
         String runtime = resolveEffectiveRuntime(hook.runtime());
-        return invokeTrigger(runtime, hook.pluginName(), hook.gitRepo(), hook.gitCommitHash(), event);
+        return invokeTrigger(runtime, hook.pluginName(), hook.gitRepo(), hook.gitCommitHash(), event, isDryRun(context));
     }
 
     @Override
     public EndpointResponse executeEndpoint(String pluginName, EndpointRequest request, SiteContext context) {
-        return invokeEndpoint(defaultRuntime, pluginName, null, null, request);
+        return invokeEndpoint(defaultRuntime, pluginName, null, null, request, isDryRun(context));
     }
 
     @Override
@@ -118,7 +118,8 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
                 definition.pluginName(),
                 definition.gitRepo(),
                 definition.gitCommitHash(),
-                request);
+                request,
+                isDryRun(context));
     }
 
     @Override
@@ -126,7 +127,7 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
             String pluginName,
             DatasourceRequest request,
             SiteContext context) {
-        return invokeDatasource(defaultRuntime, pluginName, null, null, request);
+        return invokeDatasource(defaultRuntime, pluginName, null, null, request, isDryRun(context));
     }
 
     @Override
@@ -140,7 +141,8 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
                 config.pluginName(),
                 config.gitRepo(),
                 config.gitCommitHash(),
-                request);
+                request,
+                isDryRun(context));
     }
 
     @Override
@@ -170,7 +172,7 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
                 .datasourceId(datasourceId)
                 .queryParams(qp)
                 .build();
-        EndpointResponse epResp = invokeEndpoint(effectiveRuntime, pluginName, gitRepo, gitCommitHash, req);
+        EndpointResponse epResp = invokeEndpoint(effectiveRuntime, pluginName, gitRepo, gitCommitHash, req, isDryRun(context));
         if (epResp.getStatusCode() < 400 && epResp.getBody() != null) {
             List<LookupOption> parsed = parseLookupOptionsBody(epResp.getBody());
             if (!parsed.isEmpty()) {
@@ -187,7 +189,7 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
                 .row(params == null ? Map.of() : params)
                 .newValue("LOOKUP")
                 .build();
-        ActionResponse ar = invokeTrigger(effectiveRuntime, pluginName, gitRepo, gitCommitHash, event);
+        ActionResponse ar = invokeTrigger(effectiveRuntime, pluginName, gitRepo, gitCommitHash, event, isDryRun(context));
         if (ar.getMetadata() != null && ar.getMetadata().get("options") != null) {
             return parseLookupOptionsBody(ar.getMetadata().get("options"));
         }
@@ -248,7 +250,7 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
             SiteContext context) {
         return postToWorker(
                 resolveEffectiveRuntime(runtime), "/type/", pluginName, gitRepo, gitCommitHash,
-                request, DatasheetTypeResponse.class, DatasheetTypeResponse::error);
+                request, DatasheetTypeResponse.class, DatasheetTypeResponse::error, false, isDryRun(context));
     }
 
     @Override
@@ -291,7 +293,7 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
             SiteContext context) {
         return postToWorker(
                 resolveEffectiveRuntime(runtime), "/form/", pluginName, gitRepo, gitCommitHash,
-                request, FormEventResponse.class, FormEventResponse::error);
+                request, FormEventResponse.class, FormEventResponse::error, false, isDryRun(context));
     }
 
     @Override
@@ -325,7 +327,7 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
             SiteContext context) {
         return postToWorker(
                 resolveEffectiveRuntime(runtime), "/report/", pluginName, gitRepo, gitCommitHash,
-                request, ReportEventResponse.class, ReportEventResponse::error);
+                request, ReportEventResponse.class, ReportEventResponse::error, false, isDryRun(context));
     }
 
     @Override
@@ -386,16 +388,21 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
                 "workersUpdated", pushedCount);
     }
 
+    private static boolean isDryRun(SiteContext context) {
+        return context != null && context.isDryRun();
+    }
+
     private ActionResponse invokeTrigger(
             String runtime,
             String pluginName,
             String gitRepo,
             String gitCommitHash,
-            TriggerEvent event) {
+            TriggerEvent event,
+            boolean dryRun) {
         return postToWorker(
                 runtime, "/invoke/", pluginName, gitRepo, gitCommitHash,
                 event, ActionResponse.class,
-                (_, msg) -> ActionResponse.reject(msg), true);
+                (_, msg) -> ActionResponse.reject(msg), true, dryRun);
     }
 
     private EndpointResponse invokeEndpoint(
@@ -403,10 +410,11 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
             String pluginName,
             String gitRepo,
             String gitCommitHash,
-            EndpointRequest request) {
+            EndpointRequest request,
+            boolean dryRun) {
         return postToWorker(
                 runtime, "/endpoint/", pluginName, gitRepo, gitCommitHash,
-                request, EndpointResponse.class, EndpointResponse::error);
+                request, EndpointResponse.class, EndpointResponse::error, false, dryRun);
     }
 
     private DatasourceResponse invokeDatasource(
@@ -414,23 +422,11 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
             String pluginName,
             String gitRepo,
             String gitCommitHash,
-            DatasourceRequest request) {
+            DatasourceRequest request,
+            boolean dryRun) {
         return postToWorker(
                 runtime, "/datasource/", pluginName, gitRepo, gitCommitHash,
-                request, DatasourceResponse.class, DatasourceResponse::error);
-    }
-
-    private <T> T postToWorker(
-            String runtime,
-            String pathPrefix,
-            String pluginName,
-            String gitRepo,
-            String gitCommitHash,
-            Object requestPayload,
-            Class<T> responseType,
-            BiFunction<Integer, String, T> errorFactory) {
-        return postToWorker(runtime, pathPrefix, pluginName, gitRepo, gitCommitHash,
-                requestPayload, responseType, errorFactory, false);
+                request, DatasourceResponse.class, DatasourceResponse::error, false, dryRun);
     }
 
     private <T> T postToWorker(
@@ -442,7 +438,8 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
             Object requestPayload,
             Class<T> responseType,
             BiFunction<Integer, String, T> errorFactory,
-            boolean rejectOnHttpError) {
+            boolean rejectOnHttpError,
+            boolean dryRun) {
         boolean isJavaDebug = "jvm-debug".equalsIgnoreCase(runtime);
         String workerBaseUrl;
         if (isJavaDebug) {
@@ -478,7 +475,7 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
                     .header("Content-Type", "application/json")
                     .timeout(requestTimeout)
                     .POST(HttpRequest.BodyPublishers.ofString(payload));
-            applyHeaders(reqBuilder, artifactKey);
+            applyHeaders(reqBuilder, artifactKey, dryRun);
 
             HttpResponse<String> response = httpClient.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofString());
             if (rejectOnHttpError && response.statusCode() >= 400) {
@@ -667,7 +664,7 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
         }
     }
 
-    private void applyHeaders(HttpRequest.Builder reqBuilder, String artifactKey) {
+    private void applyHeaders(HttpRequest.Builder reqBuilder, String artifactKey, boolean dryRun) {
         if (artifactKey != null && !artifactKey.isBlank()) {
             reqBuilder.header("X-Plugin-Artifact", artifactKey);
         }
@@ -681,6 +678,9 @@ public class ContainerLogicExecutor implements LogicExecutor, Closeable {
         }
         if (siteApiBaseUrl != null && !siteApiBaseUrl.isBlank()) {
             reqBuilder.header("X-Site-Api-Url", siteApiBaseUrl);
+        }
+        if (dryRun) {
+            reqBuilder.header("X-Datasheet-Dry-Run", "true");
         }
     }
 

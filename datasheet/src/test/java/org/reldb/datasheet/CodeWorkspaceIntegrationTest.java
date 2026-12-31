@@ -568,7 +568,14 @@ class CodeWorkspaceIntegrationTest {
                             "arguments", Map.of("action", "list_files")
                     )
             ));
-            var mcpRes = server.getMcpService().handleJsonRpc(rpc);
+            var adminPrincipal = server.getIamService().authenticateRequest(adminToken, null);
+            org.reldb.datasheet.iam.IamContext.set(adminPrincipal, adminToken);
+            final org.reldb.datasheet.mcp.McpServerService.DispatchResult mcpRes;
+            try {
+                mcpRes = server.getMcpService().handleJsonRpc(rpc);
+            } finally {
+                org.reldb.datasheet.iam.IamContext.clear();
+            }
             assertNotNull(mcpRes.responseJson());
             assertTrue(mcpRes.responseJson().contains("java/pom.xml"),
                     "MCP list_files should include java/pom.xml: " + mcpRes.responseJson());

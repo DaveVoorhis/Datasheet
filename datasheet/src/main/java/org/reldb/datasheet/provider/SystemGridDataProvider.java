@@ -12,6 +12,7 @@ import org.reldb.datasheet.catalog.DatasourceConfig;
 import org.reldb.datasheet.catalog.SchemaIntrospector;
 import org.reldb.datasheet.util.InMemoryGridQueryEngine;
 import org.reldb.datasheet.config.SiteConfig;
+import org.reldb.datasheet.store.DatasheetContext;
 import org.reldb.datasheet.store.DatasheetManager;
 import org.reldb.datasheet.derived.DerivedDatasourceCatalog;
 import org.reldb.datasheet.derived.DerivedDatasourceConfig;
@@ -28,7 +29,11 @@ import org.reldb.datasheet.form.FormDefinition;
 import org.reldb.datasheet.form.FormSchemas;
 import org.reldb.datasheet.git.GitGridSchemas;
 import org.reldb.datasheet.git.GitRepositoryManager;
+import org.reldb.datasheet.iam.IamService;
+import org.reldb.datasheet.mcp.McpAuditRecord;
 import org.reldb.datasheet.peer.SiteRegistry;
+import org.reldb.datasheet.pending.PendingChange;
+import org.reldb.datasheet.pending.PendingChangeService;
 import org.reldb.datasheet.programmatic.ProgrammaticDataService;
 import org.reldb.datasheet.programmatic.ProgrammaticDatasourceCatalog;
 import org.reldb.datasheet.programmatic.ProgrammaticDatasourceConfig;
@@ -97,6 +102,12 @@ public class SystemGridDataProvider implements GridDataProvider {
     private volatile ApplicationCatalog applicationCatalog;
     @Setter
     private volatile ReportCatalog reportCatalog;
+    @Setter
+    private volatile IamService iamService;
+    @Setter
+    private volatile PendingChangeService pendingChangeService;
+    @Setter
+    private volatile String datasheetId;
 
     @Override
     public boolean supportsDatasource(String datasourceId) {
@@ -384,6 +395,8 @@ public class SystemGridDataProvider implements GridDataProvider {
             case SystemSchemas.TABLE_PEERS -> loadPeerRows();
             case SystemSchemas.TABLE_TRANSACTIONS -> loadTransactionRows();
             case SystemSchemas.TABLE_TYPES -> loadTypeRows();
+            case SystemSchemas.TABLE_MCP_AUDIT -> loadMcpAuditRows();
+            case SystemSchemas.TABLE_PENDING_CHANGES -> loadPendingChangeRows();
             default -> throw new IllegalArgumentException("Unknown system table: " + canonicalTable);
         };
         return new QueryResult(columns, rows);
@@ -543,7 +556,7 @@ public class SystemGridDataProvider implements GridDataProvider {
             }
         }
 
-        if (formCatalog != null) {
+        if (!config.coreOnly() && formCatalog != null) {
             List<FormDefinition> forms = formCatalog.listForms();
             rows.add(datasourceRow(
                     FormSchemas.FORMS_DATASOURCE_ID,
@@ -565,7 +578,7 @@ public class SystemGridDataProvider implements GridDataProvider {
             }
         }
 
-        if (applicationCatalog != null) {
+        if (!config.coreOnly() && applicationCatalog != null) {
             List<ApplicationDefinition> apps = applicationCatalog.listApplications();
             rows.add(datasourceRow(
                     ApplicationSchemas.APPLICATIONS_DATASOURCE_ID,
@@ -587,7 +600,7 @@ public class SystemGridDataProvider implements GridDataProvider {
             }
         }
 
-        if (reportCatalog != null) {
+        if (!config.coreOnly() && reportCatalog != null) {
             List<ReportDefinition> reports = reportCatalog.listReports();
             rows.add(datasourceRow(
                     ReportSchemas.REPORTS_DATASOURCE_ID,
@@ -766,6 +779,36 @@ public class SystemGridDataProvider implements GridDataProvider {
                     row.put("description", def.description());
                     return row;
                 })
+                .toList();
+    }
+
+    private List<Map<String, Object>> loadMcpAuditRows() {
+        if (iamService == null || iamService.getRepository() == null) {
+            return List.of();
+        }
+        List<McpAuditRecord> records;
+        if (!iamService.isAuthEnabled() || iamService.isAdmin(iamService.currentPrincipalOrDefault())) {
+            records = iamService.getRepository().listMcpAuditRecords(10_000);
+        } else {
+            String activeDs = (datasheetId != null && !datasheetId.isBlank())
+                    ? datasheetId
+                    : DatasheetContext.currentId();
+            if (activeDs == null || activeDs.isBlank()) {
+                return List.of();
+            }
+            records = iamService.getRepository().listMcpAuditRecordsForDatasheet(activeDs, 10_000);
+        }
+        return records.stream()
+                .map(McpAuditRecord::toRowMap)
+                .toList();
+    }
+
+    private List<Map<String, Object>> loadPendingChangeRows() {
+        if (pendingChangeService == null) {
+            return List.of();
+        }
+        return pendingChangeService.list(null).stream()
+                .map(PendingChange::toGridRow)
                 .toList();
     }
 

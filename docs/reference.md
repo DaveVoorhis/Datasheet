@@ -29,7 +29,11 @@ All options accepted by `Datasheet` (and the `StandAloneServer` launcher scripts
 | `--noopen, --no-open` / `--open` | Disable or force opening the default browser on startup. |
 | `--no-splash, --nosplash` | Disable the native JVM splash screen and early startup progress page. |
 | `--daemon` / `--no-daemon` | Keep the backend running after the frontend closes (or shut down automatically). |
-| `--mcp-stdio` | Run the MCP JSON-RPC 2.0 server over `stdin`/`stdout` (logs routed to `stderr`). |
+| `--mcp-stdio` | Run the MCP JSON-RPC 2.0 server over `stdin`/`stdout` (logs routed to `stderr`; defaults unauthenticated sessions to `operator`). |
+| `--mcp-profile <name>` | Cap the active MCP tool profile: `readonly`, `analyst`, `operator`, or `admin` (`DATASHEET_MCP_PROFILE`). |
+| `--mcp-tools-allow <csv>` | Comma-separated MCP tool allowlist layered onto the active profile (action/argument guards remain active below `admin`; `DATASHEET_MCP_TOOLS_ALLOW`). |
+| `--mcp-tools-deny <csv>` | Comma-separated MCP tool denylist (`DATASHEET_MCP_TOOLS_DENY`). |
+| `--core-only` | Run headless Tier 1 + Tier 2 mode, disabling Tier 3 Forms, Reports, Applications, and QBE/Graph builders (`DATASHEET_CORE_ONLY`). Cannot be combined with `--app`. |
 | `--iam-db-url <jdbcUrl>` | External IAM database JDBC URL (default: SQLite `<dataDir>/iam.db`). |
 | `--iam-db-user <user>` | IAM database username. |
 | `--iam-db-password <pass>` | IAM database password. |
@@ -85,6 +89,10 @@ All options accepted by `Datasheet` (and the `StandAloneServer` launcher scripts
 | `DATASHEET_OPEN_BROWSER` | `true` | Open the UI URL in the default browser on startup. |
 | `DATASHEET_DAEMON` | `false` | Keep the backend running after the frontend closes. |
 | `DATASHEET_MCP_STDIO` | `false` | Run MCP JSON-RPC 2.0 over `stdin`/`stdout`. |
+| `DATASHEET_MCP_PROFILE` | *(auto)* | Scoped MCP tool profile (`readonly`, `analyst`, `operator`, `admin`). Unauthenticated `--mcp-stdio` defaults to `operator`; authenticated sessions default to the RBAC-derived cap (max `operator` unless explicitly set to `admin`). |
+| `DATASHEET_MCP_TOOLS_ALLOW` | *(empty)* | Comma-separated MCP tool allowlist override. |
+| `DATASHEET_MCP_TOOLS_DENY` | *(empty)* | Comma-separated MCP tool denylist override. |
+| `DATASHEET_CORE_ONLY` | `false` | Disable Tier 3 presentation routes, MCP tools, and UI sections (`CORE_ONLY_MODE`). |
 | `DATASHEET_CORS_ORIGINS` | *(empty — same-origin)* | Comma-separated allowed CORS and MCP HTTP `Origin` values. |
 | `DATASHEET_DISABLE_IDE_LAUNCH` | `false` | Disable loopback **Open in IDE** launching from the Code Workbench. |
 | `DATASHEET_ALLOW_REMOTE_DEBUG` | `false` | Permit Code Workbench live debugging from non-loopback connections. |
@@ -211,6 +219,8 @@ Expand **Datasources → System** (or query `/datasheets/<dsId>/api/v1/system/ta
 - `Exposed_Resources`
 - `Peers`
 - `Transactions`
+- `Mcp_Audit` *(read-only persistent MCP invocation audit trail with secret redaction; non-admins require explicit `TABLE:site:system:Mcp_Audit:read` when auth is enabled)*
+- `Pending_Changes` *(read-only staged changeset queue awaiting human review/approval)*
 
 ---
 
@@ -224,6 +234,9 @@ Expand **Datasources → System** (or query `/datasheets/<dsId>/api/v1/system/ta
 | **OIDC / OAuth redirect URI mismatch** | Set `DATASHEET_PUBLIC_BASE_URL` to your exact external HTTPS URL (no trailing slash) and register `<public-base-url>/api/v1/auth/callback/<providerId>` in your identity provider. |
 | **HTTP `410 Gone` (`DATASOURCE_RENAMED`)** | A datasource was renamed atomically; read the response body for the replacement datasource ID and update any external clients or bookmarks. |
 | **HTTP `403 STANDALONE_APP_MODE`** | The server was started with `--app <appId>`, which intentionally blocks workbench, design, and MCP routes so end users only access the Application Player at `/`. |
+| **HTTP `403 CORE_ONLY_MODE`** | The server was started with `--core-only` (`DATASHEET_CORE_ONLY=true`), which intentionally disables Tier 3 Forms, Summary Reports, Applications, and QBE/Graph translation routes and MCP tools. |
+| **HTTP `409 CONFLICT` on pending-change approval** | The target row changed or was deleted after the changeset was staged (`expectedEtag` mismatch). Re-stage from the latest row or inspect the diff in **Pending** inside the Grid UI. |
+| **HTTP `401` with `WWW-Authenticate: Bearer resource_metadata=...`** | Auth is enabled on `/mcp` or `/datasheets/:dsId/mcp`. Fetch the RFC 9728 Protected Resource Metadata document URL advertised in the header (`/.well-known/oauth-protected-resource/...`) to complete OAuth 2.1 discovery. |
 | **Python or Node.js plugin shows no worker** | Confirm `python3` or `node` is on `PATH` and `DATASHEET_LOCAL_WORKERS=true` (or point `DATASHEET_PYTHON_WORKER_URL` / `DATASHEET_JS_WORKER_URL` at running Docker worker containers). |
 
 ## Legacy `Cell` Compatibility Aliases

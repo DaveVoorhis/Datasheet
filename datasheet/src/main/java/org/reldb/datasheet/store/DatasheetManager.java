@@ -14,6 +14,7 @@ import org.reldb.datasheet.execution.WorkerPoolRegistry;
 import org.reldb.datasheet.file.FileDatasourceConfig;
 import org.reldb.datasheet.iam.IamPrincipal;
 import org.reldb.datasheet.iam.IamService;
+import org.reldb.datasheet.mcp.McpPolicyConfig;
 import org.reldb.datasheet.peer.SiteRegistry;
 import org.reldb.datasheet.resource.ExposedDatasourceResource;
 import org.reldb.datasheet.sdk.SiteUri;
@@ -79,6 +80,7 @@ public class DatasheetManager {
 
     @Getter
     private volatile String defaultDatasheetId = DEFAULT_DATASHEET_ID;
+    private volatile String rootGitOpsDatasheetId;
     private volatile String selfUrl;
     private volatile Map<String, Path> customDirRegistryCache;
 
@@ -106,7 +108,21 @@ public class DatasheetManager {
     public void initializeOnStartup(String runtimeMode, Consumer<String> progressReporter) throws Exception {
         synchronized (registryLock) {
             reportProgress(progressReporter, "Preparing workspace directory…");
+            Path siteDir = config.dataDir().toAbsolutePath().normalize();
+            Path rootManifest = siteDir.resolve(MANIFEST_FILE);
             Path dsRoot = datasheetsRoot();
+            if (Files.isRegularFile(rootManifest) && !Files.isDirectory(dsRoot)) {
+                DatasheetManifest manifest = JsonSupport.MAPPER.readValue(rootManifest.toFile(), DatasheetManifest.class);
+                String wsId = (manifest.id() == null || manifest.id().isBlank())
+                        ? DEFAULT_DATASHEET_ID
+                        : validateId(manifest.id());
+                this.rootGitOpsDatasheetId = wsId;
+                this.defaultDatasheetId = wsId;
+                reportProgress(progressReporter, "Loading single-directory GitOps workspace '" + wsId + "'…");
+                getOrLoadRuntime(wsId);
+                log.info("Loaded single-directory GitOps workspace '{}' from {}", wsId, siteDir);
+                return;
+            }
             Files.createDirectories(dsRoot);
             migrateLegacyFlatManifests();
 
@@ -686,16 +702,27 @@ public class DatasheetManager {
         updateMetadata(id, name, description, null, false);
     }
 
-    public DatasheetManifest updateMetadata(
+    public void updateMetadata(
             String id,
             String name,
             String description,
             String codeDir,
             boolean updateCodeDir) {
+        updateMetadata(id, name, description, codeDir, updateCodeDir, null, false);
+    }
+
+    public DatasheetManifest updateMetadata(
+            String id,
+            String name,
+            String description,
+            String codeDir,
+            boolean updateCodeDir,
+            McpPolicyConfig mcpPolicy,
+            boolean updateMcpPolicy) {
         String cleanId = validateId(id);
         DatasheetRuntime rt = getLoadedRuntime(cleanId);
         if (rt != null) {
-            return rt.updateMetadata(name, description, codeDir, updateCodeDir);
+            return rt.updateMetadata(name, description, codeDir, updateCodeDir, mcpPolicy, updateMcpPolicy);
         }
         synchronized (registryLock) {
             DatasheetManifest existing = readManifestFile(cleanId);
@@ -708,9 +735,38 @@ public class DatasheetManager {
                 resolveCodeDir(dataDirFor(cleanId), cleanCodeDir);
                 builder.codeDir(cleanCodeDir);
             }
+            if (updateMcpPolicy) {
+                builder.mcpPolicy((mcpPolicy == null || mcpPolicy.isEmpty()) ? null : mcpPolicy);
+            }
             DatasheetManifest updated = builder.build();
             writeManifestFile(updated, dataDirFor(cleanId));
             return updated;
+        }
+    }
+
+    /**
+     * Reads the persisted per-Datasheet {@link McpPolicyConfig} without loading an unloaded runtime
+     * or opening SQL pools. Safely returns {@code null} for null, blank, invalid, or non-existent IDs.
+     */
+    public McpPolicyConfig getMcpPolicy(String id) {
+        if (id == null || id.isBlank()) {
+            return null;
+        }
+        try {
+            String cleanId = validateId(id);
+            DatasheetRuntime rt = getLoadedRuntime(cleanId);
+            if (rt != null) {
+                return rt.getMcpPolicy();
+            }
+            if (!exists(cleanId)) {
+                return null;
+            }
+            return readManifestFile(cleanId).mcpPolicy();
+        } catch (IllegalArgumentException e) {
+            return null;
+        } catch (Exception e) {
+            log.debug("Failed reading MCP policy for datasheet '{}': {}", id, e.getMessage());
+            return null;
         }
     }
 
@@ -1165,6 +1221,9 @@ public class DatasheetManager {
     }
 
     private Path dataDirFor(String datasheetId) {
+        if (rootGitOpsDatasheetId != null && rootGitOpsDatasheetId.equalsIgnoreCase(datasheetId)) {
+            return config.dataDir().toAbsolutePath().normalize();
+        }
         Map<String, Path> registry = loadCustomDirRegistry();
         Path custom = registry.get(datasheetId);
         return custom != null ? custom : defaultDataDirFor(datasheetId);
@@ -1215,6 +1274,9 @@ public class DatasheetManager {
 
     private List<String> discoverDatasheetIds() {
         Set<String> ids = new LinkedHashSet<>();
+        if (rootGitOpsDatasheetId != null) {
+            ids.add(rootGitOpsDatasheetId);
+        }
         Path root = datasheetsRoot();
         if (Files.isDirectory(root)) {
             try (Stream<Path> stream = Files.list(root)) {

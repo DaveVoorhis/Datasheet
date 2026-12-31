@@ -303,4 +303,46 @@
         </update>
     </changeSet>
 
+    <changeSet id="iam-004-mcp-audit-log" author="datasheet">
+        <createTable tableName="mcp_audit_log">
+            <column name="event_id" type="VARCHAR(64)">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="event_time_ms" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="timestamp_utc" type="VARCHAR(64)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="transport" type="VARCHAR(16)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="site_id" type="VARCHAR(128)"/>
+            <column name="datasheet_id" type="VARCHAR(128)"/>
+            <column name="principal" type="VARCHAR(255)"/>
+            <column name="client_name" type="VARCHAR(255)"/>
+            <column name="tool_name" type="VARCHAR(128)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="target_uri" type="VARCHAR(1024)"/>
+            <column name="arguments_redacted" type="CLOB"/>
+            <column name="hook_status" type="VARCHAR(32)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="hook_message" type="VARCHAR(2048)"/>
+            <column name="outcome" type="VARCHAR(32)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="duration_ms" type="BIGINT">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <createIndex tableName="mcp_audit_log" indexName="idx_mcp_audit_time">
+            <column name="event_time_ms"/>
+        </createIndex>
+        <createIndex tableName="mcp_audit_log" indexName="idx_mcp_audit_ds">
+            <column name="datasheet_id"/>
+        </createIndex>
+    </changeSet>
+
 </databaseChangeLog>

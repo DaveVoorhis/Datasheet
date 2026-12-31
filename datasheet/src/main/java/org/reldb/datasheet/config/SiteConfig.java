@@ -2,6 +2,8 @@ package org.reldb.datasheet.config;
 
 import org.reldb.datasheet.app.ApplicationDefinition;
 import org.reldb.datasheet.iam.IamStorageConfig;
+import org.reldb.datasheet.mcp.McpPolicyConfig;
+import org.reldb.datasheet.mcp.McpProfile;
 import org.reldb.datasheet.util.UrlPathSupport;
 
 import java.io.IOException;
@@ -34,13 +36,82 @@ public record SiteConfig(
         String corsOrigins,
         String workerSecret,
         IamStorageConfig iamStorage,
-        String standaloneDatasheetId) {
+        String standaloneDatasheetId,
+        McpPolicyConfig mcpPolicy,
+        boolean coreOnly) {
 
     public SiteConfig {
         if (iamStorage == null) {
             iamStorage = IamStorageConfig.defaults();
         }
         standaloneDatasheetId = blankToNull(standaloneDatasheetId);
+        if (mcpPolicy == null) {
+            mcpPolicy = McpPolicyConfig.empty();
+        }
+        if (coreOnly && blankToNull(standaloneAppId) != null) {
+            throw new IllegalArgumentException("--core-only cannot be combined with --app / standaloneAppId");
+        }
+    }
+
+    /**
+     * Backward-compatible 20-argument constructor prior to {@code --core-only} mode.
+     */
+    public SiteConfig(
+            String siteId,
+            String host,
+            int port,
+            Path dataDir,
+            boolean bootstrapDemo,
+            String workerBaseUrl,
+            String pythonWorkerBaseUrl,
+            String jsWorkerBaseUrl,
+            boolean authEnabled,
+            String jwtSecret,
+            String jwtPublicKeyPem,
+            String jwksJson,
+            String jwtIssuer,
+            String jwtAudience,
+            String standaloneAppId,
+            String corsOrigins,
+            String workerSecret,
+            IamStorageConfig iamStorage,
+            String standaloneDatasheetId,
+            McpPolicyConfig mcpPolicy) {
+        this(siteId, host, port, dataDir, bootstrapDemo, workerBaseUrl,
+                pythonWorkerBaseUrl, jsWorkerBaseUrl, authEnabled, jwtSecret,
+                jwtPublicKeyPem, jwksJson, jwtIssuer, jwtAudience,
+                standaloneAppId, corsOrigins, workerSecret, iamStorage,
+                standaloneDatasheetId, mcpPolicy, false);
+    }
+
+    /**
+     * Backward-compatible 19-argument constructor prior to MCP tool profiles.
+     */
+    public SiteConfig(
+            String siteId,
+            String host,
+            int port,
+            Path dataDir,
+            boolean bootstrapDemo,
+            String workerBaseUrl,
+            String pythonWorkerBaseUrl,
+            String jsWorkerBaseUrl,
+            boolean authEnabled,
+            String jwtSecret,
+            String jwtPublicKeyPem,
+            String jwksJson,
+            String jwtIssuer,
+            String jwtAudience,
+            String standaloneAppId,
+            String corsOrigins,
+            String workerSecret,
+            IamStorageConfig iamStorage,
+            String standaloneDatasheetId) {
+        this(siteId, host, port, dataDir, bootstrapDemo, workerBaseUrl,
+                pythonWorkerBaseUrl, jsWorkerBaseUrl, authEnabled, jwtSecret,
+                jwtPublicKeyPem, jwksJson, jwtIssuer, jwtAudience,
+                standaloneAppId, corsOrigins, workerSecret, iamStorage,
+                standaloneDatasheetId, McpPolicyConfig.empty(), false);
     }
 
     /**
@@ -170,7 +241,7 @@ public record SiteConfig(
                 siteId, host, port, dataDir, bootstrapDemo, workerBaseUrl,
                 pythonWorkerBaseUrl, jsWorkerBaseUrl, authEnabled, jwtSecret,
                 jwtPublicKeyPem, jwksJson, jwtIssuer, jwtAudience, standaloneAppId, corsOrigins, workerSecret,
-                iamStorage, standaloneDatasheetId);
+                iamStorage, standaloneDatasheetId, mcpPolicy, coreOnly);
     }
 
     public SiteConfig withIamStorage(IamStorageConfig newIamStorage) {
@@ -178,7 +249,8 @@ public record SiteConfig(
                 siteId, host, port, dataDir, bootstrapDemo, workerBaseUrl,
                 pythonWorkerBaseUrl, jsWorkerBaseUrl, authEnabled, jwtSecret,
                 jwtPublicKeyPem, jwksJson, jwtIssuer, jwtAudience, standaloneAppId, corsOrigins, workerSecret,
-                newIamStorage == null ? IamStorageConfig.defaults() : newIamStorage, standaloneDatasheetId);
+                newIamStorage == null ? IamStorageConfig.defaults() : newIamStorage,
+                standaloneDatasheetId, mcpPolicy, coreOnly);
     }
 
     public SiteConfig withHostPort(String newHost, int newPort) {
@@ -186,7 +258,7 @@ public record SiteConfig(
                 siteId, newHost, newPort, dataDir, bootstrapDemo, workerBaseUrl,
                 pythonWorkerBaseUrl, jsWorkerBaseUrl, authEnabled, jwtSecret,
                 jwtPublicKeyPem, jwksJson, jwtIssuer, jwtAudience, standaloneAppId, corsOrigins, workerSecret,
-                iamStorage, standaloneDatasheetId);
+                iamStorage, standaloneDatasheetId, mcpPolicy, coreOnly);
     }
 
     public SiteConfig withStandaloneApp(String newStandaloneAppId) {
@@ -200,7 +272,31 @@ public record SiteConfig(
                 pythonWorkerBaseUrl, jsWorkerBaseUrl, authEnabled, jwtSecret,
                 jwtPublicKeyPem, jwksJson, jwtIssuer, jwtAudience,
                 normalized == null ? null : ApplicationDefinition.normalizeId(normalized),
-                corsOrigins, workerSecret, iamStorage, blankToNull(newStandaloneDatasheetId));
+                corsOrigins, workerSecret, iamStorage, blankToNull(newStandaloneDatasheetId),
+                mcpPolicy, coreOnly);
+    }
+
+    public SiteConfig withMcpPolicy(McpPolicyConfig newMcpPolicy) {
+        return new SiteConfig(
+                siteId, host, port, dataDir, bootstrapDemo, workerBaseUrl,
+                pythonWorkerBaseUrl, jsWorkerBaseUrl, authEnabled, jwtSecret,
+                jwtPublicKeyPem, jwksJson, jwtIssuer, jwtAudience, standaloneAppId, corsOrigins, workerSecret,
+                iamStorage, standaloneDatasheetId,
+                newMcpPolicy == null ? McpPolicyConfig.empty() : newMcpPolicy, coreOnly);
+    }
+
+    public SiteConfig withMcpProfile(McpProfile profile) {
+        return withMcpPolicy(new McpPolicyConfig(
+                profile, mcpPolicy.allowTools(), mcpPolicy.denyTools(),
+                mcpPolicy.requireApproval(), mcpPolicy.requireApprovalRoles()));
+    }
+
+    public SiteConfig withCoreOnly(boolean newCoreOnly) {
+        return new SiteConfig(
+                siteId, host, port, dataDir, bootstrapDemo, workerBaseUrl,
+                pythonWorkerBaseUrl, jsWorkerBaseUrl, authEnabled, jwtSecret,
+                jwtPublicKeyPem, jwksJson, jwtIssuer, jwtAudience, standaloneAppId, corsOrigins, workerSecret,
+                iamStorage, standaloneDatasheetId, mcpPolicy, newCoreOnly);
     }
 
     public static SiteConfig fromEnvironment() {
@@ -288,6 +384,21 @@ public record SiteConfig(
                 bootstrapAdmin, publicBaseUrl, sessionSecret,
                 sessionTtl, sessionIdleTtl, allowPrivateIdp);
 
+        String rawMcpProfile = blankToNull(resolve(cli.get("mcp-profile"), env, sysProps,
+                "DATASHEET_MCP_PROFILE", "datasheet.mcp.profile", null));
+        McpProfile mcpProfile = McpProfile.parseStrict(rawMcpProfile);
+        String rawMcpAllow = resolve(cli.get("mcp-tools-allow"), env, sysProps,
+                "DATASHEET_MCP_TOOLS_ALLOW", "datasheet.mcp.tools.allow", null);
+        String rawMcpDeny = resolve(cli.get("mcp-tools-deny"), env, sysProps,
+                "DATASHEET_MCP_TOOLS_DENY", "datasheet.mcp.tools.deny", null);
+        McpPolicyConfig mcpPolicy = new McpPolicyConfig(
+                mcpProfile,
+                McpPolicyConfig.parseCsvToolList(rawMcpAllow),
+                McpPolicyConfig.parseCsvToolList(rawMcpDeny));
+
+        boolean coreOnly = Boolean.parseBoolean(resolve(cli.get("core-only"), env, sysProps,
+                "DATASHEET_CORE_ONLY", "datasheet.core.only", "false"));
+
         return new SiteConfig(
                 siteId,
                 host,
@@ -307,7 +418,9 @@ public record SiteConfig(
                 corsOrigins,
                 workerSecret,
                 iamStorage,
-                standaloneDatasheetId);
+                standaloneDatasheetId,
+                mcpPolicy,
+                coreOnly);
     }
 
     public record IamMigrationCliOptions(
@@ -491,6 +604,10 @@ public record SiteConfig(
                 opts.put("bootstrap", "false");
                 continue;
             }
+            if ("--core-only".equalsIgnoreCase(arg)) {
+                opts.put("core-only", "true");
+                continue;
+            }
             if ("--bootstrap".equalsIgnoreCase(arg)) {
                 opts.put("bootstrap", "true");
                 continue;
@@ -578,7 +695,8 @@ public record SiteConfig(
                     || "iam-target-password".equals(key) || "iam-target-driver".equals(key)
                     || "backup-datasheet".equals(key) || "backup-output".equals(key)
                     || "inspect-backup".equals(key) || "restore-datasheet".equals(key)
-                    || "target-datasheet-id".equals(key) || "external-db-strategy".equals(key)) {
+                    || "target-datasheet-id".equals(key) || "external-db-strategy".equals(key)
+                    || "mcp-profile".equals(key) || "mcp-tools-allow".equals(key) || "mcp-tools-deny".equals(key)) {
                 if (i + 1 >= args.length) {
                     throw new IllegalArgumentException("Missing value for option --" + key);
                 }

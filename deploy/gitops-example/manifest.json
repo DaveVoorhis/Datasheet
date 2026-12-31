@@ -1,0 +1,43 @@
+{
+  "id": "gitops-products",
+  "name": "GitOps Product Governance Workspace",
+  "description": "Minimal single-directory GitOps workspace with SQLite, CSV, scoped MCP policy, and a Java SitePlugin guard.",
+  "sqlDatasources": [
+    {
+      "id": "products",
+      "jdbcUrl": "${DATASHEET_PRODUCTS_DB_URL:jdbc:sqlite:data/products.db}",
+      "readOnly": false,
+      "autoIncludeTables": true
+    }
+  ],
+  "fileDatasources": [
+    {
+      "id": "products-csv",
+      "filePath": "data/products.csv",
+      "format": "CSV",
+      "readOnly": false,
+      "hasHeader": true
+    }
+  ],
+  "hooks": [
+    {
+      "hookId": "stock-guard-qty",
+      "datasourceId": "products",
+      "tableName": "Inventory",
+      "columnName": "stock",
+      "pluginName": "StockGuardPlugin",
+      "runtime": "jvm-inprocess"
+    },
+    {
+      "hookId": "stock-guard-price",
+      "datasourceId": "products",
+      "tableName": "Inventory",
+      "columnName": "price",
+      "pluginName": "StockGuardPlugin",
+      "runtime": "jvm-inprocess"
+    }
+  ],
+  "mcpPolicy": {
+    "profile": "operator"
+  }
+}

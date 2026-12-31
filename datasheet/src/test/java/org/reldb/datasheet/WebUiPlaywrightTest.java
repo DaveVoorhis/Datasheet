@@ -734,7 +734,8 @@ class WebUiPlaywrightTest {
         assertThat(appsSysGroup).isVisible();
         assertThat(reportsSysGroup).isVisible();
         assertThat(cellSysGroup.locator("> .nav-group-header .nav-group-title")).hasText("site:system");
-        assertThat(cellSysGroup.locator("> .nav-group-children > .nav-item")).hasCount(10);
+        assertThat(cellSysGroup.locator("> .nav-group-children > .nav-item"))
+                .hasCount(org.reldb.datasheet.system.SystemSchemas.virtualTables().size());
         assertThat(formsSysGroup.locator("> .nav-group-children > .nav-item")).hasCount(4);
         assertThat(appsSysGroup.locator("> .nav-group-children > .nav-item")).hasCount(4);
         assertThat(reportsSysGroup.locator("> .nav-group-children > .nav-item")).hasCount(5);
@@ -756,7 +757,7 @@ class WebUiPlaywrightTest {
                 .hasAttribute("aria-expanded", "true");
         assertThat(page.locator("#system-nav")).isVisible();
         assertThat(page.locator("#system-nav > .tree-group[data-group-key=\"system:site:system\"] > .nav-group-children > .nav-item"))
-                .hasCount(10);
+                .hasCount(org.reldb.datasheet.system.SystemSchemas.virtualTables().size());
         assertThat(page.locator("#system-nav > .tree-group[data-group-key=\"system:forms\"] > .nav-group-children > .nav-item"))
                 .hasCount(4);
         assertThat(page.locator("#system-nav > .tree-group[data-group-key=\"system:applications\"] > .nav-group-children > .nav-item"))

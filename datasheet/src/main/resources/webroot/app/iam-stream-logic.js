@@ -20,6 +20,7 @@ import { getDirtyPendingInserts, isTxtEditorDirty } from "./view-state.js";
 import { reloadActiveViewRows } from "./views-loader.js";
 import { clearWorkspaceGrid, loadSiteInfo } from "./sidebar.js";
 import { markRecordViewStaleIfMatching } from "./record-view.js";
+import { refreshPendingChangesBadge } from "./pending-changes.js";
 
 export function updateAuthUi(iam) {
     if (iam) state.iamStatus = iam;
@@ -223,6 +224,10 @@ export function handleIncomingStreamEvent(evt) {
     if (connectionState.disconnected || state.unloading || state.renameInFlight) return;
     if (eventType === "CODE_RELOADED" || eventType === "CODE_BUILD_ERROR" || eventType === "CODE_FILE_CHANGED") {
         appActions.handleCodeStreamEvent?.(evt);
+        return;
+    }
+    if (eventType === "PENDING_CHANGES_UPDATED") {
+        void refreshPendingChangesBadge();
         return;
     }
     if (eventType === "ROW_UPDATED" || eventType === "ROW_DELETED") {

@@ -475,6 +475,9 @@ public class RouterSupport implements AutoCloseable {
     public List<Map<String, Object>> buildSystemDatasourcesSummary(DatasheetRuntime rt) {
         List<Map<String, Object>> list = new ArrayList<>();
         list.add(buildSystemDatasourceSummary());
+        if (config.coreOnly()) {
+            return list;
+        }
 
         Map<String, Object> formsSys = new LinkedHashMap<>();
         formsSys.put("id", FormSchemas.FORMS_DATASOURCE_ID);

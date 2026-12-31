@@ -2,6 +2,7 @@ package org.reldb.datasheet.update;
 
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
+import org.reldb.datasheet.api.JsonSupport;
 import org.reldb.datasheet.catalog.DatasourceCatalog;
 import org.reldb.datasheet.catalog.DatasourceConfig;
 import org.reldb.datasheet.catalog.JdbcDataService;
@@ -21,7 +22,9 @@ import org.reldb.datasheet.sdk.DatasheetType;
 import org.reldb.datasheet.sdk.QueryResult;
 import org.reldb.datasheet.sdk.TableMetadata;
 
+import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -29,6 +32,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -220,6 +224,46 @@ public class UpdateService {
         return removed;
     }
 
+    public record PreviewWithDigest(UpdateExecutionResult result, String digest) {
+    }
+
+    public boolean hasUpdate(String id) {
+        return id != null && !id.isBlank() && catalog.contains(UpdateConfig.normalizeId(id));
+    }
+
+    public void enforceWritePermissions(String id) throws Exception {
+        UpdateConfig cfg = catalog.get(UpdateConfig.normalizeId(id));
+        validateId(cfg.id());
+        ValidatedSource source = resolveAndValidateSource(cfg);
+        ValidatedTarget target = resolveAndValidateTarget(cfg);
+        UpdateConfig canonical = cfg
+                .withSource(source.canonicalDatasourceId(), source.canonicalTableName())
+                .withTarget(target.canonicalDatasourceId(), target.canonicalTableName());
+        enforcePermissions(canonical, source, target, false);
+    }
+
+    public PreviewWithDigest previewWithDigest(
+            String id,
+            Map<String, ?> paramValues,
+            Boolean continueOnErrorOverride,
+            String txId) throws Exception {
+        UpdateConfig cfg = catalog.get(UpdateConfig.normalizeId(id));
+        validateId(cfg.id());
+        ValidatedSource source = resolveAndValidateSource(cfg);
+        ValidatedTarget target = resolveAndValidateTarget(cfg);
+        UpdateConfig canonical = cfg
+                .withSource(source.canonicalDatasourceId(), source.canonicalTableName())
+                .withTarget(target.canonicalDatasourceId(), target.canonicalTableName());
+        enforcePermissions(canonical, source, target, true);
+        boolean continueOnError = continueOnErrorOverride != null
+                ? continueOnErrorOverride
+                : canonical.continueOnError();
+        MessageDigest digest = newSha256();
+        UpdateExecutionResult result = executeInternal(
+                canonical, source, target, paramValues, true, continueOnError, txId, digest);
+        return new PreviewWithDigest(result, "sha256:" + HexFormat.of().formatHex(digest.digest()));
+    }
+
     public UpdateExecutionResult preview(UpdateConfig config, Map<String, ?> paramValues) throws Exception {
         validateId(config.id());
         ValidatedSource source = resolveAndValidateSource(config);
@@ -228,7 +272,7 @@ public class UpdateService {
                 .withSource(source.canonicalDatasourceId(), source.canonicalTableName())
                 .withTarget(target.canonicalDatasourceId(), target.canonicalTableName());
         enforcePermissions(canonical, source, target, true);
-        return executeInternal(canonical, source, target, paramValues, true, true, null);
+        return executeInternal(canonical, source, target, paramValues, true, true, null, null);
     }
 
     public UpdateExecutionResult previewSaved(String id, Map<String, ?> paramValues) throws Exception {
@@ -240,7 +284,7 @@ public class UpdateService {
                 .withSource(source.canonicalDatasourceId(), source.canonicalTableName())
                 .withTarget(target.canonicalDatasourceId(), target.canonicalTableName());
         enforcePermissions(canonical, source, target, true);
-        return executeInternal(canonical, source, target, paramValues, true, true, null);
+        return executeInternal(canonical, source, target, paramValues, true, true, null, null);
     }
 
     public UpdateExecutionResult execute(
@@ -262,7 +306,7 @@ public class UpdateService {
                 ? continueOnErrorOverride
                 : canonical.continueOnError();
 
-        UpdateExecutionResult result = executeInternal(canonical, source, target, paramValues, dryRun, continueOnError, txId);
+        UpdateExecutionResult result = executeInternal(canonical, source, target, paramValues, dryRun, continueOnError, txId, null);
         if (!dryRun) {
             String status;
             String errorMsg = null;
@@ -381,7 +425,8 @@ public class UpdateService {
             Map<String, ?> paramValues,
             boolean dryRun,
             boolean continueOnError,
-            String callerTxId) throws Exception {
+            String callerTxId,
+            MessageDigest digest) throws Exception {
         long startNanos = System.nanoTime();
         List<DerivedDatasourceConfig.ViewParameter> effectiveParams = effectiveParameters(cfg);
 
@@ -437,6 +482,18 @@ public class UpdateService {
         List<Map<String, Object>> inputRows = raw.rows();
         List<String> targetCols = target.schema().columns().stream().map(ColumnMetadata::name).toList();
         List<String> targetPkCols = target.schema().primaryKeyColumns();
+
+        if (digest != null) {
+            Map<String, Object> header = new LinkedHashMap<>();
+            header.put("updateId", cfg.id());
+            header.put("operation", cfg.operation().name());
+            header.put("sourceDatasourceId", source.canonicalDatasourceId());
+            header.put("sourceTableName", source.canonicalTableName());
+            header.put("targetDatasourceId", target.canonicalDatasourceId());
+            header.put("targetTableName", target.canonicalTableName());
+            header.put("resolvedParameters", resolvedParams);
+            feedDigest(digest, header);
+        }
 
         ColumnMappingPlan plan = buildMappingPlan(cfg, inputCols, target);
         List<String> warnings = new ArrayList<>(plan.warnings());
@@ -502,6 +559,9 @@ public class UpdateService {
                 }
 
                 boolean isFailure = "REJECTED".equals(outcome.action()) || "ERROR".equals(outcome.action());
+                if (digest != null) {
+                    feedOutcomeDigest(digest, outcome, inRow, target, plan, dryRun);
+                }
                 if (sampleOutcomes.size() < MAX_SAMPLE_OUTCOMES) {
                     sampleOutcomes.add(outcome);
                 } else {
@@ -554,6 +614,19 @@ public class UpdateService {
             warnings.add("Deduplicated " + dupCount + " duplicate primary key row(s) in DELETE input.");
         }
 
+        if (digest != null) {
+            Map<String, Object> counts = new LinkedHashMap<>();
+            counts.put("inputRowCount", inputRows.size());
+            counts.put("inserted", inserted);
+            counts.put("updated", updated);
+            counts.put("deleted", deleted);
+            counts.put("unchanged", unchanged);
+            counts.put("unmatched", unmatched);
+            counts.put("rejected", rejected);
+            counts.put("errors", errors);
+            feedDigest(digest, counts);
+        }
+
         long durationMs = Math.max(0L, (System.nanoTime() - startNanos) / 1_000_000L);
         return new UpdateExecutionResult(
                 cfg.id(),
@@ -582,6 +655,112 @@ public class UpdateService {
                 warnings,
                 sampleOutcomes,
                 outcomesTruncated);
+    }
+
+    private static MessageDigest newSha256() {
+        try {
+            return MessageDigest.getInstance("SHA-256");
+        } catch (Exception e) {
+            throw new IllegalStateException("SHA-256 digest unavailable", e);
+        }
+    }
+
+    private static void feedOutcomeDigest(
+            MessageDigest digest,
+            UpdateExecutionResult.RowOutcome outcome,
+            Map<String, Object> inRow,
+            ValidatedTarget target,
+            ColumnMappingPlan plan,
+            boolean dryRun) {
+        String normalizedPk = outcome.primaryKey();
+        Map<String, Object> normalizedMapped = outcome.mappedValues() == null
+                ? null
+                : new LinkedHashMap<>(outcome.mappedValues());
+
+        if (dryRun && "INSERT".equals(outcome.action()) && target.schema() != null) {
+            Set<String> autoUuidPkColsLower = new LinkedHashSet<>();
+            for (ColumnMetadata col : target.schema().columns()) {
+                if (col.primaryKey() && col.datasheetType() == DatasheetType.UUID && col.autoGenerated()) {
+                    autoUuidPkColsLower.add(col.name().toLowerCase(Locale.ROOT));
+                }
+            }
+            if (!autoUuidPkColsLower.isEmpty()) {
+                Map<String, Object> mappedFromInput = mapInputRow(inRow, plan.inputToTarget());
+                boolean singlePkAutoNormalized = false;
+                for (String autoPkLower : autoUuidPkColsLower) {
+                    Object inputVal = lookupCaseInsensitive(mappedFromInput, autoPkLower);
+                    if (!isNonBlankValue(inputVal)) {
+                        if (normalizedMapped != null) {
+                            for (String key : List.copyOf(normalizedMapped.keySet())) {
+                                if (key.equalsIgnoreCase(autoPkLower)) {
+                                    normalizedMapped.put(key, "<auto-uuid>");
+                                }
+                            }
+                        }
+                        if (target.schema().primaryKeyColumns().size() == 1
+                                && target.schema().primaryKeyColumns().getFirst().equalsIgnoreCase(autoPkLower)) {
+                            singlePkAutoNormalized = true;
+                        }
+                    }
+                }
+                if (singlePkAutoNormalized) {
+                    normalizedPk = "<auto-uuid>";
+                }
+            }
+        }
+
+        Map<String, Object> entry = new LinkedHashMap<>();
+        entry.put("rowIndex", outcome.rowIndex());
+        entry.put("action", outcome.action());
+        entry.put("primaryKey", normalizedPk);
+        entry.put("mappedValues", normalizedMapped);
+        entry.put("existingValues", outcome.existingValues());
+        entry.put("message", outcome.message());
+        entry.put("rejectedColumn", outcome.rejectedColumn());
+        feedDigest(digest, entry);
+    }
+
+    private static Object lookupCaseInsensitive(Map<String, Object> map, String targetLower) {
+        if (map == null || targetLower == null) {
+            return null;
+        }
+        for (Map.Entry<String, Object> e : map.entrySet()) {
+            if (e.getKey() != null && e.getKey().toLowerCase(Locale.ROOT).equals(targetLower)) {
+                return e.getValue();
+            }
+        }
+        return null;
+    }
+
+    private static void feedDigest(MessageDigest digest, Object value) {
+        try {
+            byte[] bytes = JsonSupport.MAPPER.writeValueAsBytes(canonicalizeForDigest(value));
+            digest.update(bytes);
+            digest.update((byte) '\n');
+        } catch (Exception e) {
+            throw new IllegalStateException("Failed computing update preview digest", e);
+        }
+    }
+
+    private static Object canonicalizeForDigest(Object value) {
+        return switch (value) {
+            case null -> null;
+            case Map<?, ?> map -> {
+                TreeMap<String, Object> sorted = new TreeMap<>();
+                for (Map.Entry<?, ?> e : map.entrySet()) {
+                    sorted.put(String.valueOf(e.getKey()), canonicalizeForDigest(e.getValue()));
+                }
+                yield sorted;
+            }
+            case List<?> list -> {
+                List<Object> out = new ArrayList<>(list.size());
+                for (Object item : list) {
+                    out.add(canonicalizeForDigest(item));
+                }
+                yield out;
+            }
+            default -> value;
+        };
     }
 
     private SourceReadResult fetchAllSourceRows(
@@ -647,17 +826,28 @@ public class UpdateService {
         }
         String pkDisplay = extractDisplayPrimaryKey(target.schema().primaryKeyColumns(), mapped);
         if (dryRun) {
-            if (target.schema().primaryKeyColumns().size() == 1 && pkDisplay != null) {
+            GuardedMutationService.DryRunResult dry = mutationService.dryRunInsertRow(
+                    target.canonicalDatasourceId(), target.canonicalTableName(), mapped, effectiveTxId, false);
+            if (!dry.approved()) {
+                return new UpdateExecutionResult.RowOutcome(
+                        rowIndex, "REJECTED", pkDisplay, inRow, mapped, dry.rejectionReason(), dry.rejectedColumn());
+            }
+            Map<String, Object> previewRow = dry.afterRow() != null ? dry.afterRow() : mapped;
+            String previewPk = extractDisplayPrimaryKey(target.schema().primaryKeyColumns(), previewRow);
+            if (previewPk == null) {
+                previewPk = pkDisplay;
+            }
+            if (target.schema().primaryKeyColumns().size() == 1 && previewPk != null) {
                 try {
                     Optional<Map<String, Object>> exists = target.provider().findByPrimaryKey(
-                            target.canonicalDatasourceId(), target.canonicalTableName(), pkDisplay, effectiveTxId);
+                            target.canonicalDatasourceId(), target.canonicalTableName(), previewPk, effectiveTxId);
                     if (exists.isPresent() && warnings.size() < 20) {
-                        warnings.add("Row " + (rowIndex + 1) + ": primary key '" + pkDisplay + "' already exists in target.");
+                        warnings.add("Row " + (rowIndex + 1) + ": primary key '" + previewPk + "' already exists in target.");
                     }
                 } catch (Exception ignored) {
                 }
             }
-            return new UpdateExecutionResult.RowOutcome(rowIndex, "INSERT", pkDisplay, inRow, mapped, null, null);
+            return new UpdateExecutionResult.RowOutcome(rowIndex, "INSERT", previewPk, inRow, previewRow, null, null);
         }
         GuardedMutationService.MutationResult res = mutationService.insertRow(
                 target.canonicalDatasourceId(), target.canonicalTableName(), mapped, effectiveTxId);
@@ -699,7 +889,15 @@ public class UpdateService {
                             rowIndex, "ERROR", null, inRow, mappedAll, "Mapped insert row is empty", null);
                 }
                 if (dryRun) {
-                    return new UpdateExecutionResult.RowOutcome(rowIndex, "INSERT", null, inRow, mappedAll, "New auto-generated primary key", null);
+                    GuardedMutationService.DryRunResult dry = mutationService.dryRunInsertRow(
+                            target.canonicalDatasourceId(), target.canonicalTableName(), mappedAll, effectiveTxId, false);
+                    if (!dry.approved()) {
+                        return new UpdateExecutionResult.RowOutcome(
+                                rowIndex, "REJECTED", null, inRow, mappedAll, dry.rejectionReason(), dry.rejectedColumn());
+                    }
+                    Map<String, Object> previewRow = dry.afterRow() != null ? dry.afterRow() : mappedAll;
+                    String previewPk = extractDisplayPrimaryKey(targetPkCols, previewRow);
+                    return new UpdateExecutionResult.RowOutcome(rowIndex, "INSERT", previewPk, inRow, previewRow, "New auto-generated primary key", null);
                 }
                 GuardedMutationService.MutationResult res = mutationService.insertRow(
                         target.canonicalDatasourceId(), target.canonicalTableName(), mappedAll, effectiveTxId);
@@ -720,7 +918,14 @@ public class UpdateService {
         Optional<Map<String, Object>> existingOpt = findExistingByKey(target, pkMap, effectiveTxId);
         if (existingOpt.isEmpty()) {
             if (dryRun) {
-                return new UpdateExecutionResult.RowOutcome(rowIndex, "INSERT", pkDisplay, inRow, mappedAll, null, null);
+                GuardedMutationService.DryRunResult dry = mutationService.dryRunInsertRow(
+                        target.canonicalDatasourceId(), target.canonicalTableName(), mappedAll, effectiveTxId, false);
+                if (!dry.approved()) {
+                    return new UpdateExecutionResult.RowOutcome(
+                            rowIndex, "REJECTED", pkDisplay, inRow, mappedAll, dry.rejectionReason(), dry.rejectedColumn());
+                }
+                return new UpdateExecutionResult.RowOutcome(
+                        rowIndex, "INSERT", pkDisplay, inRow, dry.afterRow() != null ? dry.afterRow() : mappedAll, null, null);
             }
             GuardedMutationService.MutationResult res = mutationService.insertRow(
                     target.canonicalDatasourceId(), target.canonicalTableName(), mappedAll, effectiveTxId);
@@ -747,7 +952,21 @@ public class UpdateService {
         }
         Map<String, Object> existingValues = extractMatchingValues(existingRow, updates.keySet());
         if (dryRun) {
-            return new UpdateExecutionResult.RowOutcome(rowIndex, "UPDATE", pkDisplay, inRow, updates, existingValues, null, null);
+            GuardedMutationService.DryRunResult dry = targetPkCols.size() == 1
+                    ? mutationService.dryRunUpdateRow(
+                            target.canonicalDatasourceId(), target.canonicalTableName(),
+                            String.valueOf(pkMap.get(targetPkCols.getFirst())), updates, effectiveTxId, null, false)
+                    : mutationService.dryRunUpdateRowByCompositeKey(
+                            target.canonicalDatasourceId(), target.canonicalTableName(), pkMap, updates, effectiveTxId, false);
+            if (!dry.approved()) {
+                return new UpdateExecutionResult.RowOutcome(
+                        rowIndex,
+                        dry.notFound() ? "UNMATCHED" : "REJECTED",
+                        pkDisplay, inRow, updates, existingValues, dry.rejectionReason(), dry.rejectedColumn());
+            }
+            Map<String, Object> previewUpdates = (dry.effectiveUpdates() != null && !dry.effectiveUpdates().isEmpty())
+                    ? dry.effectiveUpdates() : updates;
+            return new UpdateExecutionResult.RowOutcome(rowIndex, "UPDATE", pkDisplay, inRow, previewUpdates, existingValues, null, null);
         }
 
         GuardedMutationService.MutationResult res;
@@ -794,11 +1013,23 @@ public class UpdateService {
         }
         if (dryRun) {
             Optional<Map<String, Object>> existingOpt = findExistingByKey(target, pkMap, effectiveTxId);
-            return existingOpt
-                    .map(existing -> new UpdateExecutionResult.RowOutcome(
-                            rowIndex, "DELETE", pkDisplay, inRow, existing, null, null))
-                    .orElseGet(() -> new UpdateExecutionResult.RowOutcome(
-                            rowIndex, "UNMATCHED", pkDisplay, inRow, pkMap, "No matching row in target", null));
+            if (existingOpt.isEmpty()) {
+                return new UpdateExecutionResult.RowOutcome(
+                        rowIndex, "UNMATCHED", pkDisplay, inRow, pkMap, "No matching row in target", null);
+            }
+            GuardedMutationService.DryRunResult dry = targetPkCols.size() == 1
+                    ? mutationService.dryRunDeleteRow(
+                            target.canonicalDatasourceId(), target.canonicalTableName(),
+                            String.valueOf(pkMap.get(targetPkCols.getFirst())), effectiveTxId, null, false)
+                    : mutationService.dryRunDeleteRowByCompositeKey(
+                            target.canonicalDatasourceId(), target.canonicalTableName(), pkMap, effectiveTxId, false);
+            if (!dry.approved()) {
+                return new UpdateExecutionResult.RowOutcome(
+                        rowIndex,
+                        dry.notFound() ? "UNMATCHED" : "REJECTED",
+                        pkDisplay, inRow, pkMap, dry.rejectionReason(), dry.rejectedColumn());
+            }
+            return new UpdateExecutionResult.RowOutcome(rowIndex, "DELETE", pkDisplay, inRow, existingOpt.get(), null, null);
         }
         GuardedMutationService.MutationResult res;
         if (targetPkCols.size() == 1) {

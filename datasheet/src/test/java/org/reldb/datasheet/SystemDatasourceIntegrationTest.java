@@ -78,7 +78,8 @@ class SystemDatasourceIntegrationTest {
             assertEquals("site:system", sysSummary.path("id").asText());
             assertEquals("SYSTEM", sysSummary.path("kind").asText());
             assertTrue(sysSummary.path("system").asBoolean());
-            assertEquals(10, sysSummary.path("tables").size());
+            int expectedSysTables = org.reldb.datasheet.system.SystemSchemas.virtualTables().size();
+            assertEquals(expectedSysTables, sysSummary.path("tables").size());
 
             JsonNode sysList = infoJson.path("systemDatasources");
             assertEquals(4, sysList.size(), "Expected site:system, forms, applications, and reports under systemDatasources");
@@ -98,14 +99,15 @@ class SystemDatasourceIntegrationTest {
             assertEquals(5, sysById.get("reports").path("tables").size());
             assertFalse(sysById.get("reports").path("children").isEmpty());
 
-            // 2. /api/v1/system/tables lists all 10 virtual tables
+            // 2. /api/v1/system/tables lists all virtual tables
             HttpResponse<String> tablesRes = sendGet(http, baseA + "/datasheets/default/api/v1/system/tables");
             assertEquals(200, tablesRes.statusCode());
             JsonNode tablesJson = JsonSupport.MAPPER.readTree(tablesRes.body());
             assertEquals("site:system", tablesJson.path("datasourceId").asText());
             assertEquals("SYSTEM", tablesJson.path("sourceKind").asText());
-            assertEquals(10, tablesJson.path("tables").size());
+            assertEquals(expectedSysTables, tablesJson.path("tables").size());
             assertTrue(tablesRes.body().contains("\"Types\""), tablesRes.body());
+            assertTrue(tablesRes.body().contains("\"Mcp_Audit\""), tablesRes.body());
 
             // 3. Read virtual tables via uniform REST grid API and verify secret redaction
             String dsBody = sendGet(http, baseA + "/datasheets/default/api/v1/system/tables/Datasources/rows").body();
@@ -144,7 +146,7 @@ class SystemDatasourceIntegrationTest {
             assertTrue(txTableBody.contains(txId));
 
             // 4. Read-only system tables reject mutations with 403 Forbidden
-            for (String roTable : List.of("Plugins", "Datasources", "Rest_Operations", "Transactions")) {
+            for (String roTable : List.of("Plugins", "Datasources", "Rest_Operations", "Transactions", "Mcp_Audit", "Pending_Changes")) {
                 HttpResponse<String> rej = sendJson(http, "POST", baseA + "/datasheets/default/api/v1/system/tables/" + roTable + "/rows",
                         Map.of("id", "x"));
                 assertEquals(403, rej.statusCode(), "Expected 403 for read-only table " + roTable);
@@ -299,7 +301,7 @@ class SystemDatasourceIntegrationTest {
             JsonNode sysEntry = mcpDsById.get("site:system");
             assertNotNull(sysEntry, "list_datasources must include site:system");
             assertTrue(sysEntry.path("system").asBoolean());
-            assertEquals(10, sysEntry.path("tables").size());
+            assertEquals(expectedSysTables, sysEntry.path("tables").size());
             assertNotNull(mcpDsById.get("forms"), "list_datasources must include forms");
             assertTrue(mcpDsById.get("forms").path("system").asBoolean());
             assertNotNull(mcpDsById.get("applications"), "list_datasources must include applications");
@@ -307,7 +309,7 @@ class SystemDatasourceIntegrationTest {
 
             JsonNode listTables = callTool(http, mcpUrl, sessionId, 3, "list_tables", Map.of("datasourceId", "site:system"));
             assertFalse(listTables.path("isError").asBoolean());
-            assertEquals(10, listTables.path("structuredContent").path("tables").size());
+            assertEquals(expectedSysTables, listTables.path("structuredContent").path("tables").size());
 
             JsonNode mcpInsPeer = callTool(http, mcpUrl, sessionId, 4, "insert_row", Map.of(
                     "datasourceId", "site:system",
@@ -354,7 +356,7 @@ class SystemDatasourceIntegrationTest {
             // 9. Backward-compat alias: legacy cell:system resolves to site:system
             JsonNode legacyTables = callTool(http, mcpUrl, sessionId, 10, "list_tables", Map.of("datasourceId", "cell:system"));
             assertFalse(legacyTables.path("isError").asBoolean());
-            assertEquals(10, legacyTables.path("structuredContent").path("tables").size());
+            assertEquals(expectedSysTables, legacyTables.path("structuredContent").path("tables").size());
 
             JsonNode legacyRows = callTool(http, mcpUrl, sessionId, 11, "list_rows", Map.of(
                     "datasourceId", "cell:system",

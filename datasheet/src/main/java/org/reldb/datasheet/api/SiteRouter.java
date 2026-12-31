@@ -24,6 +24,7 @@ import org.reldb.datasheet.api.routes.IamRoutes;
 import org.reldb.datasheet.api.routes.LogicAndGitRoutes;
 import org.reldb.datasheet.api.routes.LookupAndTypeRoutes;
 import org.reldb.datasheet.api.routes.PeerAndTransactionRoutes;
+import org.reldb.datasheet.api.routes.PendingChangeRoutes;
 import org.reldb.datasheet.api.routes.ProgrammaticAndFileRoutes;
 import org.reldb.datasheet.api.routes.ReportRoutes;
 import org.reldb.datasheet.api.routes.RestDatasourceRoutes;
@@ -44,8 +45,11 @@ import org.reldb.datasheet.store.DatasheetManager;
 import org.reldb.datasheet.stream.GridEventBus;
 import org.reldb.datasheet.stream.RowEditingRegistry;
 import org.reldb.datasheet.tx.TransactionCoordinator;
+import org.reldb.datasheet.util.SqlReadOnlyGuard;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+import java.util.Map;
 
 /**
  * Central REST Router facade for the Site Engine ("Site API").
@@ -110,6 +114,11 @@ public class SiteRouter implements AutoCloseable {
         router.route(RouterSupport.DS_PREFIX + "/stream/*").handler(authPreHandler);
         router.route(RouterSupport.DS_PREFIX + "/ws/*").handler(authPreHandler);
 
+        // 2b. Defense-in-depth guard for dry-run worker callbacks
+        Handler<RoutingContext> dryRunGuard = SiteRouter::enforceDryRunCallbackGuard;
+        router.route("/api/*").handler(dryRunGuard);
+        router.route(RouterSupport.DS_PREFIX + "/api/*").handler(dryRunGuard);
+
         // 3. Standalone Bundled Application Guard
         ApplicationAndPwaRoutes appRoutes = new ApplicationAndPwaRoutes(support);
         if (support.config.standaloneAppId() != null) {
@@ -130,13 +139,47 @@ public class SiteRouter implements AutoCloseable {
         new DatabaseMigratorRoutes(support).register(router);
         new LookupAndTypeRoutes(support).register(router);
         new RestDatasourceRoutes(support).register(router);
+        if (support.config.coreOnly()) {
+            Handler<RoutingContext> blockCoreOnly = ctx -> {
+                String p = ctx.normalizedPath();
+                if (!"/app.html".equals(p) && support.isStaticWebrootAssetCached(p)) {
+                    ctx.next();
+                    return;
+                }
+                JsonSupport.sendJson(ctx, 403, java.util.Map.of(
+                        "error", "Feature disabled in --core-only mode",
+                        "code", "CORE_ONLY_MODE",
+                        "status", 403));
+            };
+            for (String path : java.util.List.of(
+                    RouterSupport.DS_PREFIX + "/api/v1/forms",
+                    RouterSupport.DS_PREFIX + "/api/v1/forms/*",
+                    RouterSupport.DS_PREFIX + "/api/v1/reports",
+                    RouterSupport.DS_PREFIX + "/api/v1/reports/*",
+                    RouterSupport.DS_PREFIX + "/api/v1/applications",
+                    RouterSupport.DS_PREFIX + "/api/v1/applications/*",
+                    "/api/v1/applications",
+                    "/api/v1/applications/*",
+                    RouterSupport.DS_PREFIX + "/apps/*",
+                    "/app.html",
+                    "/forms/:formId",
+                    "/forms/*",
+                    "/reports/:reportId",
+                    "/reports/*",
+                    RouterSupport.DS_PREFIX + "/api/v1/views/translate")) {
+                router.route(path).handler(blockCoreOnly);
+            }
+        }
         new ViewRoutes(support).register(router);
         new UpdateRoutes(support).register(router);
+        new PendingChangeRoutes(support).register(router);
         new ExposedAndExternalDsRoutes(support).register(router);
         new ProgrammaticAndFileRoutes(support).register(router);
-        new FormRoutes(support).register(router);
-        appRoutes.register(router);
-        new ReportRoutes(support).register(router);
+        if (!support.config.coreOnly()) {
+            new FormRoutes(support).register(router);
+            appRoutes.register(router);
+            new ReportRoutes(support).register(router);
+        }
         new SystemAndEndpointRoutes(support).register(router);
         new LogicAndGitRoutes(support).register(router);
         new CodeWorkspaceRoutes(support).register(router);
@@ -147,6 +190,7 @@ public class SiteRouter implements AutoCloseable {
         McpHttpTransport mcpHttp = new McpHttpTransport(support.mcpService);
         mcpHttp.setIamService(support.iamService);
         mcpHttp.setAllowedOrigins(support.config.corsOrigins());
+        mcpHttp.setBaseUrlResolver(support::resolveRequestBaseUrl);
         support.mcpHttp = mcpHttp;
         router.post("/mcp").blockingHandler(mcpHttp::handlePost, false);
         router.get("/mcp").handler(mcpHttp::handleGetSse);
@@ -214,12 +258,14 @@ public class SiteRouter implements AutoCloseable {
             router.get(RouterSupport.DS_PREFIX + "/").blockingHandler(serveWorkbenchShell, false);
             router.get(RouterSupport.DS_PREFIX + "/index.html").blockingHandler(serveWorkbenchShell, false);
 
-            Handler<RoutingContext> serveAppShell = appRoutes::serveAppPlayerHtml;
-            router.get("/app.html").blockingHandler(serveAppShell, false);
-            router.get(RouterSupport.DS_PREFIX + "/apps/:appId").blockingHandler(serveAppShell, false);
-            router.get(RouterSupport.DS_PREFIX + "/apps/:appId/").blockingHandler(serveAppShell, false);
-            router.get(RouterSupport.DS_PREFIX + "/apps/:appId/forms/:formId").blockingHandler(serveAppShell, false);
-            router.get(RouterSupport.DS_PREFIX + "/apps/:appId/reports/:reportId").blockingHandler(serveAppShell, false);
+            if (!support.config.coreOnly()) {
+                Handler<RoutingContext> serveAppShell = appRoutes::serveAppPlayerHtml;
+                router.get("/app.html").blockingHandler(serveAppShell, false);
+                router.get(RouterSupport.DS_PREFIX + "/apps/:appId").blockingHandler(serveAppShell, false);
+                router.get(RouterSupport.DS_PREFIX + "/apps/:appId/").blockingHandler(serveAppShell, false);
+                router.get(RouterSupport.DS_PREFIX + "/apps/:appId/forms/:formId").blockingHandler(serveAppShell, false);
+                router.get(RouterSupport.DS_PREFIX + "/apps/:appId/reports/:reportId").blockingHandler(serveAppShell, false);
+            }
         }
 
         router.route("/*").handler(this::handleStaticAssetEtag);
@@ -328,6 +374,55 @@ public class SiteRouter implements AutoCloseable {
             log.debug("Skipping ETag computation for static asset {}: {}", normPath, e.getMessage());
             return null;
         }
+    }
+
+    private static void enforceDryRunCallbackGuard(RoutingContext ctx) {
+        if (!"true".equalsIgnoreCase(ctx.request().getHeader("X-Datasheet-Dry-Run"))) {
+            ctx.next();
+            return;
+        }
+        HttpMethod method = ctx.request().method();
+        if (HttpMethod.GET.equals(method) || HttpMethod.HEAD.equals(method)) {
+            ctx.next();
+            return;
+        }
+        String normPath = ctx.normalizedPath() == null ? "" : ctx.normalizedPath().toLowerCase(Locale.ROOT);
+        if (HttpMethod.POST.equals(method) && normPath.endsWith("/query")) {
+            try {
+                Map<String, Object> body = JsonSupport.readBodyMap(ctx);
+                Object sqlObj = body == null ? null : body.get("sql");
+                String sql = sqlObj == null ? "" : String.valueOf(sqlObj);
+                if (!SqlReadOnlyGuard.isReadOnly(sql)) {
+                    String msg = "Dry-run hooks only permit read-only SQL queries";
+                    JsonSupport.sendJson(ctx, 403, Map.of("status", "REJECTED", "error", msg, "reason", msg));
+                    return;
+                }
+                ctx.next();
+                return;
+            } catch (Exception e) {
+                String msg = "Dry-run hooks only permit read-only SQL queries";
+                JsonSupport.sendJson(ctx, 403, Map.of("status", "REJECTED", "error", msg, "reason", msg));
+                return;
+            }
+        }
+        if (HttpMethod.POST.equals(method) && normPath.endsWith("/api/v1/peers/request")) {
+            try {
+                Map<String, Object> body = JsonSupport.readBodyMap(ctx);
+                String targetMethod = body == null || body.get("method") == null
+                        ? ""
+                        : String.valueOf(body.get("method")).trim().toUpperCase(Locale.ROOT);
+                if ("GET".equals(targetMethod) || "HEAD".equals(targetMethod)) {
+                    ctx.next();
+                    return;
+                }
+            } catch (Exception ignored) {
+            }
+            String msg = "Dry-run mode prohibits non-GET remote endpoint calls";
+            JsonSupport.sendJson(ctx, 403, Map.of("status", "REJECTED", "error", msg, "reason", msg));
+            return;
+        }
+        String msg = "Dry-run mode prohibits side-effect mutations inside hooks";
+        JsonSupport.sendJson(ctx, 403, Map.of("status", "REJECTED", "error", msg, "reason", msg));
     }
 
     @Override

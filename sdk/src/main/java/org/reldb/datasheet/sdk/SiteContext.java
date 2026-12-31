@@ -136,6 +136,14 @@ public interface SiteContext {
     }
 
     /**
+     * Returns true when executing inside a dry-run validation/hook preview where
+     * side-effect mutations are prohibited.
+     */
+    default boolean isDryRun() {
+        return false;
+    }
+
+    /**
      * Enlists subsequent operations in a distributed Two-Phase Commit (2PC) transaction.
      */
     void joinTransaction(String txId);

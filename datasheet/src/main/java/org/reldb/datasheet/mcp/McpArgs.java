@@ -45,6 +45,18 @@ public final class McpArgs {
         return text.isBlank() ? null : text.trim();
     }
 
+    public static boolean optStrictBoolean(JsonNode node, String field, boolean defaultValue) {
+        if (node == null || !node.has(field) || node.get(field).isNull()) {
+            return defaultValue;
+        }
+        JsonNode value = node.get(field);
+        if (!value.isBoolean()) {
+            throw new IllegalArgumentException(
+                    "Argument '" + field + "' must be a JSON boolean (true or false)");
+        }
+        return value.booleanValue();
+    }
+
     public static Map<String, Object> readObjectMap(JsonNode node, String field) {
         if (node == null || !node.has(field) || node.get(field).isNull() || !node.get(field).isObject()) {
             return Map.of();

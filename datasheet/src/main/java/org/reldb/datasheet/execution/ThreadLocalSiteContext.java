@@ -134,6 +134,12 @@ final class ThreadLocalSiteContext implements SiteContext {
     }
 
     @Override
+    public boolean isDryRun() {
+        SiteContext ctx = current.get();
+        return ctx != null && ctx.isDryRun();
+    }
+
+    @Override
     public void joinTransaction(String txId) {
         delegate().joinTransaction(txId);
     }

@@ -7,11 +7,15 @@ import org.reldb.datasheet.api.JsonSupport;
 import org.reldb.datasheet.iam.IamAction;
 import org.reldb.datasheet.iam.IamResourceType;
 import org.reldb.datasheet.mcp.McpServerContext;
+import org.reldb.datasheet.mcp.McpServerContext.ToolExecutionException;
 import org.reldb.datasheet.mcp.McpToolModule;
 import org.reldb.datasheet.mcp.McpToolRegistry.ToolSpec;
+import org.reldb.datasheet.pending.PendingChange;
+import org.reldb.datasheet.pending.PendingChangeService;
 import org.reldb.datasheet.update.MissingUpdateParametersException;
 import org.reldb.datasheet.update.UpdateConfig;
 import org.reldb.datasheet.update.UpdateExecutionResult;
+import org.reldb.datasheet.update.UpdateService;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -24,6 +28,7 @@ import static org.reldb.datasheet.mcp.JsonSchemaBuilder.prop;
 import static org.reldb.datasheet.mcp.JsonSchemaBuilder.readOnlyHints;
 import static org.reldb.datasheet.mcp.JsonSchemaBuilder.schema;
 import static org.reldb.datasheet.mcp.JsonSchemaBuilder.writeHints;
+import static org.reldb.datasheet.mcp.McpArgs.optStrictBoolean;
 import static org.reldb.datasheet.mcp.McpArgs.optText;
 import static org.reldb.datasheet.mcp.McpArgs.readObjectMap;
 import static org.reldb.datasheet.mcp.McpArgs.requireText;
@@ -94,11 +99,13 @@ public class UpdateTools implements McpToolModule {
         registrar.accept(new ToolSpec(
                 "execute_update",
                 "Execute Update",
-                "Dry-run preview or execute a saved Update against its writeable target datasource.",
+                "Dry-run preview or execute a saved Update against its writeable target datasource. Supports stage=true to queue the validated Update as a Pending_Changes entry.",
                 schema(Map.of(
                         "id", prop("string", "Update name / ID"),
                         "paramValues", prop("object", "Optional map of runtime parameter values for a parameterized source View"),
                         "dryRun", prop("boolean", "If true, simulate without mutating the target (default: false)"),
+                        "stage", prop("boolean", "If true, dry-run validate and stage as a Pending_Changes entry instead of committing immediately"),
+                        "stageSummary", prop("string", "Optional human-readable summary when staging"),
                         "continueOnError", prop("boolean", "Override continueOnError policy for this execution"),
                         "transactionId", prop("string", "Optional ambient transaction branch ID")
                 ), List.of("id")),
@@ -223,13 +230,57 @@ public class UpdateTools implements McpToolModule {
     private Map<String, Object> handleExecuteUpdate(JsonNode args) throws Exception {
         String id = requireText(args, "id");
         Map<String, Object> paramValues = readObjectMap(args, "paramValues");
-        boolean dryRun = args.path("dryRun").asBoolean(false);
-        ctx.requireNotExplicitlyDenied(IamResourceType.UPDATE, UpdateConfig.normalizeId(id), dryRun ? IamAction.READ : IamAction.WRITE);
+        boolean dryRun = optStrictBoolean(args, "dryRun", false);
+        boolean stageArg = optStrictBoolean(args, "stage", false);
+        boolean stage = !dryRun && (stageArg || ctx.isApprovalRequired());
+        ctx.requireNotExplicitlyDenied(IamResourceType.UPDATE, UpdateConfig.normalizeId(id),
+                dryRun ? IamAction.READ : IamAction.WRITE);
         Boolean continueOnError = args.has("continueOnError") && args.get("continueOnError").isBoolean()
                 ? args.get("continueOnError").asBoolean()
                 : null;
         String txId = optText(args, "transactionId");
         try {
+            if (stage) {
+                ctx.getUpdateService().enforceWritePermissions(id);
+                UpdateService.PreviewWithDigest previewWithDigest =
+                        ctx.getUpdateService().previewWithDigest(id, paramValues, continueOnError, txId);
+                UpdateExecutionResult preview = previewWithDigest.result();
+                Map<String, Object> previewMap = JsonSupport.MAPPER.convertValue(preview, new TypeReference<>() {});
+                if (preview.hasFailures()) {
+                    previewMap.put("status", "REJECTED");
+                    throw new ToolExecutionException("Update staging rejected by dry-run validation/hooks", previewMap);
+                }
+                Map<String, Object> previewSummary =
+                        PendingChangeService.buildBoundedUpdatePreviewSummary(preview);
+                McpServerContext.SessionState session = McpServerContext.getSessionState();
+                String summary = optText(args, "stageSummary");
+                if (summary == null || summary.isBlank()) {
+                    summary = "UPDATE_BATCH " + preview.updateId() + " -> "
+                            + preview.targetDatasourceId() + "/" + preview.targetTableName();
+                }
+                String targetUri = "ds://" + ctx.getConfig().siteId()
+                        + "/datasheets/" + ctx.getCurrentDatasheetId()
+                        + "/" + preview.targetDatasourceId() + "/" + preview.targetTableName();
+                PendingChange.ProposedOperation op = new PendingChange.ProposedOperation(
+                        "UPDATE_BATCH", preview.targetDatasourceId(), preview.targetTableName(), null,
+                        null, null, null, null, null, null, preview.updateId(), paramValues,
+                        previewWithDigest.digest(), previewSummary);
+                PendingChange staged = ctx.getPendingChangeService().stage(
+                        ctx.currentPrincipalSubject(),
+                        session != null ? session.currentClientName() : null,
+                        session != null ? session.transport().name() : "HTTP",
+                        targetUri,
+                        summary,
+                        "APPROVED",
+                        null,
+                        List.of(op));
+                Map<String, Object> out = new LinkedHashMap<>();
+                out.put("status", "STAGED");
+                out.put("changeId", staged.changeId());
+                out.put("dryRunPreview", previewMap);
+                out.put("pendingChange", staged);
+                return out;
+            }
             UpdateExecutionResult result = ctx.getUpdateService().execute(id, paramValues, dryRun, continueOnError, txId);
             return JsonSupport.MAPPER.convertValue(result, new TypeReference<>() {});
         } catch (MissingUpdateParametersException e) {

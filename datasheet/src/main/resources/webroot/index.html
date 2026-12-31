@@ -147,6 +147,7 @@
                 <div class="brand-badges">
                     <div id="site-badge" class="badge">Connecting…</div>
                     <button id="auth-status-btn" class="btn-mini auth-pill" type="button" title="View IAM status or sign in with a Bearer JWT token">IAM</button>
+                    <button id="pending-changes-btn" class="btn-mini pending-pill" type="button" title="Review staged MCP changesets" aria-label="Pending changes (0)">Pending <span id="pending-changes-count" class="pending-count-num">0</span></button>
                 </div>
             </div>
         </div>
@@ -4776,6 +4777,36 @@
     <button id="dbg-mini-mute-btn" class="btn-mini" type="button" aria-pressed="false" title="Mute or unmute all breakpoints">Mute BPs</button>
     <button id="dbg-mini-open-btn" class="btn btn-primary btn-compact" type="button" title="Open Debugging Panel in Code Workbench">Debugger</button>
     <button id="dbg-mini-stop-btn" class="btn-danger-mini" type="button" title="Stop live debugger">Stop</button>
+</div>
+
+<!-- Staged Changesets Review Modal -->
+<div id="pending-changes-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="pending-changes-title">
+    <div class="modal-card modal-card-xl pending-modal-card">
+        <div class="modal-header">
+            <h3 id="pending-changes-title">Staged Changesets</h3>
+            <div class="modal-header-actions">
+                <button id="pending-changes-refresh-btn" class="btn btn-secondary" type="button">Refresh</button>
+                <button id="pending-changes-close" class="btn btn-secondary" type="button">Close</button>
+            </div>
+        </div>
+        <div class="tab-bar" role="tablist" aria-label="Pending changes filter">
+            <button id="pending-filter-pending-btn" class="tab-btn active" type="button">Pending</button>
+            <button id="pending-filter-all-btn" class="tab-btn" type="button">All</button>
+        </div>
+        <div class="modal-form pending-modal-body">
+            <div id="pending-changes-list" class="pending-list-pane" aria-label="Staged changesets list"></div>
+            <div id="pending-changes-detail" class="pending-detail-pane" aria-label="Selected changeset details"></div>
+        </div>
+        <div id="pending-changes-status" class="inline-status hidden"></div>
+        <div class="modal-footer pending-modal-footer">
+            <input id="pending-reject-reason" class="pending-reject-input" type="text" placeholder="Rejection reason (optional)" aria-label="Rejection reason">
+            <div class="modal-footer-actions">
+                <button id="pending-reject-btn" class="btn btn-danger" type="button" disabled>Reject</button>
+                <button id="pending-approve-btn" class="btn btn-primary" type="button" disabled>Approve &amp; Commit</button>
+                <button id="pending-changes-close-btn" class="btn btn-secondary" type="button">Done</button>
+            </div>
+        </div>
+    </div>
 </div>
 
 <script type="module" src="app.js"></script>

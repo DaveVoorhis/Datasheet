@@ -110,6 +110,7 @@ public final class IamDatabaseMigrator {
         }
         if (effectiveOpts.includeAudit()) {
             tablesToCopy.add("iam_audit_log");
+            tablesToCopy.add("mcp_audit_log");
         }
 
         try (HikariDataSource tgtPool = IamRepository.createPool(
@@ -260,7 +261,7 @@ public final class IamDatabaseMigrator {
             return Types.BOOLEAN;
         }
         String c = colName.toLowerCase(java.util.Locale.ROOT);
-        if (c.endsWith("_at") || "event_time".equals(c) || "policy_version".equals(c)) {
+        if (c.endsWith("_at") || c.endsWith("_ms") || "event_time".equals(c) || "policy_version".equals(c)) {
             return Types.BIGINT;
         }
         if (reportedType != Types.NULL && reportedType != Types.OTHER) {

@@ -10,11 +10,13 @@ import org.reldb.datasheet.api.RouterSupport;
 import org.reldb.datasheet.iam.IamService;
 import org.reldb.datasheet.iam.IdentityProviderConfig;
 import org.reldb.datasheet.iam.OAuthFlowService;
+import org.reldb.datasheet.util.UrlPathSupport;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -32,7 +34,9 @@ public class AuthRoutes implements RouteModule {
         router.get("/api/v1/auth/login/:providerId").blockingHandler(this::handleLoginStart, false);
         router.get("/api/v1/auth/callback/:providerId").blockingHandler(this::handleCallback, false);
         router.post("/api/v1/auth/logout").blockingHandler(this::handleLogout, false);
-        router.get("/.well-known/oauth-protected-resource").handler(this::handleProtectedResourceMetadata);
+        router.get("/.well-known/oauth-protected-resource").blockingHandler(this::handleProtectedResourceMetadata, false);
+        router.get("/.well-known/oauth-protected-resource/mcp").blockingHandler(this::handleProtectedResourceMetadata, false);
+        router.get("/.well-known/oauth-protected-resource/datasheets/:dsId/mcp").blockingHandler(this::handleProtectedResourceMetadata, false);
     }
 
     private void handleListPublicProviders(RoutingContext ctx) {
@@ -142,15 +146,33 @@ public class AuthRoutes implements RouteModule {
 
     private void handleProtectedResourceMetadata(RoutingContext ctx) {
         String baseUrl = resolvePublicBaseUrl(ctx);
+        String rawDsId = ctx.pathParam("dsId");
+        String resource;
+        if (rawDsId != null && !rawDsId.isBlank()) {
+            String dsId = java.net.URLDecoder.decode(rawDsId, StandardCharsets.UTF_8);
+            resource = baseUrl + "/datasheets/" + UrlPathSupport.encodePathSegment(dsId) + "/mcp";
+        } else {
+            resource = baseUrl + "/mcp";
+        }
         List<String> issuers = s.iamService.getRepository().listProviders().stream()
                 .filter(IdentityProviderConfig::enabled)
                 .filter(p -> p.providerType() == IdentityProviderConfig.ProviderType.OIDC)
                 .map(IdentityProviderConfig::issuerUrl)
                 .filter(u -> u != null && !u.isBlank())
                 .toList();
+        if (issuers.isEmpty()) {
+            String jwtIssuer = s.config.jwtIssuer();
+            if (jwtIssuer != null && !jwtIssuer.isBlank()) {
+                String lower = jwtIssuer.trim().toLowerCase(Locale.ROOT);
+                if (lower.startsWith("http://") || lower.startsWith("https://")) {
+                    issuers = List.of(jwtIssuer.trim());
+                }
+            }
+        }
         Map<String, Object> meta = new LinkedHashMap<>();
-        meta.put("resource", baseUrl + "/mcp");
+        meta.put("resource", resource);
         meta.put("authorization_servers", issuers);
+        meta.put("scopes_supported", List.of("openid", "profile", "email"));
         meta.put("bearer_methods_supported", List.of("header"));
         JsonSupport.sendJson(ctx, 200, meta);
     }
@@ -158,7 +180,7 @@ public class AuthRoutes implements RouteModule {
     private String resolvePublicBaseUrl(RoutingContext ctx) {
         String configured = s.iamService.getStorageConfig().publicBaseUrl();
         if (configured != null && !configured.isBlank()) {
-            return configured;
+            return configured.endsWith("/") ? configured.substring(0, configured.length() - 1) : configured;
         }
         return s.resolveRequestBaseUrl(ctx);
     }

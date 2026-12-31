@@ -1,12 +1,33 @@
 # The Datasheet
 
-**The Datasheet** is a distributed, database-agnostic data workbench and multi-language programming platform built on the **Uniform Site Architecture**. It collapses the traditional separation between relational databases, application code, source control, and user interfaces into a single spreadsheet-like collaborative environment.
+**The Datasheet** is a local-first, governed **Site Engine** that mounts SQL databases, flat files, REST APIs, Git repositories, and remote `ds://` peers behind one transactional, hook-guarded **MCP server, REST API, and live operator grid**.
 
-Three governing principles shape the design:
+Three governing principles shape the **Uniform Site Architecture**:
 
-1. **Uniform Site Architecture:** Every deployment—from an individual workstation to a shared server—runs the exact same **Site Engine**, hosting one or more live **Datasheets** concurrently. Every Site exposes the same web workbench, **Site API**, and **MCP server** (or locks down cleanly to an end-user **Application Player**), while uniform `ds://` URIs address local and remote resources identically.
-2. **Unified Virtual Grid:** Every data source—SQL databases, CSV/text/Excel files, external REST APIs, linked `ds://` feeds, custom code, and Git repositories—appears through one consistent grid model, alongside Views, Forms, Summary Reports, Applications, and system registries themselves. Everything shares the same browsing, querying, access control, and validated editing experience.
-3. **Code, APIs & Version Control as First-Class Data:** Executable code and hosted REST endpoints live inside each Datasheet's built-in Git repository, inspectable right alongside your data. Validation hooks, custom types, programmatic sources, and form or report handlers—written in Java, Python, or Node.js—hot-reload as you develop and can be pinned to exact commits for reproducible releases.
+1. **Governed Site Engine Core (Tier 1):** Every deployment—from local `--mcp-stdio` to a shared container—runs the exact same **Site Engine**, exposing uniform `ds://` URIs, hosted REST/OpenAPI endpoints, Liquibase migrations, 2PC/XA coordination, OIDC/OAuth 2.1 (RFC 9728) RBAC, scoped MCP tool profiles (`readonly` / `analyst` / `operator` / `admin`), persistent redacted `site:system/Mcp_Audit` logging, and hook-guarded dry-run / staged changeset approval (`site:system/Pending_Changes`).
+2. **Operator Workbench (Tier 2):** Every mounted SQL database, file, REST API, linked `ds://` feed, programmatic source, and Git repository appears in one live virtual grid alongside interactive SQL sessions, Editable ERDs, Code Workbench & Debugger, `site:system` registries, and the **Pending** changeset review panel.
+3. **Optional Presentation Pack (Tier 3):** Forms, master-detail subforms, visual QBE/Graph View builders, 2D/3D Summary Reports, and standalone Applications remain intact for existing workloads and can be disabled cleanly with `--core-only` (`DATASHEET_CORE_ONLY=true`) for headless deployments.
+
+## 60-Second AI Governance Quickstart
+
+```bash
+# 1. Build all modules
+mvn clean install -DskipTests
+
+# 2. Launch the minimal single-directory GitOps example (SQLite + CSV + StockGuardPlugin) over stdio MCP
+java -jar datasheet/target/datasheet-<version>-all.jar \
+  --data-dir ./deploy/gitops-example \
+  --core-only \
+  --mcp-stdio --mcp-profile operator
+```
+
+Or run headless HTTP + Grid review with Docker Compose (`deploy/docker-compose.yml`, optional `--profile workers`):
+
+```bash
+docker compose -f deploy/docker-compose.yml up --build
+```
+
+Every write passes through `deploy/gitops-example/code/java/src/main/java/example/StockGuardPlugin.java` (rejecting negative stock or `>20%` price jumps). Pass `dryRun: true` to preview hook verdicts without mutating data, pass `stage: true` (or set `mcpPolicy.requireApproval: true`) to queue writes for human approval in the **Pending** panel, and query `site:system/Mcp_Audit` for every invocation. See [docs/getting-started.md](docs/getting-started.md) for the full walkthrough.
 
 ## Documentation and Downloads
 
@@ -193,7 +214,7 @@ For building standalone distributable archives and packaged applications (custom
 
 - **Unified `code/` Workspace, Workbench & Live Multi-Language Debugger:** All executable Datasheet Code (`java/`, `python/`, `js/`, tests, and `endpoints.json`) lives in one canonical IDE-buildable `code/` Git repository (`git:code`) with offline-materialized `.sdk/` assets, `LIVE` file watching and hot-reload, conflict-safe CRUD, two-gear Java builds (fast SDK-only `javac` + Maven/IDE deps), scaffolding, deliberate Git commits, loopback-only **Open in IDE**, and a built-in **Live Multi-Language Code Debugger** supporting breakpoints, stepping, watches, and expression evaluation across **Java (JDWP)**, **Python (`sys.settrace`)**, and **Node.js (`node:inspector`)**.
 - **Multi-Language Runtimes & Local Workers:** Run Java (`jvm-inprocess` or `jvm-container`), Python, and Node.js plugins pinned to Git commits (`<repo>@<commitHash>`). Local Python and Node.js workers launch automatically on loopback when installed (`DATASHEET_LOCAL_WORKERS=true`) and no external worker pool is configured.
-- **Hosted REST Endpoints & Try Endpoint:** Manage `PLUGIN`, `SQL`, `TABLE_RESOURCE`, and `PROCEDURE` routes under `/datasheets/:dsId/endpoints/*` (hot-reloaded from `endpoints.json`), generate live **OpenAPI** specs at `/datasheets/:dsId/api/v1/endpoints/openapi.json`, test endpoints or generate callable forms from **Try Endpoint**, and inspect internal registries via `site:system` (`Endpoints`, `Hooks`, `Plugins`, `Types`, `Datasources`, `Datasheets`, `Rest_Operations`, `Exposed_Resources`, `Peers`, `Transactions`).
+- **Hosted REST Endpoints & Try Endpoint:** Manage `PLUGIN`, `SQL`, `TABLE_RESOURCE`, and `PROCEDURE` routes under `/datasheets/:dsId/endpoints/*` (hot-reloaded from `endpoints.json`), generate live **OpenAPI** specs at `/datasheets/:dsId/api/v1/endpoints/openapi.json`, test endpoints or generate callable forms from **Try Endpoint**, and inspect internal registries via `site:system` (`Endpoints`, `Hooks`, `Plugins`, `Types`, `Datasources`, `Datasheets`, `Rest_Operations`, `Exposed_Resources`, `Peers`, `Transactions`, `Mcp_Audit`, `Pending_Changes`).
 
 ### Realtime Sync, Security & Transactions
 

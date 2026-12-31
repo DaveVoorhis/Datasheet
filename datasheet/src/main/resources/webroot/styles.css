@@ -13823,6 +13823,218 @@ a:focus-visible,
     cursor: not-allowed;
 }
 
+/* Staged Changesets (Phase 3) */
+.pending-pill.has-pending {
+    border-color: var(--accent);
+    color: var(--accent);
+    font-weight: 600;
+}
+
+.pending-count-num {
+    display: inline-block;
+    min-width: 1.5ch;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+}
+
+.pending-modal-card {
+    max-width: 1120px;
+}
+
+.modal-header-actions {
+    display: flex;
+    gap: 8px;
+}
+
+.pending-modal-body {
+    display: grid;
+    grid-template-columns: 320px 1fr;
+    gap: 14px;
+    min-height: 360px;
+    max-height: 62vh;
+    overflow: hidden;
+}
+
+.pending-list-pane,
+.pending-detail-pane {
+    overflow-y: auto;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px;
+    background: var(--surface-subtle-sm);
+}
+
+.pending-list-item {
+    width: 100%;
+    text-align: left;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 9px 10px;
+    margin-bottom: 8px;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    background: var(--panel);
+    color: var(--text);
+    cursor: pointer;
+}
+
+.pending-list-item.is-selected {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent);
+}
+
+.pending-list-item-top,
+.pending-list-meta {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    font-size: 11px;
+}
+
+.pending-id,
+.pending-mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+}
+
+.pending-ts {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+}
+
+.pending-list-summary {
+    font-size: 12px;
+    font-weight: 500;
+    word-break: break-word;
+}
+
+.pending-status-pill {
+    display: inline-block;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    border: 1px solid var(--border);
+}
+
+.pending-status-pill.status-pending {
+    color: #b45309;
+    border-color: rgba(217, 119, 6, 0.4);
+}
+
+.pending-status-pill.status-approved {
+    color: #15803d;
+    border-color: rgba(22, 163, 74, 0.4);
+}
+
+.pending-status-pill.status-rejected,
+.pending-status-pill.status-conflict {
+    color: #b91c1c;
+    border-color: rgba(220, 38, 38, 0.4);
+}
+
+.pending-meta-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 12px;
+    font-size: 12px;
+}
+
+.pending-meta-row {
+    display: grid;
+    grid-template-columns: 120px 1fr;
+    gap: 10px;
+}
+
+.pending-meta-label {
+    color: var(--muted);
+    font-weight: 600;
+}
+
+.pending-op-card {
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    background: var(--panel);
+    padding: 10px;
+    margin-bottom: 10px;
+}
+
+.pending-op-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 600;
+    font-size: 12px;
+    margin-bottom: 8px;
+}
+
+.pending-op-badge {
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: var(--surface-subtle-sm);
+    border: 1px solid var(--border);
+    font-size: 10px;
+    font-weight: 700;
+}
+
+.pending-diff-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+}
+
+.pending-diff-table th,
+.pending-diff-table td {
+    padding: 5px 8px;
+    border-top: 1px solid var(--border);
+    text-align: left;
+    vertical-align: top;
+    word-break: break-word;
+}
+
+.pending-diff-changed td {
+    background: rgba(56, 189, 248, 0.08);
+}
+
+.pending-empty,
+.pending-op-note {
+    font-size: 12px;
+    color: var(--muted);
+    padding: 12px;
+}
+
+.pending-modal-footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+}
+
+.pending-reject-input {
+    flex: 1;
+    max-width: 420px;
+}
+
+/* Headless --core-only mode (Phase 4) */
+.app-shell.is-core-only [data-section-key="forms"],
+.app-shell.is-core-only [data-section-key="reports"],
+.app-shell.is-core-only [data-section-key="applications"],
+.app-shell.is-core-only #add-form-btn,
+.app-shell.is-core-only #new-report-btn,
+.app-shell.is-core-only #add-app-btn,
+.app-shell.is-core-only #deploy-app-btn,
+.app-shell.is-core-only #derive-mode-btn-graph,
+.app-shell.is-core-only #derive-mode-btn-qbe,
+.app-shell.is-core-only #derive-pane-graph,
+.app-shell.is-core-only #derive-pane-qbe {
+    display: none;
+}
+
 
 
 

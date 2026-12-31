@@ -11,11 +11,17 @@ permalink: /
 
 # The Datasheet
 
-**The Datasheet** is a distributed, database-agnostic data workbench and multi-language programming platform for building live editable grids, APIs, reports, and standalone applications.
+**The Datasheet** is a local-first, governed **Site Engine** that mounts SQL databases, flat files, REST APIs, Git repositories, and remote `ds://` peers behind one transactional, hook-guarded **MCP server, REST API, and live operator grid**.
 
-Instead of splitting relational databases, spreadsheets, application UIs, reporting tools, REST APIs, and source control across separate stacks, The Datasheet brings them together inside a single collaborative workspace built on the **Uniform Site Architecture**.
+Instead of stateless MCP proxies or brittle glue code, every mutation—whether arriving via an AI agent, hosted REST endpoint, Form, or operator grid—traverses the exact same IAM/RBAC checks, column type validators, and Git-pinned polyglot **SitePlugin** hooks (Java, Python, Node.js), with persistent redacted audit trails (`site:system/Mcp_Audit`), dry-run previews, and human-in-the-loop staged changesets (`site:system/Pending_Changes`).
 
-Whether you want to edit a SQLite or PostgreSQL table like a spreadsheet, generate a form-driven application for your team, publish analytical PDF and interactive HTML reports, or host validated REST endpoints backed by Java, Python, or Node.js code, you use the same self-contained **Site Engine**.
+## Three-Tier Architecture
+
+| Tier | Scope | Role |
+| --- | --- | --- |
+| **Tier 1 — Site Engine Core (Default)** | Vert.x Site Engine, `GridDataProviders` (SQL, CSV/TXT/XLSX, REST, Git, `ds://`), Git-pinned `SitePlugin` workers, OIDC/OAuth 2.1 RFC 9728 + RBAC, Liquibase migrations, 2PC/XA coordination, hosted REST/OpenAPI endpoints, scoped MCP server (`readonly` / `analyst` / `operator` / `admin`) + `Mcp_Audit` | Primary infrastructure engine (`--core-only` runs Tier 1 + Tier 2 headless). |
+| **Tier 2 — Operator Workbench (Included Inspector)** | Live virtual Grid UI, interactive SQL & Editable ERD views, Code Workbench & Debugger, `site:system` registries, **Pending** staged-changeset review | Human-in-the-loop control plane for inspection, debugging, audit review, and approvals. |
+| **Tier 3 — Optional Presentation Pack (Maintenance Mode)** | Forms, master-detail subforms, visual QBE/Graph builders, 2D/3D Summary Reports, standalone Application Player | Retained intact for existing workloads; disabled in `--core-only` deployments. |
 
 ![The Datasheet workbench showing the Inventory SQL table](assets/screenshots/workbench-grid.png)
 
@@ -23,12 +29,12 @@ Whether you want to edit a SQLite or PostgreSQL table like a spreadsheet, genera
 
 ## Documentation Guides
 
-- [Getting Started and First Tour](getting-started.md) — Build or download The Datasheet, launch it locally, and tour the seeded demo workspace.
-- [Tutorial: Building an Application](building-applications.md) — Step-by-step guide to creating an Equipment Lending Tracker with tables, lookups, Views, Forms, a Summary Report, and a deployable Application.
-- [Setting Up a Local Datasheet](local-setup.md) — Run locally as a desktop app, fat JAR, or daemon; manage workspaces; connect SQL, files, and REST APIs; and wire up AI assistants via MCP.
-- [Setting Up a Hosted Datasheet](hosted-setup.md) — Deploy a shared server behind HTTPS with OIDC/OAuth 2.0 or JWT IAM, granular RBAC, external IAM database storage, Dockerized workers, and multi-Site sharing.
-- [Datasheet Code, Plugins and Hosted APIs](logic-and-apis.md) — Write validation hooks, hosted REST endpoints, form and report code-behind, programmatic datasources, and custom column types in Java, Python, or Node.js.
-- [Reference: CLI, Config, URIs and Shortcuts](reference.md) — Complete tables for command-line flags, environment variables, `ds://` URIs, filter syntax, keyboard shortcuts, `site:system` tables, and troubleshooting.
+- [Getting Started and 60-Second AI Governance Quickstart](getting-started.md) — Run `deploy/gitops-example` with scoped MCP, hook enforcement, staged approvals, and `Mcp_Audit` — or tour the `--demo` workspace.
+- [Setting Up a Local Datasheet](local-setup.md) — Run locally or headless (`--core-only`), mount SQL/files/REST, configure MCP tool profiles & staged changesets, and debug plugins.
+- [Setting Up a Hosted Datasheet](hosted-setup.md) — Deploy behind HTTPS with OIDC/OAuth 2.1 (RFC 9728), granular RBAC, external IAM storage, `deploy/docker-compose.yml`, and multi-Site sharing.
+- [Datasheet Code, Plugins and Hosted APIs](logic-and-apis.md) — Write validation hooks, hosted REST endpoints, programmatic datasources, and custom column types in Java, Python, or Node.js.
+- [Reference: CLI, Config, URIs and Shortcuts](reference.md) — Complete tables for CLI flags, environment variables, `ds://` URIs, `site:system` tables (`Mcp_Audit`, `Pending_Changes`), and legacy aliases.
+- [Optional Presentation Pack — Tutorial: Building an Application](building-applications.md) — Step-by-step guide to creating Forms, Views, Summary Reports, and deployable Applications.
 
 ## On This Page
 

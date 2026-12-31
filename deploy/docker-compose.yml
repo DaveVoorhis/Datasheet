@@ -1,0 +1,48 @@
+services:
+  datasheet:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      DATASHEET_SITE_ID: ${DATASHEET_SITE_ID:-gitops-site}
+      DATASHEET_CORE_ONLY: "true"
+      DATASHEET_MCP_PROFILE: ${DATASHEET_MCP_PROFILE:-operator}
+      DATASHEET_BOOTSTRAP_DEMO: "false"
+      DATASHEET_AUTH_ENABLED: ${DATASHEET_AUTH_ENABLED:-false}
+      DATASHEET_PRODUCTS_DB_URL: ${DATASHEET_PRODUCTS_DB_URL:-jdbc:sqlite:/data/data/products.db}
+      DATASHEET_WORKER_SECRET: ${DATASHEET_WORKER_SECRET:-}
+      DATASHEET_PYTHON_WORKER_URL: ${DATASHEET_PYTHON_WORKER_URL:-}
+      DATASHEET_JS_WORKER_URL: ${DATASHEET_JS_WORKER_URL:-}
+    volumes:
+      - ./gitops-example:/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/api/v1/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  worker-python:
+    profiles: ["workers"]
+    build:
+      context: ../worker-python
+      dockerfile: Dockerfile
+    environment:
+      DATASHEET_SITE_ID: ${DATASHEET_SITE_ID:-gitops-site}
+      DATASHEET_SITE_API_URL: http://datasheet:8080
+      DATASHEET_WORKER_SECRET: ${DATASHEET_WORKER_SECRET:-change-me}
+    depends_on:
+      - datasheet
+
+  worker-js:
+    profiles: ["workers"]
+    build:
+      context: ../worker-js
+      dockerfile: Dockerfile
+    environment:
+      DATASHEET_SITE_ID: ${DATASHEET_SITE_ID:-gitops-site}
+      DATASHEET_SITE_API_URL: http://datasheet:8080
+      DATASHEET_WORKER_SECRET: ${DATASHEET_WORKER_SECRET:-change-me}
+    depends_on:
+      - datasheet

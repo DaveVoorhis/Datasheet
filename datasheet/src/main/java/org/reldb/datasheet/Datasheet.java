@@ -478,6 +478,10 @@ public final class Datasheet {
                   --daemon                  Keep backend running after the frontend closes (env: DATASHEET_DAEMON)
                   --no-daemon, --nodaemon   Shut down backend when the frontend closes
                   --mcp-stdio               Run MCP JSON-RPC 2.0 server over stdin/stdout
+                  --mcp-profile <profile>   MCP tool profile: readonly, analyst, operator, admin (env: DATASHEET_MCP_PROFILE)
+                  --mcp-tools-allow <list>  Comma-separated MCP tool allowlist overrides (env: DATASHEET_MCP_TOOLS_ALLOW)
+                  --mcp-tools-deny <list>   Comma-separated MCP tool denylist overrides (env: DATASHEET_MCP_TOOLS_DENY)
+                  --core-only               Disable Tier 3 Forms/Reports/Apps/Graph/QBE routes & UI (env: DATASHEET_CORE_ONLY)
                   --iam-db-url <jdbcUrl>    IAM database JDBC URL (default: sqlite <dataDir>/iam.db; env: DATASHEET_IAM_DB_URL)
                   --iam-db-user <user>      IAM database username (env: DATASHEET_IAM_DB_USER)
                   --iam-db-password <pass>  IAM database password (env: DATASHEET_IAM_DB_PASSWORD)

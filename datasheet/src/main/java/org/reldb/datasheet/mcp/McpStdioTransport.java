@@ -1,6 +1,5 @@
 package org.reldb.datasheet.mcp;
 
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 import java.io.BufferedReader;
@@ -16,7 +15,6 @@ import java.util.concurrent.atomic.AtomicReference;
  * (Claude Desktop, Cursor, IDE MCP runners, etc.).
  */
 @Slf4j
-@RequiredArgsConstructor
 public class McpStdioTransport {
 
     private static final int MAX_LINE_CHARS = 16 * 1024 * 1024;
@@ -24,11 +22,31 @@ public class McpStdioTransport {
     private final McpServerService mcpService;
     private final InputStream in;
     private final PrintStream out;
+    private final PrintStream err;
     private final AtomicReference<String> selectedDatasheetId = new AtomicReference<>();
+    private final AtomicReference<String> clientName = new AtomicReference<>();
+
+    public McpStdioTransport(McpServerService mcpService, InputStream in, PrintStream out) {
+        this(mcpService, in, out, System.err);
+    }
+
+    public McpStdioTransport(McpServerService mcpService, InputStream in, PrintStream out, PrintStream err) {
+        this.mcpService = mcpService;
+        this.in = in;
+        this.out = out;
+        this.err = err == null ? System.err : err;
+    }
 
     public void run() throws IOException {
-        log.info("Datasheet MCP stdio transport ready");
-        McpServerContext.SessionState sessionState = new McpServerContext.SessionState(selectedDatasheetId, false);
+        McpServerContext.SessionState sessionState = new McpServerContext.SessionState(
+                selectedDatasheetId, false, McpServerContext.TransportKind.STDIO, clientName);
+        McpProfile activeProfile = mcpService.resolveStartupProfile(McpServerContext.TransportKind.STDIO, sessionState);
+        synchronized (err) {
+            err.println("Datasheet MCP stdio ready: active profile '" + activeProfile.wireName()
+                    + "' (override with --mcp-profile readonly | analyst | operator | admin or DATASHEET_MCP_PROFILE)");
+            err.flush();
+        }
+        log.info("Datasheet MCP stdio transport ready (profile={})", activeProfile.wireName());
         BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
         while (true) {
             BoundedLine next = readLineBounded(reader);

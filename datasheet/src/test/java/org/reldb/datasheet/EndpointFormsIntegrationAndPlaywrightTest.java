@@ -381,6 +381,110 @@ class EndpointFormsIntegrationAndPlaywrightTest {
         }
     }
 
+    @Test
+    void tryEndpointPreservesFocusAndInputWhenFormSpecResolvesLate(@TempDir Path tempDir) throws Exception {
+        try (SiteEngineServer server = new SiteEngineServer(new SiteConfig("pw-ep-race", "127.0.0.1", 0, tempDir, true, null));
+             BrowserContext ctx = browser.newContext();
+             Page page = ctx.newPage()) {
+            server.start();
+            String baseUrl = "http://127.0.0.1:" + server.getActualPort();
+            List<String> pageErrors = new ArrayList<>();
+            page.onPageError(pageErrors::add);
+
+            page.addInitScript("""
+                    (() => {
+                        const origFetch = window.fetch.bind(window);
+                        window.__holdFormSpecFor = null;
+                        window.__formSpecIntercepted = false;
+                        window.__formSpecSettled = false;
+                        window.__releaseFormSpec = null;
+                        window.fetch = async (input, init) => {
+                            const url = typeof input === "string" ? input : (input?.url || "");
+                            const match = url.match(/\\/api\\/v1\\/endpoints\\/([^/?#]+)\\/form-spec/);
+                            if (match && window.__holdFormSpecFor === match[1]) {
+                                window.__formSpecIntercepted = true;
+                                window.__formSpecSettled = false;
+                                let release;
+                                const gate = new Promise(resolve => { release = resolve; });
+                                window.__releaseFormSpec = () => release();
+                                const resp = await origFetch(input, init);
+                                const bodyText = await resp.text();
+                                await gate;
+                                setTimeout(() => { window.__formSpecSettled = true; }, 50);
+                                return new Response(bodyText, {
+                                    status: resp.status,
+                                    statusText: resp.statusText,
+                                    headers: resp.headers
+                                });
+                            }
+                            return origFetch(input, init);
+                        };
+                    })();
+                    """);
+
+            page.navigate(baseUrl);
+            assertThat(page.locator("#site-badge")).containsText("pw-ep-race");
+            page.locator("#endpoints-nav .nav-item").click();
+            assertThat(page.locator("#grid-title")).hasText("site:system / Endpoints");
+
+            // 1. Structurally identical /form-spec resolving between focus() and Input.insertText() must not drop focus
+            page.evaluate("""
+                    () => {
+                        window.__holdFormSpecFor = "ep-patch-quote-price";
+                        window.__formSpecIntercepted = false;
+                        window.__formSpecSettled = false;
+                        window.__releaseFormSpec = null;
+                    }
+                    """);
+            Locator patchRow = page.locator("#grid-body tr", new Page.LocatorOptions().setHasText("ep-patch-quote-price"));
+            patchRow.locator("button", new Locator.LocatorOptions().setHasText("Try")).click();
+            page.waitForFunction("() => window.__formSpecIntercepted === true");
+            assertThat(page.locator("#try-field-price")).isVisible();
+
+            page.locator("#try-field-price").focus();
+            assertEquals("try-field-price", page.evaluate("() => document.activeElement?.id"));
+
+            page.evaluate("() => window.__releaseFormSpec()");
+            page.waitForFunction("() => window.__formSpecSettled === true");
+            assertEquals("try-field-price", page.evaluate("() => document.activeElement?.id"),
+                    "Late /form-spec resolution must not drop focus from #try-field-price");
+
+            page.keyboard().insertText("47.5");
+            page.locator("#try-mode-raw-btn").click();
+            assertThat(page.locator("#try-raw-pane")).isVisible();
+            page.locator("#try-mode-form-btn").click();
+            assertThat(page.locator("#try-field-price")).hasValue("47.5");
+            page.locator("#try-close-btn").click();
+
+            // 2. Structure-changing /form-spec (RAW_JSON -> FIELDS) must preserve focus on existing #try-field-id
+            page.evaluate("""
+                    () => {
+                        window.__holdFormSpecFor = "ep-inventory-put";
+                        window.__formSpecIntercepted = false;
+                        window.__formSpecSettled = false;
+                        window.__releaseFormSpec = null;
+                    }
+                    """);
+            Locator putRow = page.locator("#grid-body tr", new Page.LocatorOptions().setHasText("ep-inventory-put"));
+            putRow.locator("button", new Locator.LocatorOptions().setHasText("Try")).click();
+            page.waitForFunction("() => window.__formSpecIntercepted === true");
+            assertThat(page.locator("#try-field-body")).isVisible();
+
+            page.locator("#try-field-id").focus();
+            assertEquals("try-field-id", page.evaluate("() => document.activeElement?.id"));
+
+            page.evaluate("() => window.__releaseFormSpec()");
+            page.waitForFunction("() => window.__formSpecSettled === true");
+            assertThat(page.locator("#try-field-body")).hasCount(0);
+            assertThat(page.locator("#try-field-sku")).isVisible();
+            assertEquals("try-field-id", page.evaluate("() => document.activeElement?.id"),
+                    "Structure-changing /form-spec re-render must preserve focus on #try-field-id");
+
+            page.locator("#try-close-btn").click();
+            assertTrue(pageErrors.isEmpty(), "Unexpected browser errors: " + pageErrors);
+        }
+    }
+
     private static void assertTryEndpointFillsWorkspaceBelowLocationBar(Page page) {
         assertThat(page.locator("header.toolbar")).not().isVisible();
         assertThat(page.locator("#grid-container")).not().isVisible();

@@ -1,7 +1,7 @@
 ---
 layout: default
 title: Reference
-nav_order: 7
+nav_order: 6
 ---
 
 # Reference: CLI, Config, URIs and Shortcuts
@@ -108,6 +108,7 @@ All options accepted by `Datasheet` (and the `StandAloneServer` launcher scripts
 | `DATASHEET_BOOTSTRAP_ADMIN` | *(empty)* | Email or `provider:sub` automatically granted `site-admin`. |
 | `DATASHEET_PUBLIC_BASE_URL` | *(empty)* | Public origin used to construct OAuth/OIDC callback URLs. |
 | `DATASHEET_IAM_SESSION_SECRET` | *(empty)* | Signing secret for browser login sessions. |
+| `DATASHEET_IAM_ENCRYPTION_KEY` | *(empty)* | Reserved IAM secret encryption key blocked from `${ENV_VAR}` datasource/REST placeholder expansion by `EnvPlaceholderResolver`. |
 | `DATASHEET_IAM_SESSION_TTL` | `28800` | Maximum session lifetime in seconds (8 hours). |
 | `DATASHEET_IAM_SESSION_IDLE_TTL` | `3600` | Session idle timeout in seconds (1 hour). |
 | `DATASHEET_IAM_DB_URL` | *(SQLite `<dataDir>/iam.db`)* | External JDBC URL for portable IAM storage. |
@@ -219,7 +220,7 @@ Expand **Datasources → System** (or query `/datasheets/<dsId>/api/v1/system/ta
 - `Exposed_Resources`
 - `Peers`
 - `Transactions`
-- `Mcp_Audit` *(read-only persistent MCP invocation audit trail with secret redaction; non-admins require explicit `TABLE:site:system:Mcp_Audit:read` when auth is enabled)*
+- `Mcp_Audit` *(read-only persistent MCP invocation audit trail with secret redaction; when auth is enabled, non-admins require explicit `TABLE:site:system:Mcp_Audit:read` and see only rows scoped to the active Datasheet, while `site-admin` sees site-wide audit records across all Datasheets)*
 - `Pending_Changes` *(read-only staged changeset queue awaiting human review/approval)*
 
 ---

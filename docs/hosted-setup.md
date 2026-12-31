@@ -1,7 +1,7 @@
 ---
 layout: default
 title: Hosted Setup
-nav_order: 5
+nav_order: 4
 ---
 
 # Setting Up a Hosted Datasheet
@@ -243,8 +243,13 @@ Pass `--iam-include-sessions` to copy active sessions, or `--iam-replace` to ove
 For API/MCP infrastructure deployments without the optional Forms, Reports, Applications, or QBE/Graph designer pack, launch with **`--core-only`** (`DATASHEET_CORE_ONLY=true`) and point `--data-dir` directly at a single version-controlled workspace directory containing `manifest.json` (with `${ENV_VAR}` placeholders and `mcpPolicy`), `code/`, and data files. The repository includes a ready-to-run template under **`deploy/gitops-example/`**, **`deploy/Dockerfile`**, and **`deploy/docker-compose.yml`**:
 
 ```bash
-# Headless Site Engine + optional isolated Python/Node.js workers
-docker compose -f deploy/docker-compose.yml --profile workers up --build
+# Headless Site Engine only
+docker compose -f deploy/docker-compose.yml up --build
+
+# Headless Site Engine + isolated Python/Node.js workers (override DATASHEET_WORKER_SECRET in production)
+DATASHEET_PYTHON_WORKER_URL=http://worker-python:9091 \
+DATASHEET_JS_WORKER_URL=http://worker-js:9092 \
+  docker compose -f deploy/docker-compose.yml --profile workers up --build
 ```
 
 Tier 3 routes and MCP tools return HTTP `403 CORE_ONLY_MODE` (or JSON-RPC `-32003 CORE_ONLY_MODE`) while Tier 1 (Site Engine, REST, MCP, `ds://`, polyglot workers, IAM) and Tier 2 (Grid inspector, SQL, Code Workbench, `site:system`, `Pending_Changes` review) remain active.

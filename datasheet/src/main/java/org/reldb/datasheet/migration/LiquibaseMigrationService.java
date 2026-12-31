@@ -1951,7 +1951,26 @@ public class LiquibaseMigrationService {
         }
     }
 
+    public boolean applySeedChangelogIfPresent(String datasourceId) throws SQLException {
+        synchronized (lockFor(datasourceId)) {
+            Path dsDir = dsMigrationDir(datasourceId);
+            Path seedXml = dsDir.resolve("seed-changelog.xml");
+            if (!Files.isRegularFile(seedXml)) {
+                return false;
+            }
+            if (catalog.getConfig(datasourceId).readOnly()) {
+                return false;
+            }
+            runLiquibaseUpdate(datasourceId, dsDir, "seed-changelog.xml");
+            return true;
+        }
+    }
+
     private void runLiquibaseUpdate(String datasourceId, Path changelogDir) throws SQLException {
+        runLiquibaseUpdate(datasourceId, changelogDir, "changelog.xml");
+    }
+
+    private void runLiquibaseUpdate(String datasourceId, Path changelogDir, String changelogFileName) throws SQLException {
         try (Connection conn = catalog.getConnection(datasourceId);
              QuietDirectoryResourceAccessor accessor = new QuietDirectoryResourceAccessor(changelogDir)) {
             boolean isSqlite = isSqlite(resolveProductName(datasourceId));
@@ -1961,7 +1980,7 @@ public class LiquibaseMigrationService {
             try {
                 JdbcConnection jdbcConn = new JdbcConnection(conn);
                 database = DatabaseFactory.getInstance().findCorrectDatabaseImplementation(jdbcConn);
-                liquibase = new Liquibase("changelog.xml", accessor, database);
+                liquibase = new Liquibase(changelogFileName, accessor, database);
                 liquibase.update(new Contexts(), new LabelExpression());
             } catch (Exception e) {
                 failed = true;

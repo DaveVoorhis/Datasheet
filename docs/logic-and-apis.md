@@ -1,7 +1,7 @@
 ---
 layout: default
 title: Code & APIs
-nav_order: 6
+nav_order: 5
 ---
 
 # Datasheet Code, Plugins and Hosted APIs
@@ -283,6 +283,14 @@ Plugins never talk directly to databases or internal engine services. Instead, t
 - **Intentionally excluded:** managing datasource registrations, running SQL DDL or schema migrations, and arbitrary SQL update statements (`executeUpdate` is not exposed).
 
 > **Note:** In-process `LocalSiteContext` enforces read-only flags, column types, and hooks, while worker `RestSiteContext` also enforces HTTP IAM policies on every callback using the forwarded Bearer token. For stronger multi-user isolation on hosted servers, run plugins in containerized workers (see [Setting Up a Hosted Datasheet](hosted-setup.md)).
+
+### Dry-Run Mode & Callback Protection
+
+During `dryRun: true` previews and `stage: true` pre-validation, plugins execute against a dry-run `SiteContext`:
+
+- **Plugin check:** Inspect `context.isDryRun()` in Java (`context.is_dry_run()` in Python, `context.isDryRun()` in Node.js) to skip optional non-database side effects.
+- **Automatic enforcement (in-process & workers):** Both `LocalSiteContext` and worker `RestSiteContext` reject `insertRow`/`updateRow`/`deleteRow`, enforce read-only SQL on `executeQuery` (`SqlReadOnlyGuard`), and reject `callRemoteSite` plus non-`GET`/`HEAD` `callEndpoint` calls with `403`.
+- **HTTP callback guard:** Worker invocations receive `X-Datasheet-Dry-Run: true`, `RestSiteContext` forwards `X-Datasheet-Dry-Run: true` on all Site API callbacks, and `SiteRouter` rejects mutating callbacks, non-read-only `/query` requests, and non-`GET`/`HEAD` `/api/v1/peers/request` calls with HTTP `403`.
 
 ---
 

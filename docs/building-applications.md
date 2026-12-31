@@ -1,10 +1,12 @@
 ---
 layout: default
 title: Building Applications
-nav_order: 3
+nav_order: 7
 ---
 
 # Tutorial: Building an Application
+
+> **Tier 3 — Optional Presentation Pack (Maintenance Mode):** Forms, subforms, visual QBE/Graph builders, 2D/3D Summary Reports, and standalone Applications are optional presentation-tier features that remain fully supported for existing workloads and are disabled under `--core-only` (`DATASHEET_CORE_ONLY=true`). For headless Site Engine, GitOps, and governed MCP workflows, start with [Getting Started](getting-started.md), [Local Setup](local-setup.md), and [Hosted Setup](hosted-setup.md).
 
 In this tutorial, you will build a complete **Equipment Lending Tracker** (`equipment-tracker`) from an empty workspace — starting with relational tables, adding lookups and a View, designing a master-detail Form with a subform, creating a Summary Report, packaging everything into a versioned **Application**, and distributing it as a PWA, portable bundle, or native desktop/server installer.
 

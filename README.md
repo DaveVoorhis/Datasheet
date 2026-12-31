@@ -11,45 +11,59 @@ Three governing principles shape the **Uniform Site Architecture**:
 ## 60-Second AI Governance Quickstart
 
 ```bash
-# 1. Build all modules
+# 1. Build all modules (skipping tests for fastest first launch; omit -DskipTests to run the full test suite)
 mvn clean install -DskipTests
 
-# 2. Launch the minimal single-directory GitOps example (SQLite + CSV + StockGuardPlugin) over stdio MCP
+# 2A. Launch headless HTTP + Streamable HTTP MCP (/mcp) + Operator Grid UI (http://127.0.0.1:8080/)
+java -jar datasheet/target/datasheet-<version>-all.jar \
+  --data-dir ./deploy/gitops-example \
+  --core-only \
+  --noopen --no-splash --daemon
+```
+
+Or run headless HTTP + Grid review with Docker Compose (the multi-stage `deploy/Dockerfile` builds from source with JDK 25):
+
+```bash
+docker compose -f deploy/docker-compose.yml up --build
+```
+
+To include isolated Python and Node.js workers with `--profile workers`:
+
+```bash
+DATASHEET_PYTHON_WORKER_URL=http://worker-python:9091 \
+DATASHEET_JS_WORKER_URL=http://worker-js:9092 \
+  docker compose -f deploy/docker-compose.yml --profile workers up --build
+```
+
+Or launch directly over local **stdio MCP** (for Claude Desktop, Cursor, or IDE clients):
+
+```bash
+# 2B. Stdio JSON-RPC 2.0 MCP (logs go strictly to stderr; stdout carries pure JSON-RPC)
 java -jar datasheet/target/datasheet-<version>-all.jar \
   --data-dir ./deploy/gitops-example \
   --core-only \
   --mcp-stdio --mcp-profile operator
 ```
 
-Or run headless HTTP + Grid review with Docker Compose (`deploy/docker-compose.yml`, optional `--profile workers`):
+`deploy/gitops-example/migrations/products/seed-changelog.xml` auto-creates and seeds `Inventory` (`SKU-1001`..`SKU-1003`) on cold launch, and every write to `products/Inventory` or `file:products-csv/products` passes through `deploy/gitops-example/code/java/src/main/java/example/StockGuardPlugin.java` (rejecting negative stock or `>20%` price jumps). Pass `dryRun: true` to preview hook verdicts without mutating data, pass `stage: true` (or set `mcpPolicy.requireApproval: true`) to queue writes for human approval in the **Pending** panel, and query `site:system/Mcp_Audit` for every invocation. See [docs/getting-started.md](docs/getting-started.md) for the full walkthrough.
+
+To launch the full default demo workspace (including the optional Tier 3 presentation pack) locally instead:
 
 ```bash
-docker compose -f deploy/docker-compose.yml up --build
+java -jar datasheet/target/datasheet-<version>-all.jar
 ```
 
-Every write passes through `deploy/gitops-example/code/java/src/main/java/example/StockGuardPlugin.java` (rejecting negative stock or `>20%` price jumps). Pass `dryRun: true` to preview hook verdicts without mutating data, pass `stage: true` (or set `mcpPolicy.requireApproval: true`) to queue writes for human approval in the **Pending** panel, and query `site:system/Mcp_Audit` for every invocation. See [docs/getting-started.md](docs/getting-started.md) for the full walkthrough.
+Run headless without opening a browser using `--noopen --daemon`. Set `DATASHEET_HOST=0.0.0.0` to accept remote connections, and enable `DATASHEET_AUTH_ENABLED=true` whenever exposing a Site beyond localhost.
 
 ## Documentation and Downloads
 
 For pre-built releases, step-by-step tutorials, and setup guides, see **[docs/index.md](docs/index.md)** (published at **[thedatasheet.org](https://thedatasheet.org)**):
 
 - **Download & Get Started:** [docs/getting-started.md](docs/getting-started.md) and [GitHub Releases (Latest)](https://github.com/DaveVoorhis/Datasheet/releases/latest)
-- **Build an Application:** [docs/building-applications.md](docs/building-applications.md)
 - **Local & Hosted Setup:** [docs/local-setup.md](docs/local-setup.md) and [docs/hosted-setup.md](docs/hosted-setup.md)
 - **Code, Plugins & Hosted APIs:** [docs/logic-and-apis.md](docs/logic-and-apis.md)
 - **CLI, Config, URIs & Shortcuts:** [docs/reference.md](docs/reference.md)
-
-## Quick Start
-
-```bash
-# 1. Build all modules (skipping tests for fastest first launch; omit -DskipTests to run the full test suite)
-mvn clean install -DskipTests
-
-# 2. Launch locally (binds 127.0.0.1:8080 and opens the Grid UI)
-java -jar datasheet/target/datasheet-<version>-all.jar
-```
-
-Run headless without opening a browser using `--noopen --daemon`. Set `DATASHEET_HOST=0.0.0.0` to accept remote connections, and enable `DATASHEET_AUTH_ENABLED=true` whenever exposing a Site beyond localhost.
+- **Optional Presentation Pack — Building an Application:** [docs/building-applications.md](docs/building-applications.md)
 
 ## Core Concepts
 
@@ -413,15 +427,22 @@ java -jar datasheet/target/datasheet-<version>-all.jar --mcp-stdio
 }
 ```
 
+### Governance, Profiles, Audit & OAuth 2.1 Discovery
+
+- **MCP Tool Profiles & Policy:** Tools are filtered at both `tools/list` and `tools/call` across four profiles (full / `--core-only` counts): **`readonly`** (11/10), **`analyst`** (18/17), **`operator`** (27/26), and **`admin`** (63/62). Configure the Site ceiling via `--mcp-profile` / `DATASHEET_MCP_PROFILE`, `--mcp-tools-allow` / `DATASHEET_MCP_TOOLS_ALLOW`, and `--mcp-tools-deny` / `DATASHEET_MCP_TOOLS_DENY`, and narrow per Datasheet via `mcpPolicy` (`profile`, `allowTools`, `denyTools`, `requireApproval`, `requireApprovalRoles`) in `manifest.json`. Manifest policies are strictly monotonic (they can never widen the Site ceiling or bypass IAM/RBAC or action/argument guards). Unauthenticated `--mcp-stdio` defaults to `operator`; `--core-only` hides and rejects (`-32003 CORE_ONLY_MODE`) Tier 3 tools, virtual datasources, and `ds://` resources.
+- **Dry-Run & Staged Changesets (`dryRun` / `stage`):** Strict boolean `dryRun: true` on `insert_row`, `update_row`, `delete_row`, and `execute_update` validates RBAC, types, preconditions, and `SitePlugin` hooks under a read-only `SiteContext` (`X-Datasheet-Dry-Run: true` callback protection) without mutating live data. `stage: true` (or `mcpPolicy.requireApproval: true` / `requireApprovalRoles`) queues validated writes in `site:system/Pending_Changes` for human review in the Operator Workbench **Pending** panel (ETag checks return HTTP `409 CONFLICT` on concurrent edits).
+- **Persistent Redacted Audit (`site:system/Mcp_Audit`):** Every MCP tool call and failed `resources/read` call is recorded immediately with redacted arguments (`McpAuditRedactor`), including `principal`, `client_name`, `transport`, `arguments_redacted`, `hook_status`, `outcome`, and `duration_ms`. When auth is enabled, non-admins require explicit `TABLE:site:system:Mcp_Audit:read` and see only records scoped to the active Datasheet.
+- **OAuth 2.1 Discovery (RFC 9728):** When `DATASHEET_AUTH_ENABLED=true`, unauthenticated requests to `/mcp` or `/datasheets/:dsId/mcp` return HTTP `401` with `WWW-Authenticate: Bearer resource_metadata="<url>"` pointing at `/.well-known/oauth-protected-resource`, `/.well-known/oauth-protected-resource/mcp`, or `/.well-known/oauth-protected-resource/datasheets/:dsId/mcp`.
+
 ### Exposed Capabilities
 
-- **61 MCP Tools (across 10 tool modules):**
+- **63 MCP Tools (across 10 tool modules):**
   - *Datasheet Workspaces, Backups & Site Info (9):* `list_datasheets`, `create_datasheet`, `mount_datasheet`, `switch_datasheet`, `get_site_info`, `list_datasources`, `backup_datasheet`, `restore_datasheet`, `transfer_datasheet`
   - *Datasource Administration (9):* `create_sqlite_datasource`, `register_sql_datasource`, `register_rest_datasource`, `register_programmatic_datasource`, `register_file_datasource`, `import_openapi_datasource`, `edit_datasource`, `rename_datasource`, `unregister_datasource`
   - *Derived Views (5):* `create_derived_datasource`, `update_derived_datasource`, `translate_derived_definition`, `refresh_derived_datasource`, `delete_derived_datasource`
   - *Updates (5):* `list_updates`, `create_update`, `update_update`, `execute_update`, `delete_update`
   - *Schema, SQL Views, Stored Procedures, Migrations & Lookups (11):* `list_tables`, `get_table_schema`, `create_table`, `add_column`, `manage_table_schema`, `manage_schema_migrations`, `manage_column_lookup`, `manage_datasheet_types`, `migrate_database_or_table`, `manage_sql_views`, `manage_stored_procedures`
-  - *Hook-Guarded Data & Queries (7):* `list_rows`, `get_row`, `insert_row`, `update_row`, `delete_row`, `query_sql`, `invoke_rest_action`
+  - *Hook-Guarded Data, Staged Changesets & Queries (9):* `list_rows`, `get_row`, `insert_row`, `update_row`, `delete_row`, `list_pending_changes`, `get_pending_change`, `query_sql`, `invoke_rest_action`
   - *Sharing & Hosted Endpoints (6):* `expose_resource`, `discover_peer_resources`, `link_ds_resource`, `list_endpoints`, `manage_endpoint`, `invoke_endpoint`
   - *Code Workspace, Hooks, Git & 2PC (6):* `manage_code_workspace`, `manage_plugin_hook`, `git_file`, `build_git_artifact`, `manage_workers`, `manage_transactions`
   - *Forms (1):* `manage_form` (`list`, `get`, `create`, `update`, `rename`, `duplicate`, `delete`, `generate_from_table`, `generate_from_endpoint`, `related_tables`, `query_subform`, `suggest_write_targets`, `list_code_behind_plugins`, `invoke_event`, `scaffold_code_behind`, `save_record`, `delete_record`)
@@ -480,8 +501,12 @@ DATASHEET_JS_WORKER_URL=http://localhost:9092 \
 | `DATASHEET_WORKER_SECRET` | *(empty)* | Optional shared secret sent/verified via `X-Worker-Secret` between engine and workers. |
 | `DATASHEET_WORKER_DEBUG_ALLOWED` | `false` | Permit worker debug endpoints (`/_debug/*` on Python/Node.js workers and JDWP on JVM workers). |
 | `DATASHEET_WORKER_PLATFORM_THREADS` | `false` | Use platform threads instead of virtual threads in `ds-runtime-jvm`. |
+| `DATASHEET_CORE_ONLY` | `false` | Disable Tier 3 presentation routes, virtual datasources, MCP tools/resources, and UI sections (`CORE_ONLY_MODE`). Cannot be combined with `--app`. |
+| `DATASHEET_MCP_PROFILE` | *(auto)* | Scoped MCP tool profile ceiling: `readonly`, `analyst`, `operator`, or `admin` (unauthenticated `--mcp-stdio` defaults to `operator`; authenticated non-admins default to the RBAC-derived cap up to `operator`). |
+| `DATASHEET_MCP_TOOLS_ALLOW` | *(empty)* | Comma-separated MCP tool allowlist layered onto the active profile (action/argument guards remain enforced below `admin`). |
+| `DATASHEET_MCP_TOOLS_DENY` | *(empty)* | Comma-separated MCP tool denylist enforced after profile and allowlist resolution. |
 | `DATASHEET_AUTH_ENABLED` | `false` | Require authentication (sessions, OIDC/OAuth 2.0, or verified Bearer JWTs) and enforce granular RBAC policies. |
-| `DATASHEET_IAM_ENCRYPTION_KEY` | *(empty)* | Encryption key protecting stored IdP/OAuth client secrets in `iam.db` (or an external IAM DB; see [docs/reference.md](docs/reference.md) for all external IAM DB, session, and OIDC vars). |
+| `DATASHEET_IAM_ENCRYPTION_KEY` | *(empty)* | Reserved IAM secret encryption key blocked from `${ENV_VAR}` datasource/REST placeholder expansion by `EnvPlaceholderResolver` (protect `iam.db` or an external IAM DB at rest with filesystem or database encryption; see [docs/reference.md](docs/reference.md) for all external IAM DB, session, and OIDC vars). |
 | `DATASHEET_JWT_SECRET` | *(empty)* | Shared HMAC secret for `HS256`/`HS384`/`HS512` offline verification. |
 | `DATASHEET_JWT_PUBLIC_KEY` / `_FILE` | *(empty)* | PEM public key (inline or file path) for `RS*` / `ES*` offline verification. |
 | `DATASHEET_JWKS_JSON` / `_FILE` | *(empty)* | Offline JWKS JSON (inline or path; also auto-loads `<dataDir>/jwks.json`). |
@@ -502,7 +527,7 @@ JDBC URLs/credentials (`${DB_URL}`, `${DB_USERNAME}`, `${DB_PASSWORD}`, and data
 ```text
 +--------------------------------------------------------------+   +------------------------------------------------+
 |       Dynamic Grid UI (webroot/*) & Application Player       |   |          AI Assistants / MCP Clients           |
-|   ds:// Bar | SQL | REST | Prog | Files | Views | Updates    |   |     61 Tools | ds:// Resources | 3 Prompts     |
+|   ds:// Bar | SQL | REST | Prog | Files | Views | Updates    |   |     63 Tools | ds:// Resources | 3 Prompts     |
 |  Forms | Apps | Reports | Editable ERD | Code & Debug | Themes  |   |  Streamable HTTP (/mcp), Legacy SSE, & Stdio   |
 +------------------------------+-------------------------------+   +-----------------------+------------------------+
                                | HTTP(S) / WS / SSE (JSON, CBOR, MsgPack)                  | HTTP / SSE / Stdio + JWT
@@ -510,7 +535,7 @@ JDBC URLs/credentials (`${DB_URL}`, `${DB_USERNAME}`, `${DB_PASSWORD}`, and data
 +-------------------------------------------------------------------------------------------------------------------+
 |                                               Datasheet Site Engine                                               |
 |  +-----------------------------------+   +------------------------------+   +----------------------------------+  |
-|  | SiteRouter (23 RouteModules)      |-->| IamService & Auth            |-->| GuardedMutationService           |  |
+|  | SiteRouter (24 RouteModules)      |-->| IamService & Auth            |-->| GuardedMutationService           |  |
 |  |  /api/v1/* (Site-level)           |   | - OIDC/OAuth 2.0 & Sessions  |   | & HookRegistry                   |  |
 |  |  /datasheets/:dsId/api/v1/*       |   | - Offline JWT / JWKS / PEM   |   +----------------+-----------------+  |
 |  |  /datasheets/:dsId/apps/:appId    |   | - Granular RBAC Policies     |                    |                    |
@@ -559,7 +584,7 @@ JDBC URLs/credentials (`${DB_URL}`, `${DB_USERNAME}`, `${DB_PASSWORD}`, and data
 | `FormGridDataProvider` | `forms`, `form:<id>` | `FormCatalog`, `FormService`, `FormSchemas`. Projects Forms as queryable/editable tables (`Forms`, `Form_Columns`, `Form_Rows`, `Form_Cells`; per-form `Form`, `Columns`, `Rows`, `Cells`) with cycle detection and span validation. |
 | `ApplicationGridDataProvider` | `applications`, `app:<id>` | `ApplicationCatalog`, `ApplicationService`, `ApplicationSchemas`. Projects Applications (`Applications`, `Application_Forms`, `Application_Reports`, read-only `Application_Releases`; per-app `Application`, `Forms`, `Reports`, read-only `Releases`) with `homeFormId` integrity. |
 | `ReportGridDataProvider` | `reports`, `report:<id>` | `ReportCatalog`, `ReportService`, `ReportSchemas`. Projects Summary Reports (`Reports`, `Report_Columns`, `Report_Breakpoints`, `Report_Sections`, `Report_Charts`; per-report `Report`, `Columns`, `Breakpoints`, `Sections`, `Charts`). |
-| `SystemGridDataProvider` | `site:system` | `SystemSchemas`. Exposes internal registries (`Endpoints`, `Hooks`, `Plugins`, `Types`, `Datasources`, `Datasheets`, `Rest_Operations`, `Exposed_Resources`, `Peers`, `Transactions`), marking system datasources with `system: true`. |
+| `SystemGridDataProvider` | `site:system` | `SystemSchemas`. Exposes internal registries (`Endpoints`, `Hooks`, `Plugins`, `Types`, `Datasources`, `Datasheets`, `Rest_Operations`, `Exposed_Resources`, `Peers`, `Transactions`, `Mcp_Audit`, `Pending_Changes`), marking system datasources with `system: true`. |
 
 ### Module Boundaries & Multi-Language Runtime Architecture
 
@@ -587,7 +612,7 @@ All executable datasheet code (hooks, `endpoints.json`, endpoint handlers, progr
 
 ### Runtime Internals & Subsystems
 
-- **Request & Guarded Mutation Flow:** `SiteRouter` (23 `RouteModule`s, CORS/security headers) → `IamService` / `JwtVerifier` (offline `HS*`/`RS*`/`ES*` JWT & RBAC; `HealthAndSessionRoutes` stays public; `ApplicationAndPwaRoutes.enforceStandaloneMode` returns `403` in `--app` mode) → `GuardedMutationService` (permission check → `HookRegistry` triggers via `LogicExecutor` → reject with `422` or commit through `GridDataProvider` → broadcast via `GridEventBus`).
+- **Request & Guarded Mutation Flow:** `SiteRouter` (24 `RouteModule`s, CORS/security headers) → `IamService` / `JwtVerifier` (offline `HS*`/`RS*`/`ES*` JWT & RBAC; `HealthAndSessionRoutes` stays public; `ApplicationAndPwaRoutes.enforceStandaloneMode` returns `403` in `--app` mode) → `GuardedMutationService` (permission check → `HookRegistry` triggers via `LogicExecutor` → reject with `422` or commit through `GridDataProvider` → broadcast via `GridEventBus`).
 - **Startup & Shutdown Lifecycle:** `Datasheet` launches `EarlyStartupHttpHost` + `DesktopSplashController` to serve live SSE startup progress (returning `503` on API/MCP routes) before atomically swapping to `SiteRouter` via `handoffTo()`. `FrontendSessionTracker` shuts the engine down when browser sessions close unless `--daemon` is active.
 
 | Subsystem | Key Classes / Modules | Core Mechanism |
@@ -600,7 +625,7 @@ All executable datasheet code (hooks, `endpoints.json`, endpoint handlers, progr
 | **Forms, Apps & Reports** | `FormService`, `SubformQueryService`, `FormViewWriteService`, `EndpointFormGenerator`, `ApplicationService`, `PwaSupport`, `ApplicationPackageService`, `ReportExecutionEngine`, `ReportCodeBehindService`, `ReportExportService` | Grid forms, zero-eval subform predicates (`FormPredicateEvaluator` / `form-expr.js`), View write-back, endpoint-calling forms, PWA/icon/bundle packaging, classic & banded `GRID` reports with code-behind, and 2D/3D report IR exported to HTML/PDF/DOCX/DOC/JSON. |
 | **Backups & Transfers** | `DatasheetBackupService`, `DatasheetManager` | Full `.dsbackup.zip` backup/verify/restore (SQLite `VACUUM INTO`, managed embedded H2 `BACKUP TO`, external JDBC snapshots, files, `code/` Git history) and Site-to-Site push/pull (`COPY`/`MIGRATE`). |
 | **Datasource Renaming** | `DatasheetManager`, `DatasourceRenameSupport` | Atomic cascading renames across all 7 datasource kinds with transitive rename history returning HTTP `410 Gone`. |
-| **MCP Server** | `McpServerService`, `McpHttpTransport`, `McpStdioTransport`, `McpToolRegistry` | Transport-agnostic JSON-RPC 2.0 over HTTP/SSE/stdio; 61 tools across 10 `McpToolModule`s, `McpResourceProvider`, and `McpPromptProvider`. |
+| **MCP Server** | `McpServerService`, `McpHttpTransport`, `McpStdioTransport`, `McpToolRegistry` | Transport-agnostic JSON-RPC 2.0 over HTTP/SSE/stdio; 63 tools across 10 `McpToolModule`s, `McpResourceProvider`, and `McpPromptProvider`. |
 | **Modular Web Frontend** | `webroot/{shared,app,forms}/*`, `theme-init.js`, `txt-editor-tools.js` | Native ES modules, bundled CodeMirror (`datasheet/tools/codemirror-bundle/`), Light/Dark theming, and inline workspace panels. |
 
 ## Authorship

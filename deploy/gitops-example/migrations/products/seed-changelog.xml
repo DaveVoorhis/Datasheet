@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.27.xsd"
+        logicalFilePath="seed-changelog.xml"
+        objectQuotingStrategy="QUOTE_ALL_OBJECTS">
+
+    <changeSet id="001-create-inventory" author="gitops">
+        <preConditions onFail="MARK_RAN">
+            <not>
+                <tableExists tableName="Inventory"/>
+            </not>
+        </preConditions>
+        <createTable tableName="Inventory">
+            <column name="sku" type="VARCHAR(64)">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="name" type="VARCHAR(255)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="price" type="DOUBLE">
+                <constraints nullable="false"/>
+            </column>
+            <column name="stock" type="INTEGER">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+    </changeSet>
+
+    <changeSet id="002-seed-inventory" author="gitops">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">SELECT COUNT(*) FROM "Inventory"</sqlCheck>
+        </preConditions>
+        <insert tableName="Inventory">
+            <column name="sku" value="SKU-1001"/>
+            <column name="name" value="Industrial Valve"/>
+            <column name="price" valueNumeric="120.00"/>
+            <column name="stock" valueNumeric="40"/>
+        </insert>
+        <insert tableName="Inventory">
+            <column name="sku" value="SKU-1002"/>
+            <column name="name" value="Pressure Gauge"/>
+            <column name="price" valueNumeric="45.50"/>
+            <column name="stock" valueNumeric="120"/>
+        </insert>
+        <insert tableName="Inventory">
+            <column name="sku" value="SKU-1003"/>
+            <column name="name" value="Steel Flange"/>
+            <column name="price" valueNumeric="28.75"/>
+            <column name="stock" valueNumeric="250"/>
+        </insert>
+    </changeSet>
+
+</databaseChangeLog>

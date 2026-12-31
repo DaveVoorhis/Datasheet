@@ -563,6 +563,16 @@ public final class DatasheetRuntime implements AutoCloseable {
         for (DatasourceConfig sql : manifest.sqlDatasources()) {
             try {
                 catalog.register(sql);
+                if (!sql.readOnly()) {
+                    try {
+                        if (migrationService.applySeedChangelogIfPresent(sql.id())) {
+                            log.info("Applied seed-changelog.xml for SQL datasource '{}' in datasheet '{}'", sql.id(), id);
+                        }
+                    } catch (Exception e) {
+                        log.warn("Failed applying seed-changelog.xml for SQL datasource '{}' in datasheet '{}': {}",
+                                sql.id(), id, e.getMessage());
+                    }
+                }
             } catch (Exception e) {
                 log.warn("Failed restoring SQL datasource '{}' in datasheet '{}': {}", sql.id(), id, e.getMessage());
             }

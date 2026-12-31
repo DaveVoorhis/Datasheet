@@ -29,7 +29,7 @@ Instead of stateless MCP proxies or brittle glue code, every mutation—whether 
 
 ## Documentation Guides
 
-- [Getting Started and 60-Second AI Governance Quickstart](getting-started.md) — Run `deploy/gitops-example` with scoped MCP, hook enforcement, staged approvals, and `Mcp_Audit` — or tour the `--demo` workspace.
+- [Getting Started and 60-Second AI Governance Quickstart](getting-started.md) — Run `deploy/gitops-example` with scoped MCP, hook enforcement, staged approvals, and `Mcp_Audit` — or tour the default demo workspace.
 - [Setting Up a Local Datasheet](local-setup.md) — Run locally or headless (`--core-only`), mount SQL/files/REST, configure MCP tool profiles & staged changesets, and debug plugins.
 - [Setting Up a Hosted Datasheet](hosted-setup.md) — Deploy behind HTTPS with OIDC/OAuth 2.1 (RFC 9728), granular RBAC, external IAM storage, `deploy/docker-compose.yml`, and multi-Site sharing.
 - [Datasheet Code, Plugins and Hosted APIs](logic-and-apis.md) — Write validation hooks, hosted REST endpoints, programmatic datasources, and custom column types in Java, Python, or Node.js.
@@ -128,6 +128,10 @@ Examples of `ds://` URIs (drawn from the built-in instructional demo datasheet) 
 
 ## What You Can Build
 
+### AI-Connected Workspaces & Governed MCP
+
+Connect AI assistants safely through the built-in Model Context Protocol (MCP) server (Streamable HTTP `/mcp`, legacy SSE, and `--mcp-stdio`) with scoped tool profiles (`readonly` / `analyst` / `operator` / `admin`), uniform `SitePlugin` hook enforcement across UI/REST/MCP, `dryRun` previews and human-approved staged changesets (`site:system/Pending_Changes`), persistent redacted audit trails (`site:system/Mcp_Audit`), and OAuth 2.1 RFC 9728 discovery.
+
 ### Live Data Workbenches
 
 Replace ad-hoc database GUIs and brittle CSV scripts with a searchable, filterable, multi-source spreadsheet workbench that respects foreign keys, custom types, and Liquibase migrations.
@@ -160,11 +164,33 @@ Turn tables, parameterized SQL queries, stored procedures and functions, or cust
 
 *The Endpoints registry grid listing live table, SQL, and plugin routes with one-click testing and OpenAPI 3.1 export.*
 
-### AI-Connected Workspaces
-
-Connect AI assistants safely through the built-in Model Context Protocol (MCP) server — supporting both local desktop clients and remote HTTP connections — with every query and edit governed by the same permissions and validation hooks.
-
 ## Quick Taste
+
+### 60-Second AI Governance Quickstart
+
+Clone the repository and launch the minimal Git-checked-in `deploy/gitops-example` workspace (`Inventory` auto-seeds via Liquibase and `StockGuardPlugin` guards both SQL and CSV):
+
+```bash
+# Headless HTTP + Streamable HTTP MCP (/mcp) + Operator Grid UI (http://127.0.0.1:8080/)
+mvn clean install -DskipTests
+java -jar datasheet/target/datasheet-<version>-all.jar \
+  --data-dir ./deploy/gitops-example \
+  --core-only \
+  --noopen --no-splash --daemon
+
+# Or run with Docker Compose (multi-stage JDK 25 build; no prior local mvn run needed)
+docker compose -f deploy/docker-compose.yml up --build
+
+# Or run over local stdio MCP (for Claude Desktop / Cursor / IDE clients)
+java -jar datasheet/target/datasheet-<version>-all.jar \
+  --data-dir ./deploy/gitops-example \
+  --core-only \
+  --mcp-stdio --mcp-profile operator
+```
+
+Follow the full walkthrough in [60-Second AI Governance Quickstart](getting-started.md#60-second-ai-governance-quickstart).
+
+### Desktop Demo Download
 
 Download a pre-built release for your platform from [GitHub Releases (Latest)](https://github.com/DaveVoorhis/Datasheet/releases/latest) — every package bundles a custom JRE, so no separate Java installation is required:
 

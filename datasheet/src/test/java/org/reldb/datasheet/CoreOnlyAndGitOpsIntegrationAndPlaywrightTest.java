@@ -230,6 +230,102 @@ class CoreOnlyAndGitOpsIntegrationAndPlaywrightTest {
         }
     }
 
+    @Test
+    void coldLaunchGitOpsExampleSeedsInventoryAndEnforcesHooksOnSqlAndCsv(@TempDir Path tempDir) throws Exception {
+        Path exampleSrc = Path.of("..", "deploy", "gitops-example").toAbsolutePath().normalize();
+        if (!Files.isDirectory(exampleSrc)) {
+            exampleSrc = Path.of("deploy", "gitops-example").toAbsolutePath().normalize();
+        }
+        assertTrue(Files.isDirectory(exampleSrc), "Expected deploy/gitops-example at " + exampleSrc);
+
+        Path wsDir = tempDir.resolve("gitops-cold");
+        copyDir(exampleSrc, wsDir);
+        assertFalse(Files.exists(wsDir.resolve("data").resolve("products.db")),
+                "Cold launch fixture must not contain a pre-built products.db");
+
+        SiteConfig cfg = new SiteConfig("gitops-cold", "127.0.0.1", 0, wsDir, false, null)
+                .withCoreOnly(true);
+
+        try (SiteEngineServer server = new SiteEngineServer(cfg);
+             HttpClient http = HttpClient.newHttpClient()) {
+            server.start();
+            String base = "http://127.0.0.1:" + server.getActualPort();
+
+            // 1. Seeded Inventory rows exist immediately on cold boot
+            JsonNode listed = rpc(http, base + "/mcp", 1, "tools/call", Map.of(
+                    "name", "list_rows",
+                    "arguments", Map.of("datasourceId", "products", "tableName", "Inventory")));
+            assertFalse(listed.path("result").path("isError").asBoolean(), listed.toPrettyString());
+            JsonNode rows = listed.path("result").path("structuredContent").path("rows");
+            assertEquals(3, rows.size(), rows.toPrettyString());
+            String rowsText = rows.toString();
+            assertTrue(rowsText.contains("SKU-1001"), rowsText);
+            assertTrue(rowsText.contains("SKU-1002"), rowsText);
+            assertTrue(rowsText.contains("SKU-1003"), rowsText);
+
+            // 2. StockGuardPlugin rejects negative stock & >20% price jump on SQL and CSV, approves small update on both
+            for (String[] target : List.of(
+                    new String[]{"products", "Inventory"},
+                    new String[]{"file:products-csv", "products"})) {
+                String dsId = target[0];
+                String tbl = target[1];
+
+                JsonNode rejStock = rpc(http, base + "/mcp", 2, "tools/call", Map.of(
+                        "name", "update_row",
+                        "arguments", Map.of("datasourceId", dsId, "tableName", tbl,
+                                "primaryKey", "SKU-1001", "updates", Map.of("stock", -5))));
+                assertTrue(rejStock.path("result").path("isError").asBoolean(), dsId + ": " + rejStock.toPrettyString());
+                assertTrue(rejStock.path("result").path("content").get(0).path("text").asText().contains("negative"));
+
+                JsonNode rejPrice = rpc(http, base + "/mcp", 3, "tools/call", Map.of(
+                        "name", "update_row",
+                        "arguments", Map.of("datasourceId", dsId, "tableName", tbl,
+                                "primaryKey", "SKU-1001", "updates", Map.of("price", 500.0))));
+                assertTrue(rejPrice.path("result").path("isError").asBoolean(), dsId + ": " + rejPrice.toPrettyString());
+                assertTrue(rejPrice.path("result").path("content").get(0).path("text").asText().contains("20%"));
+
+                JsonNode ok = rpc(http, base + "/mcp", 4, "tools/call", Map.of(
+                        "name", "update_row",
+                        "arguments", Map.of("datasourceId", dsId, "tableName", tbl,
+                                "primaryKey", "SKU-1001", "updates", Map.of("price", 125.0))));
+                assertFalse(ok.path("result").path("isError").asBoolean(), dsId + ": " + ok.toPrettyString());
+            }
+
+            // 3. dryRun previews rejection without mutating SQLite; stage queues PENDING row in Pending_Changes
+            JsonNode dryRej = rpc(http, base + "/mcp", 5, "tools/call", Map.of(
+                    "name", "update_row",
+                    "arguments", Map.of("datasourceId", "products", "tableName", "Inventory",
+                            "primaryKey", "SKU-1001", "updates", Map.of("price", 500.0), "dryRun", true)));
+            assertTrue(dryRej.path("result").path("isError").asBoolean(), dryRej.toPrettyString());
+            JsonNode afterDry = rpc(http, base + "/mcp", 6, "tools/call", Map.of(
+                    "name", "get_row",
+                    "arguments", Map.of("datasourceId", "products", "tableName", "Inventory", "primaryKey", "SKU-1001")));
+            assertEquals(125.0, afterDry.path("result").path("structuredContent").path("row").path("price").asDouble(), 0.001);
+
+            JsonNode staged = rpc(http, base + "/mcp", 7, "tools/call", Map.of(
+                    "name", "update_row",
+                    "arguments", Map.of("datasourceId", "products", "tableName", "Inventory",
+                            "primaryKey", "SKU-1001", "updates", Map.of("price", 130.0), "stage", true)));
+            assertFalse(staged.path("result").path("isError").asBoolean(), staged.toPrettyString());
+            JsonNode pending = JsonSupport.MAPPER.readTree(
+                    get(http, base + "/datasheets/gitops-products/api/v1/system/tables/Pending_Changes/rows").body());
+            assertEquals(1, pending.path("rows").size(), pending.toPrettyString());
+            assertEquals("PENDING", pending.path("rows").get(0).path("status").asText());
+        }
+
+        // 4. Restart on same workspace verifies seed-changelog.xml is idempotent and preserves updated price
+        try (SiteEngineServer server = new SiteEngineServer(cfg);
+             HttpClient http = HttpClient.newHttpClient()) {
+            server.start();
+            String base = "http://127.0.0.1:" + server.getActualPort();
+            JsonNode afterRestart = rpc(http, base + "/mcp", 8, "tools/call", Map.of(
+                    "name", "get_row",
+                    "arguments", Map.of("datasourceId", "products", "tableName", "Inventory", "primaryKey", "SKU-1001")));
+            assertFalse(afterRestart.path("result").path("isError").asBoolean(), afterRestart.toPrettyString());
+            assertEquals(125.0, afterRestart.path("result").path("structuredContent").path("row").path("price").asDouble(), 0.001);
+        }
+    }
+
     private static void copyDir(Path src, Path dst) throws Exception {
         try (Stream<Path> walk = Files.walk(src)) {
             for (Path p : walk.toList()) {

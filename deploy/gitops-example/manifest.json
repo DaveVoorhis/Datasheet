@@ -16,7 +16,8 @@
       "filePath": "data/products.csv",
       "format": "CSV",
       "readOnly": false,
-      "hasHeader": true
+      "hasHeader": true,
+      "primaryKeyColumn": "sku"
     }
   ],
   "hooks": [
@@ -32,6 +33,22 @@
       "hookId": "stock-guard-price",
       "datasourceId": "products",
       "tableName": "Inventory",
+      "columnName": "price",
+      "pluginName": "StockGuardPlugin",
+      "runtime": "jvm-inprocess"
+    },
+    {
+      "hookId": "csv-stock-guard-qty",
+      "datasourceId": "file:products-csv",
+      "tableName": "products",
+      "columnName": "stock",
+      "pluginName": "StockGuardPlugin",
+      "runtime": "jvm-inprocess"
+    },
+    {
+      "hookId": "csv-stock-guard-price",
+      "datasourceId": "file:products-csv",
+      "tableName": "products",
       "columnName": "price",
       "pluginName": "StockGuardPlugin",
       "runtime": "jvm-inprocess"

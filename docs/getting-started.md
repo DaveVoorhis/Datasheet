@@ -6,30 +6,46 @@ nav_order: 2
 
 # Getting Started and First Tour
 
-Start with the **60-Second AI Governance Quickstart** below to mount a Git-checked-in workspace with scoped MCP access, hook enforcement, staged approvals, and audit logging — or jump straight to [Step 1](#step-1---install-or-build-the-datasheet) for the desktop installer and full `--demo` workspace tour.
+Start with the **60-Second AI Governance Quickstart** below to mount a Git-checked-in workspace with scoped MCP access, hook enforcement, staged approvals, and audit logging — or jump straight to [Step 1](#step-1---install-or-build-the-datasheet) for the desktop installer and full tour of the default demo workspace.
 
 ---
 
 ## 60-Second AI Governance Quickstart
 
-This path uses the minimal single-directory workspace in `deploy/gitops-example/` (separate from the larger `--demo` ERP tour):
+This path uses the minimal single-directory workspace in `deploy/gitops-example/` (separate from the larger default demo workspace tour):
 
 1. **Inspect the workspace:** `deploy/gitops-example/` contains:
-   - `manifest.json` — mounts SQLite (`${DATASHEET_PRODUCTS_DB_URL:jdbc:sqlite:data/products.db}`), writable `data/products.csv`, `StockGuardPlugin` hooks, and `mcpPolicy.profile = "operator"`.
-   - `code/java/src/main/java/example/StockGuardPlugin.java` — ~30 lines blocking negative stock, negative prices, and `>20%` price jumps.
-2. **Launch headless with scoped MCP over stdio** (or run HTTP with `--core-only --noopen --no-splash --daemon`):
+   - `manifest.json` — mounts SQLite (`${DATASHEET_PRODUCTS_DB_URL:jdbc:sqlite:data/products.db}`), writable `data/products.csv` (`file:products-csv`, `primaryKeyColumn: "sku"`), `StockGuardPlugin` hooks on both `products/Inventory` and `file:products-csv/products`, and `mcpPolicy.profile = "operator"`.
+   - `migrations/products/seed-changelog.xml` — idempotent Liquibase changelog that auto-creates and seeds `Inventory` (`SKU-1001`, `SKU-1002`, `SKU-1003`) on cold launch when `data/products.db` does not exist yet.
+   - `data/products.csv` — writable sample CSV matching the seeded SQL rows.
+   - `code/java/src/main/java/example/StockGuardPlugin.java` — ~40 lines blocking negative stock, negative prices, and `>20%` price jumps.
+2. **Launch the workspace** (choose Option A or Option B):
+
+   **Option A — HTTP + Streamable HTTP MCP + Operator Grid UI** *(recommended for the **Pending** Grid UI and `curl` audit steps below)*:
    ```bash
-   java -jar datasheet/target/datasheet-0.15.0-all.jar \
+   java -jar datasheet/target/datasheet-<version>-all.jar \
+     --data-dir ./deploy/gitops-example \
+     --core-only \
+     --noopen --no-splash --daemon
+   ```
+   Or build and run straight from source via Docker Compose (`docker compose -f deploy/docker-compose.yml up --build`). Option A serves Streamable HTTP MCP at `http://127.0.0.1:8080/mcp`, REST APIs, and the Operator Grid UI at `http://127.0.0.1:8080/`.
+
+   **Option B — Local Stdio MCP** *(for Claude Desktop, Cursor, or IDE MCP clients)*:
+   ```bash
+   java -jar datasheet/target/datasheet-<version>-all.jar \
      --data-dir ./deploy/gitops-example \
      --core-only \
      --mcp-stdio --mcp-profile operator
    ```
-   A single notice on `stderr` confirms the active MCP profile and `--mcp-profile readonly` override while `stdout` carries pure JSON-RPC 2.0.
-3. **Exercise uniform governance:**
+   A single notice on `stderr` confirms the active MCP profile and `--mcp-profile readonly` override while `stdout` carries pure JSON-RPC 2.0. Because `--mcp-stdio` binds an ephemeral internal port, use Option A when following the Grid UI and `curl` steps below.
+3. **Exercise uniform governance** on `products / Inventory` (`primaryKey: "SKU-1001"`, or `file:products-csv / products`):
    - **Valid write** (`update_row` with a small price change) returns `status: "APPROVED"` and commits through `StockGuardPlugin`.
    - **Hook-rejected write** (`update_row` with a `>20%` price jump or `stock < 0`) is rejected with exact hook feedback (`dryRun: true` previews the same rejection without mutating SQLite).
-   - **Staged write** (`update_row` with `stage: true`, or enforced automatically via `mcpPolicy.requireApproval: true`) queues a `PENDING` row in `site:system/Pending_Changes` — open the **Pending** badge in the Grid UI to inspect the before/after diff and click **Approve & Commit** (or **Reject**).
-4. **Audit every call:** Query `GET /datasheets/gitops-products/api/v1/system/tables/Mcp_Audit/rows` (or open `site:system → Mcp_Audit` in the Grid UI) to see principal, `client_name`, transport, redacted arguments, `hook_status`, `outcome`, and `duration_ms`.
+   - **Staged write** (`update_row` with `stage: true`, or enforced automatically via `mcpPolicy.requireApproval: true`) queues a `PENDING` row in `site:system/Pending_Changes` — open `http://127.0.0.1:8080/`, click the **Pending** badge in the Grid UI to inspect the before/after diff, and click **Approve & Commit** (or **Reject**).
+4. **Audit every call:** Query the audit log directly (with Option A running) or open `site:system → Mcp_Audit` in the Grid UI to see principal, `client_name`, transport, redacted arguments, `hook_status`, `outcome`, and `duration_ms`:
+   ```bash
+   curl http://127.0.0.1:8080/datasheets/gitops-products/api/v1/system/tables/Mcp_Audit/rows
+   ```
 
 ---
 
@@ -101,7 +117,7 @@ cd Datasheet
 mvn clean install -DskipTests
 ```
 
-Start your local Site (replace `<version>` with the version built in `datasheet/target/`, for example `0.4.0`):
+Start your local Site (replace `<version>` with the version built in `datasheet/target/`, for example `0.15.0`):
 
 ```bash
 java -jar datasheet/target/datasheet-<version>-all.jar

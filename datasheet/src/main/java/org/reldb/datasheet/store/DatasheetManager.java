@@ -41,6 +41,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -76,6 +77,7 @@ public class DatasheetManager {
 
     private final ConcurrentHashMap<String, DatasheetRuntime> loadedRuntimes = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Object> loadLocks = new ConcurrentHashMap<>();
+    private final AtomicBoolean closed = new AtomicBoolean(false);
     private final Object registryLock = new Object();
 
     @Getter
@@ -190,11 +192,17 @@ public class DatasheetManager {
         if (existing != null && !existing.isClosed()) {
             return existing;
         }
+        if (closed.get()) {
+            throw new IllegalStateException("DatasheetManager is closed");
+        }
         Object lock = loadLocks.computeIfAbsent(cleanId, _ -> new Object());
         synchronized (lock) {
             existing = loadedRuntimes.get(cleanId);
             if (existing != null && !existing.isClosed()) {
                 return existing;
+            }
+            if (closed.get()) {
+                throw new IllegalStateException("DatasheetManager is closed");
             }
             Path dsDir;
             DatasheetManifest manifest;
@@ -226,6 +234,10 @@ public class DatasheetManager {
             } catch (Throwable t) {
                 rt.close();
                 throw new IllegalStateException("Failed loading datasheet '" + cleanId + "': " + t.getMessage(), t);
+            }
+            if (closed.get()) {
+                rt.close();
+                throw new IllegalStateException("DatasheetManager closed while loading datasheet '" + cleanId + "'");
             }
             loadedRuntimes.put(cleanId, rt);
             eventBus.publishSiteEvent("DATASHEET_LOADED", null, cleanId, null);
@@ -303,23 +315,36 @@ public class DatasheetManager {
     }
 
     public void closeAll() {
-        List<String> ids = new ArrayList<>(loadedRuntimes.keySet());
-        for (String id : ids) {
-            Object lock = loadLocks.computeIfAbsent(id, _ -> new Object());
-            synchronized (lock) {
-                DatasheetRuntime rt = loadedRuntimes.remove(id);
-                if (rt != null) {
-                    try {
-                        rt.persist();
-                    } catch (Throwable e) {
-                        log.warn("Error persisting datasheet '{}' on shutdown: {}", id, e.getMessage());
-                    }
-                    try {
-                        rt.close();
-                    } catch (Throwable e) {
-                        log.warn("Error closing datasheet '{}' on shutdown: {}", id, e.getMessage());
+        closed.set(true);
+        Set<String> drainedLocks = new LinkedHashSet<>();
+        while (true) {
+            Set<String> ids = new LinkedHashSet<>(loadedRuntimes.keySet());
+            for (String lockId : loadLocks.keySet()) {
+                if (!drainedLocks.contains(lockId)) {
+                    ids.add(lockId);
+                }
+            }
+            if (ids.isEmpty()) {
+                break;
+            }
+            for (String id : ids) {
+                Object lock = loadLocks.computeIfAbsent(id, _ -> new Object());
+                synchronized (lock) {
+                    DatasheetRuntime rt = loadedRuntimes.remove(id);
+                    if (rt != null) {
+                        try {
+                            rt.persist();
+                        } catch (Throwable e) {
+                            log.warn("Error persisting datasheet '{}' on shutdown: {}", id, e.getMessage());
+                        }
+                        try {
+                            rt.close();
+                        } catch (Throwable e) {
+                            log.warn("Error closing datasheet '{}' on shutdown: {}", id, e.getMessage());
+                        }
                     }
                 }
+                drainedLocks.add(id);
             }
         }
     }

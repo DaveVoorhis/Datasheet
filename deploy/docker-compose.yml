@@ -1,3 +1,14 @@
+# Headless Site Engine only:
+#   docker compose -f deploy/docker-compose.yml up --build
+#
+# With isolated Python & Node.js workers (--profile workers):
+#   DATASHEET_PYTHON_WORKER_URL=http://worker-python:9091 \
+#   DATASHEET_JS_WORKER_URL=http://worker-js:9092 \
+#     docker compose -f deploy/docker-compose.yml --profile workers up --build
+#
+# DATASHEET_WORKER_SECRET defaults to a matching value locally across all services;
+# always override it with a strong secret in production.
+
 services:
   datasheet:
     build:
@@ -12,7 +23,9 @@ services:
       DATASHEET_BOOTSTRAP_DEMO: "false"
       DATASHEET_AUTH_ENABLED: ${DATASHEET_AUTH_ENABLED:-false}
       DATASHEET_PRODUCTS_DB_URL: ${DATASHEET_PRODUCTS_DB_URL:-jdbc:sqlite:/data/data/products.db}
-      DATASHEET_WORKER_SECRET: ${DATASHEET_WORKER_SECRET:-}
+      DATASHEET_LOCAL_WORKERS: ${DATASHEET_LOCAL_WORKERS:-false}
+      # Override in production; kept identical across datasheet, worker-python, and worker-js for local dev.
+      DATASHEET_WORKER_SECRET: ${DATASHEET_WORKER_SECRET:-change-me}
       DATASHEET_PYTHON_WORKER_URL: ${DATASHEET_PYTHON_WORKER_URL:-}
       DATASHEET_JS_WORKER_URL: ${DATASHEET_JS_WORKER_URL:-}
     volumes:

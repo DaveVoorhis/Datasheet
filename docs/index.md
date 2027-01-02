@@ -11,17 +11,16 @@ permalink: /
 
 # The Datasheet
 
-**The Datasheet** is a local-first, governed **Site Engine** that mounts SQL databases, flat files, REST APIs, Git repositories, and remote `ds://` peers behind one transactional, hook-guarded **MCP server, REST API, and live operator grid**.
+**The Datasheet** lets you work with SQL databases, CSV and Excel spreadsheets, text files, and web APIs together in one live, spreadsheet-like workbench — with real relational integrity, validation rules, visual and SQL queries, forms, reports, and APIs built in.
 
-Instead of stateless MCP proxies or brittle glue code, every mutation—whether arriving via an AI agent, hosted REST endpoint, Form, or operator grid—traverses the exact same IAM/RBAC checks, column type validators, and Git-pinned polyglot **SitePlugin** hooks (Java, Python, Node.js), with persistent redacted audit trails (`site:system/Mcp_Audit`), dry-run previews, and human-in-the-loop staged changesets (`site:system/Pending_Changes`).
+You do not need to write code, use the command line, or use AI tools to get started. Download the self-contained desktop app to explore, clean, query, and present data on your own computer — or run the exact same **Site Engine** on a shared server for a team.
 
-## Three-Tier Architecture
+**One set of rules — for people, APIs, and (optionally) AI:** As your needs grow, you can attach validation hooks and hosted REST endpoints in Java, Python, or Node.js, enforce role-based access control (RBAC), and — if you choose to connect AI assistants through the built-in **Model Context Protocol (MCP)** server — ensure every AI change passes the exact same column checks, `SitePlugin` hooks, redacted audit log (`site:system/Mcp_Audit`), dry-run previews, and human approval queue (`site:system/Pending_Changes`) as a manual edit.
 
-| Tier | Scope | Role |
-| --- | --- | --- |
-| **Tier 1 — Site Engine Core (Default)** | Vert.x Site Engine, `GridDataProviders` (SQL, CSV/TXT/XLSX, REST, Git, `ds://`), Git-pinned `SitePlugin` workers, OIDC/OAuth 2.1 RFC 9728 + RBAC, Liquibase migrations, 2PC/XA coordination, hosted REST/OpenAPI endpoints, scoped MCP server (`readonly` / `analyst` / `operator` / `admin`) + `Mcp_Audit` | Primary infrastructure engine (`--core-only` runs Tier 1 + Tier 2 headless). |
-| **Tier 2 — Operator Workbench (Included Inspector)** | Live virtual Grid UI, interactive SQL & Editable ERD views, Code Workbench & Debugger, `site:system` registries, **Pending** staged-changeset review | Human-in-the-loop control plane for inspection, debugging, audit review, and approvals. |
-| **Tier 3 — Optional Presentation Pack (Maintenance Mode)** | Forms, master-detail subforms, visual QBE/Graph builders, 2D/3D Summary Reports, standalone Application Player | Retained intact for existing workloads; disabled in `--core-only` deployments. |
+### Choose How to Start
+
+- **Desktop & Visual Workbench (No setup or coding required):** [Download the pre-built macOS, Windows, or Linux app](getting-started.md#step-1---install-or-build-the-datasheet) (bundles its own Java runtime) and work with tables, spreadsheets, visual queries, editable ERDs, forms, and reports in your browser.
+- **Platform, GitOps & Governed AI / MCP:** Run the [60-Second AI Governance Quickstart](getting-started.md#60-second-ai-governance-quickstart) (`--core-only`, Docker Compose, or `--mcp-stdio`) to mount databases, files, and APIs behind a hook-guarded REST and MCP server.
 
 ![The Datasheet workbench showing the Inventory SQL table](assets/screenshots/workbench-grid.png)
 
@@ -29,8 +28,8 @@ Instead of stateless MCP proxies or brittle glue code, every mutation—whether 
 
 ## Documentation Guides
 
-- [Getting Started and 60-Second AI Governance Quickstart](getting-started.md) — Run `deploy/gitops-example` with scoped MCP, hook enforcement, staged approvals, and `Mcp_Audit` — or tour the default demo workspace.
-- [Setting Up a Local Datasheet](local-setup.md) — Run locally or headless (`--core-only`), mount SQL/files/REST, configure MCP tool profiles & staged changesets, and debug plugins.
+- [Getting Started and First Tour](getting-started.md) — Download and launch the zero-setup desktop app for a guided browser tour — or jump directly to the 60-second headless & AI governance quickstart.
+- [Setting Up a Local Datasheet](local-setup.md) — Manage workspaces and backups, connect your own SQL databases, CSV/Excel files, and REST APIs, or run locally in headless (`--core-only`) and MCP modes.
 - [Setting Up a Hosted Datasheet](hosted-setup.md) — Deploy behind HTTPS with OIDC/OAuth 2.1 (RFC 9728), granular RBAC, external IAM storage, `deploy/docker-compose.yml`, and multi-Site sharing.
 - [Datasheet Code, Plugins and Hosted APIs](logic-and-apis.md) — Write validation hooks, hosted REST endpoints, programmatic datasources, and custom column types in Java, Python, or Node.js.
 - [Reference: CLI, Config, URIs and Shortcuts](reference.md) — Complete tables for CLI flags, environment variables, `ds://` URIs, `site:system` tables (`Mcp_Audit`, `Pending_Changes`), and legacy aliases.
@@ -40,6 +39,7 @@ Instead of stateless MCP proxies or brittle glue code, every mutation—whether 
 
 - [What is The Datasheet?](#what-is-the-datasheet)
 - [Three Core Ideas](#three-core-ideas)
+- [Three-Tier Architecture](#three-tier-architecture)
 - [Core Concepts](#core-concepts)
 - [What You Can Build](#what-you-can-build)
 - [Quick Taste](#quick-taste)
@@ -58,7 +58,7 @@ Most data-backed tools force you to choose between two worlds:
 
 The Datasheet collapses that gap. You start directly with your data — SQL databases (SQLite, PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, and Sybase), CSV/text/Excel files, external REST APIs, or custom code — and layer on Views, Updates, Forms, Summary Reports, validation hooks, hosted REST endpoints, and deployable Applications as you need them.
 
-Everything runs identically in every deployment, whether on an individual workstation or shared server, and every change passes through the same schema checks, permission policies, and plugin hooks whether it comes from the browser Grid UI, a Form, a REST endpoint, or an AI assistant via MCP.
+Everything runs identically whether on an individual workstation or a shared server, so a project you start on your desktop moves straight into team or server deployment with the same rules and interfaces.
 
 > **About the built-in demo datasheet:** The Datasheet is a **general-purpose platform**, not an inventory, finance, or fulfillment product. An inventory and finance system is just one example of what you can build with it. The sample workspace shown in these screenshots and seeded by default on first launch is provided purely for **instructional and demonstration purposes** — to illustrate what The Datasheet can do and help you learn how to use it. You can create blank Datasheets for your own domain at any time, or disable demo seeding with `--no-bootstrap` (or `DATASHEET_BOOTSTRAP_DEMO=false`).
 
@@ -97,6 +97,16 @@ Edit in the built-in Code Workbench or open the workspace directly in your own I
 
 *The inline Code Workbench editing `PriceGuardPlugin.java` with CodeMirror 6 highlighting, Java/Python/Node.js plugin browser, one-click IDE launch, live builds, and Git commit status.*
 
+## Three-Tier Architecture
+
+Out of the box, The Datasheet includes both the core data engine and its visual presentation tools. For headless server, GitOps, or API/MCP deployments that do not need forms or reports, `--core-only` (`DATASHEET_CORE_ONLY=true`) runs just Tier 1 and Tier 2:
+
+| Tier | Scope | Role |
+| --- | --- | --- |
+| **Tier 1 — Site Engine Core (Default)** | Vert.x Site Engine, multi-source data providers (SQL, CSV/TXT/XLSX, REST, Git, `ds://`), Git-pinned `SitePlugin` workers (Java, Python, Node.js), OIDC/OAuth 2.1 (RFC 9728) + RBAC, Liquibase migrations, 2PC/XA coordination, hosted REST/OpenAPI endpoints, scoped MCP server (`readonly` / `analyst` / `operator` / `admin`) + `Mcp_Audit` | Primary data and governance engine (`--core-only` runs Tier 1 + Tier 2 headless). |
+| **Tier 2 — Operator Workbench (Included Inspector)** | Live virtual Grid UI, interactive SQL & Editable ERD views, Code Workbench & Debugger, `site:system` registries, **Pending** staged-changeset review | Human-in-the-loop control plane for data editing, inspection, debugging, audit review, and approvals. |
+| **Tier 3 — Optional Presentation Pack (Maintenance Mode)** | Forms, master-detail subforms, visual QBE/Graph View builders, 2D/3D Summary Reports, standalone Application Player | Supported and retained intact for interactive workloads and standalone apps; disabled in `--core-only` deployments. |
+
 ## Core Concepts
 
 | Term | Meaning |
@@ -127,10 +137,6 @@ Examples of `ds://` URIs (drawn from the built-in instructional demo datasheet) 
 - `ds://local-site/datasheets/default/endpoints/quotes/SKU-1001?qty=4` — address a hosted REST endpoint
 
 ## What You Can Build
-
-### AI-Connected Workspaces & Governed MCP
-
-Connect AI assistants safely through the built-in Model Context Protocol (MCP) server (Streamable HTTP `/mcp`, legacy SSE, and `--mcp-stdio`) with scoped tool profiles (`readonly` / `analyst` / `operator` / `admin`), uniform `SitePlugin` hook enforcement across UI/REST/MCP, `dryRun` previews and human-approved staged changesets (`site:system/Pending_Changes`), persistent redacted audit trails (`site:system/Mcp_Audit`), and OAuth 2.1 RFC 9728 discovery.
 
 ### Live Data Workbenches
 
@@ -164,7 +170,23 @@ Turn tables, parameterized SQL queries, stored procedures and functions, or cust
 
 *The Endpoints registry grid listing live table, SQL, and plugin routes with one-click testing and OpenAPI 3.1 export.*
 
+### AI-Connected Workspaces & Governed MCP
+
+When you want AI assistants involved, connect them safely through the built-in Model Context Protocol (MCP) server (Streamable HTTP `/mcp`, legacy SSE, and `--mcp-stdio`) with scoped tool profiles (`readonly` / `analyst` / `operator` / `admin`), uniform `SitePlugin` hook enforcement across UI/REST/MCP, `dryRun` previews and human-approved staged changesets (`site:system/Pending_Changes`), persistent redacted audit trails (`site:system/Mcp_Audit`), and OAuth 2.1 RFC 9728 discovery.
+
 ## Quick Taste
+
+### Desktop Demo Download
+
+Download a pre-built release for your platform from [GitHub Releases (Latest)](https://github.com/DaveVoorhis/Datasheet/releases/latest) — every package bundles a custom JRE, so no separate Java installation is required:
+
+- **macOS (Apple Silicon / Intel):** Open the `.dmg`, drag `Datasheet.app` to Applications, and launch it.
+- **Linux (x86_64 / ARM64):** Extract the `.tar.gz` archive and run `./Datasheet`.
+- **Windows (x86_64 / ARM64):** Extract the `.zip` archive and run `Datasheet.exe`.
+
+On first launch, The Datasheet opens your browser to **http://localhost:8080/** and automatically seeds an instructional demo datasheet (a sample inventory, finance, and fulfillment workspace) so you can explore a working example right away. The demo is for illustration and learning, not a core product — when you are ready to build for your own domain, create a new blank Datasheet from the sidebar or launch with `--no-bootstrap` (or `DATASHEET_BOOTSTRAP_DEMO=false`).
+
+Ready for a guided tour — or looking for `SHA256SUMS.txt` verification, macOS/Windows first-launch notes, server/CLI packages, or building from source? Continue to [Getting Started and First Tour](getting-started.md).
 
 ### 60-Second AI Governance Quickstart
 
@@ -189,18 +211,6 @@ java -jar datasheet/target/datasheet-<version>-all.jar \
 ```
 
 Follow the full walkthrough in [60-Second AI Governance Quickstart](getting-started.md#60-second-ai-governance-quickstart).
-
-### Desktop Demo Download
-
-Download a pre-built release for your platform from [GitHub Releases (Latest)](https://github.com/DaveVoorhis/Datasheet/releases/latest) — every package bundles a custom JRE, so no separate Java installation is required:
-
-- **macOS (Apple Silicon / Intel):** Open the `.dmg`, drag `Datasheet.app` to Applications, and launch it.
-- **Linux (x86_64 / ARM64):** Extract the `.tar.gz` archive and run `./Datasheet`.
-- **Windows (x86_64 / ARM64):** Extract the `.zip` archive and run `Datasheet.exe`.
-
-On first launch, The Datasheet opens your browser to **http://localhost:8080/** and automatically seeds an instructional demo datasheet (a sample inventory, finance, and fulfillment workspace) so you can explore a working example right away. The demo is for illustration and learning, not a core product — when you are ready to build for your own domain, create a new blank Datasheet from the sidebar or launch with `--no-bootstrap` (or `DATASHEET_BOOTSTRAP_DEMO=false`).
-
-Ready for a guided tour — or looking for `SHA256SUMS.txt` verification, macOS/Windows first-launch notes, server/CLI packages, or building from source? Continue to [Getting Started and First Tour](getting-started.md).
 
 ## Get The Datasheet
 

@@ -1,6 +1,6 @@
 remote_theme: just-the-docs/just-the-docs@v0.12.0
 title: The Datasheet
-description: A local-first, governed Site Engine that mounts SQL databases, files, REST APIs, Git repositories, and remote ds:// peers behind one transactional, hook-guarded MCP server, REST API, and live operator grid.
+description: Work with SQL databases, CSV and Excel spreadsheets, files, and REST APIs together in one live workbench and governed Site Engine — on your desktop or a shared server, with uniform validation rules, permissions, REST APIs, and optional MCP AI integration.
 url: https://thedatasheet.org
 favicon_ico: "/favicon.ico"
 
